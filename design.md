@@ -141,7 +141,7 @@ web_search:                     # optional: Step 1.8
 report:                         # optional: central reporting, see section 8
   bucket: bedrock-reports-999999999999
   region: us-east-1             # the bucket's region
-  include_emails: false
+  include_emails: true          # the default; false sends counts only
 
 users:
   - email: achen@example.com
@@ -586,7 +586,11 @@ admins.
   `uninstall` or `move`), time, default limit, pause and alert percentages, `models:`, web search, user counts
   (onboarded, set up, paused, with an IAM user), the month and the sum of the id's budgets' actual
   spend, and the same counts and spend per product (the product tag on each user's role, else the
-  setup's). With `include_emails: true`, also each user's email, kind, product, set up and paused.
+  setup's), and `include_emails`. Unless `include_emails: false`, also each user's email, kind,
+  product, set up and paused. `include_emails` defaults to true (`config.Report.Emails`); it was false
+  before, so an upgraded setup starts sending emails on its next `apply`. `REPORT_SETUP` always
+  carries `include_emails`, so `export` can tell an explicit `false` (kept) from an older Lambda's
+  missing one (left unset, the new default). The field is additive: the schema stays 1.
 - **Fleet usage** (`internal/usage.FleetUsage`, schema 1): `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`,
   rewritten by the daily run: `month`, `as_of`, per day the active users (at least $0.01 that day)
   and tracked spend, overall and per product, and per product the month's active users, onboarded
@@ -606,14 +610,16 @@ admins.
   older than the report (`spend_from: usage` in `--json`), else the report's budget spend, which counts a person in two
   setups of one account in both, since budgets filter by email only. It adds a
   `NAME` column when `organizations:ListAccounts` works, and notes setups with product `bedrock`, the
-  old default of `configure`, which now requires `--product`.
+  old default of `configure`, which now requires `--product`. Below the setup table it lists each
+  active setup's users by email, or one line on why a setup sends counts only (`include_emails` false,
+  or missing: an older version); `--no-users` leaves the lists out.
   `--by product` and `--by day` (with `--product` and `--month`) read every setup's usage file for the
   month, including uninstalled setups', and sum them per product or per day; days from the oldest
   setup's `as_of` day on are partial. Active setups without a file are listed. `--by month` reads
   the usage files of the last `--months` months (6 by default, up to 24, ending at `--month`) and
   sums each month's products; the current month is partial.
   `--format csv|markdown` prints any of these views to share: plain numbers, no bars, `ACTIVE`
-  split into active and onboarded, a `PARTIAL` column, no emails; csv is the main table only.
+  split into active and onboarded, a `PARTIAL` column, no users or emails; csv is the main table only.
   `--account` and `--id` (repeatable, both must match) keep only those setups before any view; an
   unknown account or id is an error listing the known ones. The setup table puts the highest
   spend first; `--sort set-up|onboarded` orders it by those counts instead (ties by account and id).
@@ -768,8 +774,8 @@ sets.
   `bedrock-admin:id`. It reads the IAM user's tags with `iam:ListUserTags`; if that is denied, the
   credentials can't run `bedrock-admin` anyway. This is a guardrail against the wrong profile. IAM
   is the control: personal roles and users' IAM users have no admin rights.
-- Central reports leave the account only when `report:` is set, go only to that bucket, and hold
-  emails only with `include_emails: true`.
+- Central reports leave the account only when `report:` is set and go only to that bucket. They hold
+  the users' emails unless `include_emails: false`.
 - `bedrock-deny-<id>` and the budget actions role are scoped to the id's `/bedrock-users/<id>/` roles
   and the IAM users tagged `bedrock-admin:id=<id>`.
 - The cost export bucket is private and writable only by Data Exports.
@@ -804,7 +810,7 @@ and a real AWS account:
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS |
-| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role, `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |

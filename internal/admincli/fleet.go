@@ -305,7 +305,7 @@ is given; --dry-run only shows what it would do.`,
 			}
 			a.info("\nAdmins of the setups add this to their bedrock.yaml, then run bedrock-admin apply:\n\n"+
 				"  report:\n    bucket: %s\n    region: %s\n\n"+
-				"(add include_emails: true under it to also send users' emails)\n", rb.Name, rb.Region)
+				"(their reports list each user's email; add include_emails: false under it to send counts only)\n", rb.Name, rb.Region)
 			return nil
 		},
 	}
@@ -496,12 +496,16 @@ func (a *App) fleetReportCmd() *cobra.Command {
 	var ids, accounts []string
 	var sortBy string
 	var all bool
+	var noUsers bool
 	cmd := &cobra.Command{
 		Use:   "report",
 		Short: "Show the latest report of every setup",
 		Long: `fleet report reads the central report bucket and shows one line per setup (account and id):
 its products, users (onboarded, set up, paused), this month's spend, when it last reported and
-whether it is still installed, then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
+whether it is still installed, then each installed setup's users (email, product, kind, set up,
+paused), then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
+A setup with include_emails: false, or on an older bedrock-admin without include_emails: true, sends
+counts only; a line says which. --no-users leaves the lists out, for large fleets.
 ACTIVE is the users who spent at least $0.01 this month, of those onboarded, from the setup's daily
 usage file ("-" when the setup doesn't send one yet). SPEND is that file's tracked spend of the
 setup's own personal roles; without the file, or when its cost export is more than 2 days older
@@ -523,11 +527,12 @@ Uninstalled and moved setups are shown until the end of the month they last repo
 them later too (by setup only). The other views always count them for the months they sent.
 
 --format csv or markdown prints the same view to share: plain numbers, no bars, ACTIVE split into
-ACTIVE and ONBOARDED, a PARTIAL column instead of *, and no emails. csv is the main table only, for
+ACTIVE and ONBOARDED, a PARTIAL column instead of *, and no users' emails. csv is the main table only, for
 spreadsheets; markdown adds the title, the product totals and the notes, for wikis and chat.
 --json prints the full reports, with users' emails for setups that send them, and the daily usage.
 Without --bucket it reads the bucket fleet init tagged.`,
 		Example: `  bedrock-admin fleet report
+  bedrock-admin fleet report --no-users
   bedrock-admin fleet report --by product
   bedrock-admin fleet report --by day --product rancher
   bedrock-admin fleet report --by product --month 2026-04
@@ -559,6 +564,10 @@ Without --bucket it reads the bucket fleet init tagged.`,
 			if all && by != "setup" {
 				return errors.New("--all works only with --by setup")
 			}
+			if noUsers && (by != "setup" || format != "text" || a.JSON) {
+				return errors.New("--no-users works only with the text view of --by setup")
+			}
+			a.fleetNoUsers = noUsers
 			if err := fleet.SortReports(nil, sortBy); err != nil {
 				return err
 			}
@@ -643,6 +652,7 @@ Without --bucket it reads the bucket fleet init tagged.`,
 	fl.StringVar(&sortBy, "sort", "spend", "with --by setup: spend, set-up or onboarded (highest first)")
 	fl.BoolVar(&all, "all", false, "with --by setup: also uninstalled and moved setups from earlier months")
 	fl.IntVar(&months, "months", 6, "with --by month: how many months, up to 24")
+	fl.BoolVar(&noUsers, "no-users", false, "with --by setup: don't list each setup's users (text view only)")
 	fl.StringVar(&format, "format", "text", "text, csv or markdown (to share: plain numbers, no emails)")
 	return cmd
 }
@@ -806,6 +816,9 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 		return a.writeShare("Fleet report, "+now.UTC().Format("January 2, 2006"), tables, notes)
 	}
 	writeTabs(a, header, rows)
+	if !a.fleetNoUsers {
+		writeFleetUsers(a, reports, names)
+	}
 	if known {
 		a.printf("\n")
 		writeTabs(a, productHeader, productRows)
@@ -820,6 +833,47 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 	}
 	writeOldDefaultProduct(a, reports)
 	return nil
+}
+
+// writeFleetUsers lists each installed setup's onboarded users, in the setups' order, by email.
+// A setup that sends counts only gets a line saying why.
+func writeFleetUsers(a *App, reports []fleet.Report, names map[string]string) {
+	for _, r := range reports {
+		if r.Status != fleet.StatusActive || r.Users.Onboarded == 0 {
+			continue
+		}
+		title := r.Account + "/" + r.ID
+		if n := names[r.Account]; n != "" {
+			title += " (" + n + ")"
+		}
+		if len(r.People) == 0 {
+			why := "it has include_emails: false"
+			if r.IncludeEmails == nil {
+				why = fmt.Sprintf("bedrock-admin %s sends counts only; upgrade it and apply", r.Version)
+			}
+			a.printf("\nUsers of %s: %d onboarded, not listed (%s).\n", title, r.Users.Onboarded, why)
+			continue
+		}
+		people := slices.Clone(r.People)
+		sort.Slice(people, func(i, j int) bool { return people[i].Email < people[j].Email })
+		rows := make([][]string, len(people))
+		for i, p := range people {
+			product := p.Product
+			if product == "" {
+				product = noProduct
+			}
+			rows[i] = []string{"  " + p.Email, product, p.Kind, yesNo(p.SetUp), yesNo(p.Paused)}
+		}
+		a.printf("\nUsers of %s:\n", title)
+		writeTabs(a, []string{"  EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}, rows)
+	}
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }
 
 // writeTabs prints a table aligned with a tabwriter.

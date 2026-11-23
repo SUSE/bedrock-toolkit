@@ -13,6 +13,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/pause"
 )
 
@@ -40,8 +41,8 @@ func TestCount(t *testing.T) {
 func TestBuild(t *testing.T) {
 	s := Setup{ID: "acme", Region: "us-west-2", Version: "1.2.3", Bucket: "central", BucketRegion: "us-east-1"}
 	r := Build(s, "123456789012", StatusActive, SourceApply, users(), now)
-	if r.People != nil {
-		t.Fatalf("emails sent without include_emails: %+v", r.People)
+	if r.People != nil || r.IncludeEmails == nil || *r.IncludeEmails {
+		t.Fatalf("emails sent without include_emails: %+v", r)
 	}
 	if r.SpendUSD != 15 || r.Month != "2026-05" || r.Users.Onboarded != 4 || r.Schema != SchemaVersion {
 		t.Fatalf("%+v", r)
@@ -52,8 +53,22 @@ func TestBuild(t *testing.T) {
 	}
 	s.IncludeEmails = true
 	r = Build(s, "123456789012", StatusActive, SourceLambda, users(), now)
-	if len(r.People) != 4 || r.People[1] != (Person{Email: "b@x.com", Kind: KindIAMUser, Paused: true}) {
+	if len(r.People) != 4 || r.People[1] != (Person{Email: "b@x.com", Kind: KindIAMUser, Paused: true}) || !*r.IncludeEmails {
 		t.Fatalf("%+v", r.People)
+	}
+}
+
+func TestSetupFromEmailsByDefault(t *testing.T) {
+	cfg := &config.Config{ID: "acme"}
+	if !SetupFrom(cfg, "1").IncludeEmails {
+		t.Fatal("unset include_emails should send emails")
+	}
+	off := false
+	cfg.Report.IncludeEmails = &off
+	s := SetupFrom(cfg, "1")
+	b, _ := json.Marshal(s)
+	if s.IncludeEmails || !strings.Contains(string(b), `"include_emails":false`) {
+		t.Fatalf("include_emails: false should opt out, and be written: %s", b)
 	}
 }
 

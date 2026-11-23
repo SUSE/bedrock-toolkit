@@ -1,8 +1,13 @@
 package account
 
 import (
+	"context"
 	"fmt"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
+	ltypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 )
 
 func TestScheduleID(t *testing.T) {
@@ -34,10 +39,34 @@ func TestEnvChange(t *testing.T) {
 		{base, with(EnvReportSetup, "{}"), "turn on the central report"},
 		{with(EnvReportSetup, "{}"), base, "turn off the central report"},
 		{with(EnvReportSetup, "{}"), with(EnvReportSetup, `{"version":"2"}`), "update the central report settings"},
+		{with(EnvReportSetup, `{"version":"1"}`), with(EnvReportSetup, `{"include_emails":true}`),
+			"update the central report settings: now with users' emails"},
+		{with(EnvReportSetup, `{"include_emails":true}`), with(EnvReportSetup, `{"include_emails":false}`),
+			"update the central report settings"},
 		{with(EnvID, "y"), with(EnvReportSetup, "{}"), "settings changed outside the file"},
 	} {
 		if got := envChange(c.have, c.want); got != c.out {
 			t.Errorf("envChange(%v, %v) = %q, want %q", c.have, c.want, got, c.out)
+		}
+	}
+}
+
+type fnConfig string
+
+func (f fnConfig) GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error) {
+	return &lambda.GetFunctionConfigurationOutput{Environment: &ltypes.EnvironmentResponse{Variables: map[string]string{EnvReportSetup: string(f)}}}, nil
+}
+
+func TestDeployedReportEmails(t *testing.T) {
+	for setup, want := range map[string]*bool{
+		`{"bucket":"b","bucket_region":"us-east-1"}`:                        nil, // before the default: upgrades to on
+		`{"bucket":"b","bucket_region":"us-east-1","include_emails":true}`:  nil,
+		`{"bucket":"b","bucket_region":"us-east-1","include_emails":false}`: aws.Bool(false),
+	} {
+		r, err := DeployedReport(context.Background(), fnConfig(setup), "x")
+		if err != nil || r.Bucket != "b" || r.Region != "us-east-1" || (r.IncludeEmails == nil) != (want == nil) ||
+			(want != nil && *r.IncludeEmails != *want) {
+			t.Errorf("%s: %+v, %v", setup, r, err)
 		}
 	}
 }

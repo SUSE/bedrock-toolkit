@@ -34,7 +34,7 @@ func (a *App) sendReport(ctx context.Context, cfg *config.Config, c *awsx.Client
 		return
 	}
 	what := "counts only"
-	if cfg.Report.IncludeEmails {
+	if cfg.Report.Emails() {
 		what = "with emails"
 	}
 	a.info("Sent the central report to s3://%s/%s (%s).\n", cfg.Report.Bucket, fleet.Key(c.Account, cfg.ID), what)

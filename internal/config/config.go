@@ -96,9 +96,13 @@ type Report struct {
 	Bucket string `yaml:"bucket,omitempty" json:"bucket,omitempty"`
 	// Region of the bucket.
 	Region string `yaml:"region,omitempty" json:"region,omitempty"`
-	// IncludeEmails adds each user's email, kind, set-up and pause state; without it, counts only.
-	IncludeEmails bool `yaml:"include_emails,omitempty" json:"include_emails,omitempty"`
+	// IncludeEmails adds each user's email, kind, set-up and pause state; false sends counts only.
+	// Unset means true: read it with Emails.
+	IncludeEmails *bool `yaml:"include_emails,omitempty" json:"include_emails,omitempty"`
 }
+
+// Emails reports whether the report sends each user's email: true unless include_emails is false.
+func (r Report) Emails() bool { return r.IncludeEmails == nil || *r.IncludeEmails }
 
 // SSO is the IAM Identity Center sign-in of the users, for the bedrock setup commands apply
 // prints: with it, bedrock setup creates the user's SSO profile and signs in. Off when StartURL is
@@ -461,7 +465,7 @@ func (c *Config) Validate() error {
 		if !regionRe.MatchString(c.Report.Region) {
 			add("report.region: the region of report.bucket is required (got %q)", c.Report.Region)
 		}
-	} else if c.Report.Region != "" || c.Report.IncludeEmails {
+	} else if c.Report.Region != "" || (c.Report.IncludeEmails != nil && *c.Report.IncludeEmails) {
 		add("report: bucket is required when region or include_emails is set")
 	}
 	seenDomain := map[string]bool{}

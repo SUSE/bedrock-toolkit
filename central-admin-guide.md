@@ -78,7 +78,7 @@ Admins of the setups add this to their bedrock.yaml, then run bedrock-admin appl
     bucket: bedrock-reports-999999999999
     region: us-east-1
 
-(add include_emails: true under it to also send users' emails)
+(their reports list each user's email; add include_emails: false under it to send counts only)
 ```
 
 <details>
@@ -107,11 +107,16 @@ pass `--report-bucket` and `--report-region` to `bedrock-admin configure`) and r
 report:
   bucket: bedrock-reports-999999999999
   region: us-east-1        # the bucket's region
-  include_emails: false    # true also sends each user's email, product, set up and paused
+  # include_emails: false  # send counts only, no user's email
 ```
 
-`apply` sends the first report at once and creates the daily schedule. Ask for
-`include_emails: true` only if you need to see who, not just how many; it's the team's choice.
+`apply` sends the first report at once and creates the daily schedule. By default each report lists
+the setup's onboarded users: email, kind, product, set up and paused. Those emails leave the team's
+account for your bucket; a team that doesn't want that sets `include_emails: false` and applies, and
+its reports carry counts only. It's the team's choice. A setup that applied with an older
+`bedrock-admin` sends emails once its admin upgrades and runs `apply` (`plan` shows
+`update the central report settings: now with users' emails`), unless its file says
+`include_emails: false`.
 
 ## 3. Read the reports
 
@@ -128,6 +133,14 @@ bedrock-reports-999999999999 in us-east-1.` With several tagged buckets it lists
 ACCOUNT       ID       REGION     VERSION  PRODUCTS             ONBOARDED  SET UP  PAUSED  ACTIVE  SPEND (USD)  MONTH    REPORTED  STATUS
 111111111111  bedrock  us-east-1  v1.2.0   harvester, longhorn  25         10      0       8/25    412.30       2026-10  3h ago    active
 222222222222  bedrock  eu-west-1  v1.2.0   rancher              12         3       1       2/12    57.10        2026-10  5h ago    active
+
+Users of 111111111111/bedrock:
+  EMAIL              PRODUCT    KIND      SET UP  PAUSED
+  achen@example.com  longhorn   sso       yes     no
+  bkim@example.com   harvester  iam-user  no      no
+  ...
+
+Users of 222222222222/bedrock: 12 onboarded, not listed (it has include_emails: false).
 
 PRODUCT    SETUPS  ONBOARDED  SET UP  PAUSED  SPEND (USD)
 longhorn   1       22         8       0       380.00
@@ -148,6 +161,11 @@ older than the report, shows its users' budgets' spend instead, and the
 note below the table names it. Budgets filter by the user's email only, so a person in two setups
 of one account (for example while moving to a new id) counts in both. A report from a version before v1.2.0 has no products and shows `-` until the team applies
 with a newer one. `--json` prints the full reports, with emails where sent.
+
+Below the table, each `active` setup with users lists them, by email. A setup that sends counts only
+gets one line saying why: `include_emails: false`, or an older `bedrock-admin` (ask the team to
+upgrade and apply). `--no-users` leaves the lists out, for a large fleet. `--format csv` and
+`markdown` never list users or emails: they are for sharing.
 Objects that aren't valid reports, or whose content doesn't match their key, are listed as problems.
 
 When the profile may list the organization's accounts (the management account or a delegated
@@ -260,7 +278,8 @@ includes users' emails, unlike `--json`. `--format` can't be used with `--json`.
 | `users` | Counts: `onboarded`, `set_up`, `paused`, `iam_users` |
 | `month`, `spend_usd` | This month's actual spend, summed over the users' budgets (lags up to a day). `fleet report --json` replaces it, and each product's, with the daily usage's tracked spend when the setup sent usage that month with a cost export at most 2 days older than the report, and adds `spend_from: usage` |
 | `products` | Per product (each user's, else the setup's): `product`, `users` counts, `spend_usd` |
-| `people` | Only with `include_emails: true`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
+| `include_emails` | The setup's `include_emails` (missing from older versions' reports) |
+| `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
 
 The daily usage, `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`, rewritten each day: `month`,
 `as_of` (the newest cost export hour), `days` (each day's `active_users`, `tracked_usd` and the same
@@ -303,6 +322,7 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | Only some accounts may report | `bedrock-admin fleet init --accounts 111111111111,222222222222` |
 | See what `fleet init` would change | `bedrock-admin fleet init --dry-run` |
 | Read every setup's latest report | `bedrock-admin fleet report` |
+| The same without each setup's users | `bedrock-admin fleet report --no-users` |
 | Full reports as JSON | `bedrock-admin fleet report --json` |
 | Each team's active users and spend | `bedrock-admin fleet report --by product` |
 | The fleet, or one team, per day | `bedrock-admin fleet report --by day` (`--product NAME`) |

@@ -37,6 +37,8 @@ type App struct {
 	fleetFormat string
 	// fleetHidden is how many removed setups fleet report left out.
 	fleetHidden int
+	// fleetNoUsers is fleet report's --no-users: no list of each setup's users in the text view.
+	fleetNoUsers bool
 	// Login signs in for the login command; nil means the real sign-in.
 	Login *sso.Login
 	// Identity returns the caller ARN of a profile for whoami; nil means STS.

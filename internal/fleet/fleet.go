@@ -192,16 +192,18 @@ type Defaults struct {
 
 // Setup is the part of a report that comes from bedrock.yaml. apply passes it to the Lambda.
 type Setup struct {
-	ID            string   `json:"id"`
-	Region        string   `json:"region"`
-	Version       string   `json:"version"`
-	Product       string   `json:"product,omitempty"`
-	Defaults      Defaults `json:"defaults"`
-	Models        []string `json:"models,omitempty"`
-	WebSearch     bool     `json:"web_search"`
-	Bucket        string   `json:"bucket"`
-	BucketRegion  string   `json:"bucket_region"`
-	IncludeEmails bool     `json:"include_emails,omitempty"`
+	ID           string   `json:"id"`
+	Region       string   `json:"region"`
+	Version      string   `json:"version"`
+	Product      string   `json:"product,omitempty"`
+	Defaults     Defaults `json:"defaults"`
+	Models       []string `json:"models,omitempty"`
+	WebSearch    bool     `json:"web_search"`
+	Bucket       string   `json:"bucket"`
+	BucketRegion string   `json:"bucket_region"`
+	// IncludeEmails is always written, so a setup from before it became the default (absent) can be
+	// told from one that opted out (false).
+	IncludeEmails bool `json:"include_emails"`
 }
 
 // SetupFrom builds the setup part from the config.
@@ -210,10 +212,10 @@ func SetupFrom(cfg *config.Config, version string) Setup {
 	return Setup{ID: cfg.ID, Region: cfg.Region, Version: version, Product: cfg.Product,
 		Defaults: Defaults{LimitUSD: d.LimitUSD, PauseAtPercent: d.PauseAtPercent, AlertAtPercent: d.AlertAtPercent},
 		Models:   cfg.Models, WebSearch: cfg.WebSearch.Enabled, Bucket: cfg.Report.Bucket, BucketRegion: cfg.Report.Region,
-		IncludeEmails: cfg.Report.IncludeEmails}
+		IncludeEmails: cfg.Report.Emails()}
 }
 
-// Person is one user in a report with include_emails.
+// Person is one user in a report of a setup with include_emails on (the default).
 type Person struct {
 	Email   string `json:"email"`
 	Kind    string `json:"kind"`
@@ -248,7 +250,9 @@ type Report struct {
 	// replaced by the tracked spend of the setup's daily usage (UseTrackedSpend).
 	SpendFrom string           `json:"spend_from,omitempty"`
 	Products  []ProductSummary `json:"products,omitempty"`
-	People    []Person         `json:"people,omitempty"`
+	// IncludeEmails is the setup's include_emails; nil in reports from versions that didn't send it.
+	IncludeEmails *bool    `json:"include_emails,omitempty"`
+	People        []Person `json:"people,omitempty"`
 }
 
 // ProductSummary is one product's users and spend in a report.
@@ -292,7 +296,8 @@ func cents(v float64) float64 { return float64(int64(v*100+0.5)) / 100 }
 func Build(s Setup, account, status, source string, us []User, now time.Time) Report {
 	r := Report{Schema: SchemaVersion, Account: account, ID: s.ID, Region: s.Region, Version: s.Version, Product: s.Product, Status: status,
 		Source: source, ReportedAt: now.UTC().Truncate(time.Second), Defaults: s.Defaults, Models: s.Models,
-		WebSearch: s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product)}
+		WebSearch: s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product),
+		IncludeEmails: &s.IncludeEmails}
 	for _, u := range us {
 		r.SpendUSD += u.SpendUSD
 		if s.IncludeEmails {

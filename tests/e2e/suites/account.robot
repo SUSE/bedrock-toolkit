@@ -158,7 +158,9 @@ Apply Sends The Central Report
     Should Be Equal    ${report}[status]    active
     Should Be Equal    ${report}[source]    apply
     Should Be Equal    ${report}[id]    ${ID}
-    Should Not Contain    ${report}    people
+    # include_emails is on by default: the report lists each onboarded user.
+    Should Be True    ${report}[include_emails]
+    Report Lists Its Users    ${report}
     Plan Should Show No Changes
 
 The Lambda Sends The Daily Report And Usage
@@ -166,6 +168,7 @@ The Lambda Sends The Daily Report And Usage
     ${report}=    Central Report
     Should Be Equal    ${report}[source]    lambda
     Should Be Equal    ${report}[status]    active
+    Report Lists Its Users    ${report}
     ${u}=    Central Usage
     Should Be Equal    ${u}[month]    ${report}[month]
 
@@ -366,3 +369,8 @@ Tear Down If Set Up
     IF    ${exists}    Tear Down Run
     ${keep}=    Keep Setup
     IF    not ${keep}    Delete Report Bucket
+
+Report Lists Its Users
+    [Arguments]    ${report}
+    ${listed}=    Evaluate    len($report.get("people", []))
+    Should Be Equal As Integers    ${listed}    ${report}[users][onboarded]

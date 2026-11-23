@@ -87,7 +87,16 @@ func envChange(have, want map[string]string) string {
 	case want[EnvReportSetup] == "":
 		return "turn off the central report"
 	}
+	if sendsEmails(want[EnvReportSetup]) && !sendsEmails(have[EnvReportSetup]) {
+		return "update the central report settings: now with users' emails"
+	}
 	return "update the central report settings"
+}
+
+// sendsEmails reports whether a REPORT_SETUP value sends users' emails.
+func sendsEmails(setup string) bool {
+	var s fleet.Setup
+	return json.Unmarshal([]byte(setup), &s) == nil && s.IncludeEmails
 }
 
 func mergeKeys(a, b map[string]string) map[string]bool {
@@ -369,9 +378,19 @@ func DeployedReport(ctx context.Context, l interface {
 	if f.Environment == nil || f.Environment.Variables[EnvReportSetup] == "" {
 		return config.Report{}, nil
 	}
-	var s fleet.Setup
+	var s struct {
+		Bucket        string `json:"bucket"`
+		BucketRegion  string `json:"bucket_region"`
+		IncludeEmails *bool  `json:"include_emails"`
+	}
 	if err := json.Unmarshal([]byte(f.Environment.Variables[EnvReportSetup]), &s); err != nil {
 		return config.Report{}, fmt.Errorf("reading %s of Lambda %s: %w", EnvReportSetup, policy.LambdaName(id), err)
 	}
-	return config.Report{Bucket: s.Bucket, Region: s.BucketRegion, IncludeEmails: s.IncludeEmails}, nil
+	r := config.Report{Bucket: s.Bucket, Region: s.BucketRegion}
+	// Absent: written before emails became the default, with include_emails unset or false; leave it
+	// unset, as for any setup that upgrades. Only an explicit false opts out.
+	if s.IncludeEmails != nil && !*s.IncludeEmails {
+		r.IncludeEmails = aws.Bool(false)
+	}
+	return r, nil
 }
