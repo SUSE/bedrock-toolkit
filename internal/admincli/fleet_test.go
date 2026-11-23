@@ -398,3 +398,37 @@ func TestWriteFleetHiddenNote(t *testing.T) {
 		t.Errorf("lacks %q:\n%s", want, out.String())
 	}
 }
+
+func TestFleetPinnedColumns(t *testing.T) {
+	r := fleet.Report{Account: "111111111111", ID: "team", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 1},
+		People: []fleet.Person{{Email: "achen@example.com", Kind: fleet.KindSSO, Product: "longhorn", SetUp: true}}}
+	names := map[string]string{"111111111111": "dev"}
+	header := func(out string) string { return strings.Fields(strings.SplitN(out, "\n", 2)[0])[0] }
+
+	var out bytes.Buffer
+	a := &App{Out: &out, fleetFormat: "text", fleetPinned: pinnedColumns("user", []string{"111111111111"}, []string{"team"}, "longhorn")}
+	_ = writeFleetByUser(a, []fleet.Report{r}, "longhorn", names)
+	want := "EMAIL              KIND  SET UP  PAUSED\nachen@example.com  sso   yes     no\n\n1 user.\n"
+	if out.String() != want {
+		t.Errorf("--by user, one account, id and product: got\n%s\nwant\n%s", out.String(), want)
+	}
+
+	out.Reset()
+	a.fleetPinned = pinnedColumns("user", []string{"111111111111", "222222222222"}, nil, "")
+	_ = writeFleetByUser(a, []fleet.Report{r}, "", names)
+	if h := header(out.String()); h != "NAME" {
+		t.Errorf("--by user, two accounts: first column %q, want NAME\n%s", h, out.String())
+	}
+
+	for _, tc := range []struct {
+		format, first string
+	}{{"text", "REGION"}, {"markdown", "NAME"}} {
+		out.Reset()
+		a := &App{Out: &out, fleetFormat: tc.format, fleetPinned: pinnedColumns("setup", []string{"111111111111"}, []string{"team"}, "")}
+		_ = writeFleet(a, []fleet.Report{r}, nil, names, time.Now())
+		if !strings.Contains(out.String(), tc.first) || (tc.format == "text" && header(out.String()) != tc.first) ||
+			(tc.format == "markdown" && !strings.Contains(out.String(), "| NAME | ACCOUNT | ID |")) {
+			t.Errorf("--by setup %s, one account and id: want first column %s:\n%s", tc.format, tc.first, out.String())
+		}
+	}
+}

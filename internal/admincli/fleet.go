@@ -519,7 +519,9 @@ day per day and --by month per month (the last --months, 6 by default), with a b
 They count every setup that sent daily usage that month, also uninstalled ones.
 
 --account and --id keep only the setups in that account or with that id, in every view; repeat
-them for more. With both, a setup must match both.
+them for more. With both, a setup must match both. In text, the setup and user tables leave out a
+column a filter fixes to one value: ACCOUNT and NAME with one --account, ID with one --id, PRODUCT
+with --by user --product. csv and markdown keep every column, as they are read without the command.
 
 --sort orders the setups (by setup only), highest first: spend (the default), set-up or
 onboarded. Ties are ordered by account and id.
@@ -556,6 +558,7 @@ Without --bucket it reads the bucket fleet init tagged.`,
 				return errors.New("--format and --json can't be used together")
 			}
 			a.fleetFormat = format
+			a.fleetPinned = pinnedColumns(by, accounts, ids, product)
 			if err := checkFleetUsageFlags(by, product, month, months, cmd.Flags().Changed("months"), now); err != nil {
 				return err
 			}
@@ -825,6 +828,7 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 		}
 		return a.writeShare("Fleet report, "+now.UTC().Format("January 2, 2006"), tables, notes)
 	}
+	header, rows = unpinned(a, header, rows)
 	writeTabs(a, header, rows)
 	if known {
 		a.printf("\n")
@@ -926,13 +930,61 @@ func writeFleetByUser(a *App, reports []fleet.Report, product string, names map[
 		}
 	}
 	if len(rows) > 0 {
+		header, rows = unpinned(a, header, rows)
 		writeTabs(a, header, rows)
-		a.printf("\n%d users.\n", len(rows))
+		a.printf("\n%s.\n", countUsers(len(rows)))
 	}
 	for _, n := range out.NotListed {
 		a.printf("%s.\n", n)
 	}
 	return nil
+}
+
+// pinnedColumns are the columns of the --by setup or user table that the filters fix to one value.
+func pinnedColumns(by string, accounts, ids []string, product string) []string {
+	var cols []string
+	if len(accounts) == 1 {
+		cols = append(cols, "ACCOUNT", "NAME")
+	}
+	if len(ids) == 1 {
+		cols = append(cols, "ID")
+	}
+	if product != "" && by == "user" {
+		cols = append(cols, "PRODUCT")
+	}
+	return cols
+}
+
+// unpinned leaves out of a text table the columns in a.fleetPinned.
+func unpinned(a *App, header []string, rows [][]string) ([]string, [][]string) {
+	var keep []int
+	for i, h := range header {
+		if !slices.Contains(a.fleetPinned, h) {
+			keep = append(keep, i)
+		}
+	}
+	if len(keep) == len(header) {
+		return header, rows
+	}
+	pick := func(r []string) []string {
+		out := make([]string, len(keep))
+		for i, k := range keep {
+			out[i] = r[k]
+		}
+		return out
+	}
+	outRows := make([][]string, len(rows))
+	for i, r := range rows {
+		outRows[i] = pick(r)
+	}
+	return pick(header), outRows
+}
+
+func countUsers(n int) string {
+	if n == 1 {
+		return "1 user"
+	}
+	return fmt.Sprintf("%d users", n)
 }
 
 func yesNo(b bool) string {

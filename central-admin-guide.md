@@ -175,10 +175,10 @@ once. `--id` and `--product` narrow it further:
 
 ```text
 $ bedrock-admin fleet report --by user --account 111111111111
-ACCOUNT       ID       EMAIL              PRODUCT    KIND      SET UP  PAUSED
-111111111111  bedrock  achen@example.com  longhorn   sso       yes     no
-111111111111  bedrock  bkim@example.com   harvester  iam-user  no      no
-111111111111  bedrock  cdiaz@example.com  longhorn   sso       no      yes
+ID       EMAIL              PRODUCT    KIND      SET UP  PAUSED
+bedrock  achen@example.com  longhorn   sso       yes     no
+bedrock  bkim@example.com   harvester  iam-user  no      no
+bedrock  cdiaz@example.com  longhorn   sso       no      yes
 ...
 
 25 users.
@@ -242,8 +242,10 @@ same.
 ### Some setups
 
 `--account` and `--id` keep only the setups in that account or with that id, in every view (repeat
-them for more; with both, a setup must match both). An account or id no setup has is an error that
-lists the known ones:
+them for more; with both, a setup must match both). The text tables of setups and users leave out
+a column the filter fixes to one value: `ACCOUNT` and `NAME` with one `--account`, `ID` with one
+`--id`, and `PRODUCT` with `--by user --product`; csv and `markdown` keep every column, as they are
+read without the command. An account or id no setup has is an error that lists the known ones:
 
 ```console
 $ bedrock-admin fleet report --id mlm1 --id mlm2 --by day
