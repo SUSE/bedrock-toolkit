@@ -502,10 +502,13 @@ func (a *App) fleetReportCmd() *cobra.Command {
 		Short: "Show the latest report of every setup",
 		Long: `fleet report reads the central report bucket and shows one line per setup (account and id):
 its products, users (onboarded, set up, paused), this month's spend, when it last reported and
-whether it is still installed, then each installed setup's users (email, product, kind, set up,
-paused), then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
+whether it is still installed, then each installed setup's users' emails, wrapped (marked "not set
+up" or "paused"), then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
 A setup with include_emails: false, or on an older bedrock-admin without include_emails: true, sends
-counts only; a line says which. --no-users leaves the lists out, for large fleets.
+counts only; a line says which. --no-users leaves the emails out.
+
+--by user prints one line per user of the installed setups: account, id, email, product, kind, set
+up and paused, by account, id and email. It takes --product to keep one product's users.
 ACTIVE is the users who spent at least $0.01 this month, of those onboarded, from the setup's daily
 usage file ("-" when the setup doesn't send one yet). SPEND is that file's tracked spend of the
 setup's own personal roles; without the file, or when its cost export is more than 2 days older
@@ -527,12 +530,13 @@ Uninstalled and moved setups are shown until the end of the month they last repo
 them later too (by setup only). The other views always count them for the months they sent.
 
 --format csv or markdown prints the same view to share: plain numbers, no bars, ACTIVE split into
-ACTIVE and ONBOARDED, a PARTIAL column instead of *, and no users' emails. csv is the main table only, for
+ACTIVE and ONBOARDED, a PARTIAL column instead of *, and no users' emails (so not with --by user). csv is the main table only, for
 spreadsheets; markdown adds the title, the product totals and the notes, for wikis and chat.
 --json prints the full reports, with users' emails for setups that send them, and the daily usage.
 Without --bucket it reads the bucket fleet init tagged.`,
 		Example: `  bedrock-admin fleet report
   bedrock-admin fleet report --no-users
+  bedrock-admin fleet report --by user --product rancher
   bedrock-admin fleet report --by product
   bedrock-admin fleet report --by day --product rancher
   bedrock-admin fleet report --by product --month 2026-04
@@ -566,6 +570,9 @@ Without --bucket it reads the bucket fleet init tagged.`,
 			}
 			if noUsers && (by != "setup" || format != "text" || a.JSON) {
 				return errors.New("--no-users works only with the text view of --by setup")
+			}
+			if by == "user" && format != "text" {
+				return errors.New("--by user can't be used with --format: it lists users' emails, and shared views hold none")
 			}
 			a.fleetNoUsers = noUsers
 			if err := fleet.SortReports(nil, sortBy); err != nil {
@@ -607,6 +614,14 @@ Without --bucket it reads the bucket fleet init tagged.`,
 				}()
 				return writeFleetMonths(a, product, fleet.LastMonths(month, months), reports, byMonth, now)
 			}
+			if by == "user" {
+				defer func() {
+					for _, p := range problems {
+						_, _ = fmt.Fprintf(a.Err, "warning: %s\n", p)
+					}
+				}()
+				return writeFleetByUser(a, reports, product, accountNames(ctx, c))
+			}
 			us, err := fleet.ReadUsage(ctx, s3c, rb.Name, month, reports)
 			if err != nil {
 				return err
@@ -644,15 +659,15 @@ Without --bucket it reads the bucket fleet init tagged.`,
 	fl := cmd.Flags()
 	fl.StringVar(&bucket, "bucket", "", "name of the central report bucket (default: the one fleet init tagged)")
 	fl.StringVar(&region, "region", "", "region of the bucket (default: the bucket's own)")
-	fl.StringVar(&by, "by", "setup", "setup, product, day or month")
-	fl.StringVar(&product, "product", "", "with --by product, day or month: only this product")
+	fl.StringVar(&by, "by", "setup", "setup, product, day, month or user")
+	fl.StringVar(&product, "product", "", "with --by product, day, month or user: only this product")
 	fl.StringVar(&month, "month", "", "with --by product, day or month: this month (YYYY-MM) instead of the current one (with --by month: the last month)")
 	fl.StringSliceVar(&accounts, "account", nil, "only the setups in this AWS account; repeat for more")
 	fl.StringSliceVar(&ids, "id", nil, "only the setups with this id; repeat for more")
 	fl.StringVar(&sortBy, "sort", "spend", "with --by setup: spend, set-up or onboarded (highest first)")
 	fl.BoolVar(&all, "all", false, "with --by setup: also uninstalled and moved setups from earlier months")
 	fl.IntVar(&months, "months", 6, "with --by month: how many months, up to 24")
-	fl.BoolVar(&noUsers, "no-users", false, "with --by setup: don't list each setup's users (text view only)")
+	fl.BoolVar(&noUsers, "no-users", false, "with --by setup: don't list each setup's users' emails (text view only)")
 	fl.StringVar(&format, "format", "text", "text, csv or markdown (to share: plain numbers, no emails)")
 	return cmd
 }
@@ -835,8 +850,12 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 	return nil
 }
 
-// writeFleetUsers lists each installed setup's onboarded users, in the setups' order, by email.
-// A setup that sends counts only gets a line saying why.
+// fleetUsersWidth is the width the default view wraps each setup's emails to.
+const fleetUsersWidth = 100
+
+// writeFleetUsers lists each installed setup's onboarded users, in the setups' order: their emails by
+// email, wrapped, each marked when not set up or paused. A setup that sends counts only gets a line
+// saying why. --by user is the full table.
 func writeFleetUsers(a *App, reports []fleet.Report, names map[string]string) {
 	for _, r := range reports {
 		if r.Status != fleet.StatusActive || r.Users.Onboarded == 0 {
@@ -847,26 +866,132 @@ func writeFleetUsers(a *App, reports []fleet.Report, names map[string]string) {
 			title += " (" + n + ")"
 		}
 		if len(r.People) == 0 {
-			why := "it has include_emails: false"
-			if r.IncludeEmails == nil {
-				why = fmt.Sprintf("bedrock-admin %s sends counts only; upgrade it and apply", r.Version)
-			}
-			a.printf("\nUsers of %s: %d onboarded, not listed (%s).\n", title, r.Users.Onboarded, why)
+			a.printf("\nUsers of %s: %d onboarded, not listed (%s).\n", title, r.Users.Onboarded, noPeopleWhy(r))
 			continue
 		}
-		people := slices.Clone(r.People)
-		sort.Slice(people, func(i, j int) bool { return people[i].Email < people[j].Email })
-		rows := make([][]string, len(people))
-		for i, p := range people {
-			product := p.Product
-			if product == "" {
-				product = noProduct
+		a.printf("\nUsers of %s (%d):\n", title, len(r.People))
+		line := " "
+		for i, p := range sortedPeople(r.People) {
+			item := " " + p.Email
+			if m := personMarks(p); m != "" {
+				item += " (" + m + ")"
 			}
-			rows[i] = []string{"  " + p.Email, product, p.Kind, yesNo(p.SetUp), yesNo(p.Paused)}
+			if i < len(r.People)-1 {
+				item += ","
+			}
+			if len(line) > 1 && len(line)+len(item) > fleetUsersWidth {
+				a.printf("%s\n", line)
+				line = " "
+			}
+			line += item
 		}
-		a.printf("\nUsers of %s:\n", title)
-		writeTabs(a, []string{"  EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}, rows)
+		a.printf("%s\n", line)
 	}
+}
+
+// noPeopleWhy is why a report with users lists none.
+func noPeopleWhy(r fleet.Report) string {
+	if r.IncludeEmails == nil {
+		return fmt.Sprintf("bedrock-admin %s sends counts only; upgrade it and apply", r.Version)
+	}
+	return "it has include_emails: false"
+}
+
+func sortedPeople(ps []fleet.Person) []fleet.Person {
+	out := slices.Clone(ps)
+	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
+	return out
+}
+
+// personMarks is what sets a user apart from the usual set-up, unpaused one.
+func personMarks(p fleet.Person) string {
+	var m []string
+	if !p.SetUp {
+		m = append(m, "not set up")
+	}
+	if p.Paused {
+		m = append(m, "paused")
+	}
+	return strings.Join(m, ", ")
+}
+
+// FleetUserJSON is one user of fleet report --by user --json.
+type FleetUserJSON struct {
+	Account string `json:"account"`
+	Name    string `json:"account_name,omitempty"`
+	ID      string `json:"id"`
+	fleet.Person
+}
+
+// FleetUsersJSON is fleet report --by user --json.
+type FleetUsersJSON struct {
+	Users []FleetUserJSON `json:"users"`
+	// NotListed are the installed setups with users that send counts only, and why.
+	NotListed []string `json:"not_listed,omitempty"`
+}
+
+// writeFleetByUser prints one line per user of the installed setups, by account, id and email.
+func writeFleetByUser(a *App, reports []fleet.Report, product string, names map[string]string) error {
+	out := FleetUsersJSON{Users: []FleetUserJSON{}}
+	reports = slices.Clone(reports)
+	sort.SliceStable(reports, func(i, j int) bool {
+		if reports[i].Account != reports[j].Account {
+			return reports[i].Account < reports[j].Account
+		}
+		return reports[i].ID < reports[j].ID
+	})
+	for _, r := range reports {
+		if r.Status != fleet.StatusActive || r.Users.Onboarded == 0 {
+			continue
+		}
+		if len(r.People) == 0 {
+			if product == "" || slices.ContainsFunc(reportProducts(r), func(p fleet.ProductSummary) bool { return p.Product == product }) {
+				out.NotListed = append(out.NotListed, fmt.Sprintf("%s/%s: %d onboarded, not listed (%s)", r.Account, r.ID, r.Users.Onboarded, noPeopleWhy(r)))
+			}
+			continue
+		}
+		for _, p := range sortedPeople(r.People) {
+			if product == "" || p.Product == product {
+				out.Users = append(out.Users, FleetUserJSON{Account: r.Account, Name: names[r.Account], ID: r.ID, Person: p})
+			}
+		}
+	}
+	if a.JSON {
+		enc := json.NewEncoder(a.Out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+	if len(out.Users) == 0 && len(out.NotListed) == 0 {
+		a.printf("No users.\n")
+		return nil
+	}
+	header := []string{"ACCOUNT", "ID", "EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}
+	if len(names) > 0 {
+		header = append([]string{"NAME"}, header...)
+	}
+	rows := make([][]string, len(out.Users))
+	for i, u := range out.Users {
+		product := u.Product
+		if product == "" {
+			product = noProduct
+		}
+		rows[i] = []string{u.Account, u.ID, u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused)}
+		if len(names) > 0 {
+			n := u.Name
+			if n == "" {
+				n = "-"
+			}
+			rows[i] = append([]string{n}, rows[i]...)
+		}
+	}
+	if len(rows) > 0 {
+		writeTabs(a, header, rows)
+		a.printf("\n%d users.\n", len(rows))
+	}
+	for _, n := range out.NotListed {
+		a.printf("%s.\n", n)
+	}
+	return nil
 }
 
 func yesNo(b bool) string {

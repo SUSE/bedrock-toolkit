@@ -3,6 +3,8 @@ package admincli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,10 +120,7 @@ func TestWriteFleetUsers(t *testing.T) {
 	_ = writeFleet(a, reports, nil, map[string]string{"111111111111": "rancher-dev"}, now)
 	s := out.String()
 	for _, want := range []string{
-		"\nUsers of 111111111111/team (rancher-dev):\n" +
-			"  EMAIL              PRODUCT   KIND      SET UP  PAUSED\n" +
-			"  achen@example.com  longhorn  iam-user  no      yes\n" +
-			"  zoe@example.com    rancher   sso       yes     no\n",
+		"\nUsers of 111111111111/team (rancher-dev) (2):\n  achen@example.com (not set up, paused), zoe@example.com\n",
 		"Users of 222222222222/private: 3 onboarded, not listed (it has include_emails: false).",
 		"Users of 333333333333/old: 4 onboarded, not listed (bedrock-admin v1.1.0 sends counts only; upgrade it and apply).",
 	} {
@@ -151,6 +150,68 @@ func TestWriteFleetUsers(t *testing.T) {
 	}
 	if code, _, errs := run(t, "fleet", "report", "--no-users", "--by", "product"); code == 0 || !strings.Contains(errs, "--no-users") {
 		t.Errorf("--no-users with --by product: %d %s", code, errs)
+	}
+}
+
+func TestWriteFleetUsersWraps(t *testing.T) {
+	r := fleet.Report{Account: "111111111111", ID: "big", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 200}}
+	for i := range 200 {
+		r.People = append(r.People, fleet.Person{Email: fmt.Sprintf("user%03d@example.com", i), SetUp: true})
+	}
+	var out bytes.Buffer
+	writeFleetUsers(&App{Out: &out}, []fleet.Report{r}, nil)
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if lines[0] != "Users of 111111111111/big (200):" || len(lines) != 51 {
+		t.Fatalf("%d lines:\n%s", len(lines), out.String())
+	}
+	for _, l := range lines[1:] {
+		if len(l) > fleetUsersWidth || !strings.HasPrefix(l, "  user") {
+			t.Errorf("line %q", l)
+		}
+	}
+	if !strings.HasSuffix(lines[len(lines)-1], "user199@example.com") || strings.Count(out.String(), "@") != 200 {
+		t.Errorf("not every user, or a trailing comma:\n%s", out.String())
+	}
+}
+
+func TestWriteFleetByUser(t *testing.T) {
+	off := false
+	reports := []fleet.Report{
+		{Account: "222222222222", ID: "b", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 2}, People: []fleet.Person{
+			{Email: "zoe@example.com", Kind: fleet.KindSSO, Product: "rancher", SetUp: true},
+			{Email: "achen@example.com", Kind: fleet.KindIAMUser, Product: "longhorn", Paused: true}}},
+		{Account: "111111111111", ID: "a", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 1}, People: []fleet.Person{
+			{Email: "bkim@example.com", Kind: fleet.KindSSO, Product: "rancher", SetUp: true}}},
+		{Account: "333333333333", ID: "c", Product: "rancher", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 3}, IncludeEmails: &off},
+		{Account: "444444444444", ID: "d", Status: fleet.StatusUninstalled, Users: fleet.Counts{Onboarded: 1},
+			People: []fleet.Person{{Email: "gone@example.com"}}},
+	}
+	var out bytes.Buffer
+	if err := writeFleetByUser(&App{Out: &out}, reports, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "ACCOUNT       ID  EMAIL              PRODUCT   KIND      SET UP  PAUSED\n" +
+		"111111111111  a   bkim@example.com   rancher   sso       yes     no\n" +
+		"222222222222  b   achen@example.com  longhorn  iam-user  no      yes\n" +
+		"222222222222  b   zoe@example.com    rancher   sso       yes     no\n" +
+		"\n3 users.\n" +
+		"333333333333/c: 3 onboarded, not listed (it has include_emails: false).\n"
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+
+	out.Reset()
+	_ = writeFleetByUser(&App{Out: &out, JSON: true}, reports, "longhorn", map[string]string{"222222222222": "dev"})
+	var j FleetUsersJSON
+	if err := json.Unmarshal(out.Bytes(), &j); err != nil || len(j.Users) != 1 || j.Users[0].Email != "achen@example.com" ||
+		j.Users[0].Name != "dev" || j.Users[0].Account != "222222222222" || len(j.NotListed) != 0 {
+		t.Errorf("--product longhorn --json: %+v %v\n%s", j, err, out.String())
+	}
+
+	for _, args := range [][]string{{"--by", "user", "--format", "csv"}, {"--by", "user", "--month", "2026-01"}} {
+		if code, _, errs := run(t, append([]string{"fleet", "report"}, args...)...); code == 0 || !strings.Contains(errs, args[2]) {
+			t.Errorf("%v: %d %s", args, code, errs)
+		}
 	}
 }
 
@@ -277,7 +338,7 @@ func TestWriteFleetUsage(t *testing.T) {
 }
 
 func TestFleetUsageFlags(t *testing.T) {
-	for _, args := range [][]string{{"--by", "user"}, {"--product", "x"}, {"--month", "2026-04"}, {"--by", "day", "--month", "26-04"},
+	for _, args := range [][]string{{"--by", "users"}, {"--product", "x"}, {"--month", "2026-04"}, {"--by", "day", "--month", "26-04"},
 		{"--by", "day", "--month", "2999-01"}, {"--by", "day", "--months", "3"}, {"--by", "month", "--months", "0"}, {"--by", "month", "--months", "25"}} {
 		code, _, errs := run(t, append([]string{"fleet", "report"}, args...)...)
 		if code == 0 || !strings.Contains(errs, "--") {

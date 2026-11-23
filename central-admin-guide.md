@@ -134,11 +134,9 @@ ACCOUNT       ID       REGION     VERSION  PRODUCTS             ONBOARDED  SET U
 111111111111  bedrock  us-east-1  v1.2.0   harvester, longhorn  25         10      0       8/25    412.30       2026-10  3h ago    active
 222222222222  bedrock  eu-west-1  v1.2.0   rancher              12         3       1       2/12    57.10        2026-10  5h ago    active
 
-Users of 111111111111/bedrock:
-  EMAIL              PRODUCT    KIND      SET UP  PAUSED
-  achen@example.com  longhorn   sso       yes     no
-  bkim@example.com   harvester  iam-user  no      no
-  ...
+Users of 111111111111/bedrock (25):
+  achen@example.com, bkim@example.com (not set up), cdiaz@example.com (not set up, paused),
+  dlee@example.com, ...
 
 Users of 222222222222/bedrock: 12 onboarded, not listed (it has include_emails: false).
 
@@ -162,10 +160,26 @@ note below the table names it. Budgets filter by the user's email only, so a per
 of one account (for example while moving to a new id) counts in both. A report from a version before v1.2.0 has no products and shows `-` until the team applies
 with a newer one. `--json` prints the full reports, with emails where sent.
 
-Below the table, each `active` setup with users lists them, by email. A setup that sends counts only
-gets one line saying why: `include_emails: false`, or an older `bedrock-admin` (ask the team to
-upgrade and apply). `--no-users` leaves the lists out, for a large fleet. `--format csv` and
-`markdown` never list users or emails: they are for sharing.
+Below the table, each `active` setup with users lists their emails, sorted and wrapped, so hundreds
+of users take a few lines; a user is marked `not set up` or `paused` when so. A setup that sends
+counts only gets one line saying why: `include_emails: false`, or an older `bedrock-admin` (ask the
+team to upgrade and apply). `--no-users` leaves the emails out. `--format csv` and `markdown` never
+list users or emails: they are for sharing.
+
+`--by user` is the full list, one line per user of the `active` setups, by account, id and email;
+`--product` keeps one product's users, and `--account` and `--id` work as everywhere. `--json`
+prints the same as `users` (and `not_listed` for setups that send counts only). It can't be used
+with `--format`.
+
+```text
+$ bedrock-admin fleet report --by user --product longhorn
+ACCOUNT       ID       EMAIL              PRODUCT   KIND  SET UP  PAUSED
+111111111111  bedrock  achen@example.com  longhorn  sso   yes     no
+111111111111  bedrock  cdiaz@example.com  longhorn  sso   no      yes
+...
+
+22 users.
+```
 Objects that aren't valid reports, or whose content doesn't match their key, are listed as problems.
 
 When the profile may list the organization's accounts (the management account or a delegated
@@ -323,6 +337,7 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | See what `fleet init` would change | `bedrock-admin fleet init --dry-run` |
 | Read every setup's latest report | `bedrock-admin fleet report` |
 | The same without each setup's users | `bedrock-admin fleet report --no-users` |
+| Every user, one per line | `bedrock-admin fleet report --by user` (`--product NAME`) |
 | Full reports as JSON | `bedrock-admin fleet report --json` |
 | Each team's active users and spend | `bedrock-admin fleet report --by product` |
 | The fleet, or one team, per day | `bedrock-admin fleet report --by day` (`--product NAME`) |
