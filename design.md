@@ -610,11 +610,12 @@ admins.
   older than the report (`spend_from: usage` in `--json`), else the report's budget spend, which counts a person in two
   setups of one account in both, since budgets filter by email only. It adds a
   `NAME` column when `organizations:ListAccounts` works, and notes setups with product `bedrock`, the
-  old default of `configure`, which now requires `--product`. Below the setup table it lists each
-  active setup's users' emails, sorted and wrapped to 100 columns, each marked when not set up or
-  paused, or one line on why a setup sends counts only (`include_emails` false, or missing: an older
-  version); `--no-users` leaves them out. `--by user` (with `--product`) is one line per user of the
-  active setups, by account, id and email; not with `--format`, which holds no emails.
+  old default of `configure`, which now requires `--product`. It shows counts, never users, so its
+  length grows with setups, not users. `--by user` lists users, one line each (account, id, email,
+  product, kind, set up, paused), of the active setups in the `--account` accounts only (required,
+  with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
+  (`include_emails` false, or missing: an older version). It refuses `--format`, which holds no
+  emails; `--json` without `--by` still has every report's `people`, for scripts.
   `--by product` and `--by day` (with `--product` and `--month`) read every setup's usage file for the
   month, including uninstalled setups', and sum them per product or per day; days from the oldest
   setup's `as_of` day on are partial. Active setups without a file are listed. `--by month` reads

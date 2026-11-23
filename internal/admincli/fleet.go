@@ -496,19 +496,17 @@ func (a *App) fleetReportCmd() *cobra.Command {
 	var ids, accounts []string
 	var sortBy string
 	var all bool
-	var noUsers bool
 	cmd := &cobra.Command{
 		Use:   "report",
 		Short: "Show the latest report of every setup",
 		Long: `fleet report reads the central report bucket and shows one line per setup (account and id):
 its products, users (onboarded, set up, paused), this month's spend, when it last reported and
-whether it is still installed, then each installed setup's users' emails, wrapped (marked "not set
-up" or "paused"), then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
-A setup with include_emails: false, or on an older bedrock-admin without include_emails: true, sends
-counts only; a line says which. --no-users leaves the emails out.
+whether it is still installed, then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
 
---by user prints one line per user of the installed setups: account, id, email, product, kind, set
-up and paused, by account, id and email. It takes --product to keep one product's users.
+--by user lists the users of the installed setups in the --account accounts (required: one
+account's users at a time, not the whole fleet's): one line per user with id, email, product, kind,
+set up and paused. It takes --id and --product to narrow it. A setup with include_emails: false, or
+on an older bedrock-admin without include_emails: true, sends counts only; a line says which.
 ACTIVE is the users who spent at least $0.01 this month, of those onboarded, from the setup's daily
 usage file ("-" when the setup doesn't send one yet). SPEND is that file's tracked spend of the
 setup's own personal roles; without the file, or when its cost export is more than 2 days older
@@ -535,8 +533,7 @@ spreadsheets; markdown adds the title, the product totals and the notes, for wik
 --json prints the full reports, with users' emails for setups that send them, and the daily usage.
 Without --bucket it reads the bucket fleet init tagged.`,
 		Example: `  bedrock-admin fleet report
-  bedrock-admin fleet report --no-users
-  bedrock-admin fleet report --by user --product rancher
+  bedrock-admin fleet report --by user --account 111122223333
   bedrock-admin fleet report --by product
   bedrock-admin fleet report --by day --product rancher
   bedrock-admin fleet report --by product --month 2026-04
@@ -568,13 +565,12 @@ Without --bucket it reads the bucket fleet init tagged.`,
 			if all && by != "setup" {
 				return errors.New("--all works only with --by setup")
 			}
-			if noUsers && (by != "setup" || format != "text" || a.JSON) {
-				return errors.New("--no-users works only with the text view of --by setup")
+			if by == "user" && len(accounts) == 0 {
+				return errors.New("--by user needs --account: it lists one account's users at a time")
 			}
 			if by == "user" && format != "text" {
 				return errors.New("--by user can't be used with --format: it lists users' emails, and shared views hold none")
 			}
-			a.fleetNoUsers = noUsers
 			if err := fleet.SortReports(nil, sortBy); err != nil {
 				return err
 			}
@@ -662,12 +658,11 @@ Without --bucket it reads the bucket fleet init tagged.`,
 	fl.StringVar(&by, "by", "setup", "setup, product, day, month or user")
 	fl.StringVar(&product, "product", "", "with --by product, day, month or user: only this product")
 	fl.StringVar(&month, "month", "", "with --by product, day or month: this month (YYYY-MM) instead of the current one (with --by month: the last month)")
-	fl.StringSliceVar(&accounts, "account", nil, "only the setups in this AWS account; repeat for more")
+	fl.StringSliceVar(&accounts, "account", nil, "only the setups in this AWS account; repeat for more (required with --by user)")
 	fl.StringSliceVar(&ids, "id", nil, "only the setups with this id; repeat for more")
 	fl.StringVar(&sortBy, "sort", "spend", "with --by setup: spend, set-up or onboarded (highest first)")
 	fl.BoolVar(&all, "all", false, "with --by setup: also uninstalled and moved setups from earlier months")
 	fl.IntVar(&months, "months", 6, "with --by month: how many months, up to 24")
-	fl.BoolVar(&noUsers, "no-users", false, "with --by setup: don't list each setup's users' emails (text view only)")
 	fl.StringVar(&format, "format", "text", "text, csv or markdown (to share: plain numbers, no emails)")
 	return cmd
 }
@@ -831,9 +826,6 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 		return a.writeShare("Fleet report, "+now.UTC().Format("January 2, 2006"), tables, notes)
 	}
 	writeTabs(a, header, rows)
-	if !a.fleetNoUsers {
-		writeFleetUsers(a, reports, names)
-	}
 	if known {
 		a.printf("\n")
 		writeTabs(a, productHeader, productRows)
@@ -850,45 +842,6 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 	return nil
 }
 
-// fleetUsersWidth is the width the default view wraps each setup's emails to.
-const fleetUsersWidth = 100
-
-// writeFleetUsers lists each installed setup's onboarded users, in the setups' order: their emails by
-// email, wrapped, each marked when not set up or paused. A setup that sends counts only gets a line
-// saying why. --by user is the full table.
-func writeFleetUsers(a *App, reports []fleet.Report, names map[string]string) {
-	for _, r := range reports {
-		if r.Status != fleet.StatusActive || r.Users.Onboarded == 0 {
-			continue
-		}
-		title := r.Account + "/" + r.ID
-		if n := names[r.Account]; n != "" {
-			title += " (" + n + ")"
-		}
-		if len(r.People) == 0 {
-			a.printf("\nUsers of %s: %d onboarded, not listed (%s).\n", title, r.Users.Onboarded, noPeopleWhy(r))
-			continue
-		}
-		a.printf("\nUsers of %s (%d):\n", title, len(r.People))
-		line := " "
-		for i, p := range sortedPeople(r.People) {
-			item := " " + p.Email
-			if m := personMarks(p); m != "" {
-				item += " (" + m + ")"
-			}
-			if i < len(r.People)-1 {
-				item += ","
-			}
-			if len(line) > 1 && len(line)+len(item) > fleetUsersWidth {
-				a.printf("%s\n", line)
-				line = " "
-			}
-			line += item
-		}
-		a.printf("%s\n", line)
-	}
-}
-
 // noPeopleWhy is why a report with users lists none.
 func noPeopleWhy(r fleet.Report) string {
 	if r.IncludeEmails == nil {
@@ -901,18 +854,6 @@ func sortedPeople(ps []fleet.Person) []fleet.Person {
 	out := slices.Clone(ps)
 	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
 	return out
-}
-
-// personMarks is what sets a user apart from the usual set-up, unpaused one.
-func personMarks(p fleet.Person) string {
-	var m []string
-	if !p.SetUp {
-		m = append(m, "not set up")
-	}
-	if p.Paused {
-		m = append(m, "paused")
-	}
-	return strings.Join(m, ", ")
 }
 
 // FleetUserJSON is one user of fleet report --by user --json.
