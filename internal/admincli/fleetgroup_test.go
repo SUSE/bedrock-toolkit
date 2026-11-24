@@ -288,7 +288,7 @@ func TestWriteFleetByGroup(t *testing.T) {
 		{Account: "222222222222", ID: "mlm1", Status: fleet.StatusActive, Month: "2026-04", SpendUSD: 7, Users: fleet.Counts{Onboarded: 2}},
 		{Account: "222222222222", ID: "mlm2", Status: fleet.StatusActive, Month: "2026-05", SpendUSD: 100, Users: fleet.Counts{Onboarded: 4}},
 	}
-	row := groupRow(g, reports, nil, "2026-05")
+	row := fleet.SummarizeGroup(g, reports, nil, "2026-05")
 	if row.Setups != 2 || row.Onboarded != 5 || row.SpendUSD != 10 || row.Active != nil {
 		t.Fatalf("%+v", row)
 	}

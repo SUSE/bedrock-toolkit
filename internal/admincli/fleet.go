@@ -719,41 +719,12 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 		header = append([]string{"NAME"}, header...)
 	}
 	var rows, shareRows [][]string
-	var total fleet.Counts
-	var spend float64
-	setups := 0
-	type productTotal struct {
-		setups int
-		users  fleet.Counts
-		spend  float64
-	}
-	byProduct := map[string]*productTotal{}
-	known := false
 	for _, r := range reports {
-		products := reportProducts(r)
-		pnames := make([]string, 0, len(products))
-		if r.Product != "" {
-			pnames = append(pnames, r.Product)
-		}
-		for _, p := range products {
-			if p.Product != r.Product && p.Product != noProduct {
-				pnames = append(pnames, p.Product)
-			}
-		}
-		list := strings.Join(pnames, ", ")
-		if list == "" {
-			list = noProduct
-		}
 		active, shareActive := "-", ""
-		if u := us[fleet.Key(r.Account, r.ID)]; u != nil && u.Month == month {
-			n, of := 0, 0
-			for _, p := range u.Products {
-				n += p.ActiveUsers
-				of += p.Onboarded
-			}
+		if n, of, ok := fleet.Active(us[fleet.Key(r.Account, r.ID)], month); ok {
 			active, shareActive = fmt.Sprintf("%d/%d", n, of), fmt.Sprint(n)
 		}
-		row := []string{r.Account, r.ID, r.Region, r.Version, list, fmt.Sprint(r.Users.Onboarded), fmt.Sprint(r.Users.SetUp),
+		row := []string{r.Account, r.ID, r.Region, r.Version, strings.Join(fleet.ProductNames(r), ", "), fmt.Sprint(r.Users.Onboarded), fmt.Sprint(r.Users.SetUp),
 			fmt.Sprint(r.Users.Paused), active, usd(r.SpendUSD), r.Month, ago(now, r.ReportedAt), reportStatus(r)}
 		shareRow := slices.Clone(row)
 		shareRow[8] = shareActive
@@ -767,48 +738,16 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 			shareRow = append([]string{n}, shareRow...)
 		}
 		rows, shareRows = append(rows, row), append(shareRows, shareRow)
-		if r.Status != fleet.StatusActive {
-			continue
-		}
-		setups++
-		total = addCounts(total, r.Users)
-		if r.Month == month {
-			spend += r.SpendUSD
-		}
-		for _, p := range products {
-			known = known || p.Product != noProduct
-			t := byProduct[p.Product]
-			if t == nil {
-				t = &productTotal{}
-				byProduct[p.Product] = t
-			}
-			t.setups++
-			t.users = addCounts(t.users, p.Users)
-			if r.Month == month {
-				t.spend += p.SpendUSD
-			}
-		}
 	}
+	totals := fleet.InstalledTotals(reports, month)
+	known := len(totals.Products) > 0
 	var productRows [][]string
-	if known {
-		pnames := make([]string, 0, len(byProduct))
-		for p := range byProduct {
-			pnames = append(pnames, p)
-		}
-		sort.Slice(pnames, func(i, j int) bool {
-			if byProduct[pnames[i]].spend != byProduct[pnames[j]].spend {
-				return byProduct[pnames[i]].spend > byProduct[pnames[j]].spend
-			}
-			return pnames[i] < pnames[j]
-		})
-		for _, p := range pnames {
-			t := byProduct[p]
-			productRows = append(productRows, []string{p, fmt.Sprint(t.setups), fmt.Sprint(t.users.Onboarded), fmt.Sprint(t.users.SetUp),
-				fmt.Sprint(t.users.Paused), usd(t.spend)})
-		}
+	for _, t := range totals.Products {
+		productRows = append(productRows, []string{t.Product, fmt.Sprint(t.Setups), fmt.Sprint(t.Users.Onboarded), fmt.Sprint(t.Users.SetUp),
+			fmt.Sprint(t.Users.Paused), usd(t.SpendUSD)})
 	}
 	productHeader := []string{"PRODUCT", "SETUPS", "ONBOARDED", "SET UP", "PAUSED", "SPEND (USD)"}
-	summary := fmt.Sprintf("%d installed setups: %s; $%.2f this month.", setups, total.Text(), spend)
+	summary := fmt.Sprintf("%d installed setups: %s; $%.2f this month.", totals.Setups, totals.Users.Text(), totals.SpendUSD)
 	var budgetIDs []string
 	for _, r := range reports {
 		if r.Status == fleet.StatusActive && r.Month == month && r.SpendFrom == "" {
@@ -853,61 +792,15 @@ func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage,
 	return nil
 }
 
-// noPeopleWhy is why a report with users lists none.
-func noPeopleWhy(r fleet.Report) string {
-	if r.IncludeEmails == nil {
-		return fmt.Sprintf("bedrock-admin %s sends counts only; upgrade it and apply", r.Version)
-	}
-	return "it has include_emails: false"
-}
-
-func sortedPeople(ps []fleet.Person) []fleet.Person {
-	out := slices.Clone(ps)
-	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
-	return out
-}
-
 // FleetUserJSON is one user of fleet report --by user --json.
-type FleetUserJSON struct {
-	Account string `json:"account"`
-	Name    string `json:"account_name,omitempty"`
-	ID      string `json:"id"`
-	fleet.Person
-}
+type FleetUserJSON = fleet.UserRow
 
 // FleetUsersJSON is fleet report --by user --json.
-type FleetUsersJSON struct {
-	Users []FleetUserJSON `json:"users"`
-	// NotListed are the installed setups with users that send counts only, and why.
-	NotListed []string `json:"not_listed,omitempty"`
-}
+type FleetUsersJSON = fleet.UserList
 
 // writeFleetByUser prints one line per user of the installed setups, by account, id and email.
 func writeFleetByUser(a *App, reports []fleet.Report, product string, names map[string]string) error {
-	out := FleetUsersJSON{Users: []FleetUserJSON{}}
-	reports = slices.Clone(reports)
-	sort.SliceStable(reports, func(i, j int) bool {
-		if reports[i].Account != reports[j].Account {
-			return reports[i].Account < reports[j].Account
-		}
-		return reports[i].ID < reports[j].ID
-	})
-	for _, r := range reports {
-		if r.Status != fleet.StatusActive || r.Users.Onboarded == 0 {
-			continue
-		}
-		if len(r.People) == 0 {
-			if product == "" || slices.ContainsFunc(reportProducts(r), func(p fleet.ProductSummary) bool { return p.Product == product }) {
-				out.NotListed = append(out.NotListed, fmt.Sprintf("%s/%s: %d onboarded, not listed (%s)", r.Account, r.ID, r.Users.Onboarded, noPeopleWhy(r)))
-			}
-			continue
-		}
-		for _, p := range sortedPeople(r.People) {
-			if product == "" || p.Product == product {
-				out.Users = append(out.Users, FleetUserJSON{Account: r.Account, Name: names[r.Account], ID: r.ID, Person: p})
-			}
-		}
-	}
+	out := fleet.ListUsers(reports, product, names)
 	if a.JSON {
 		enc := json.NewEncoder(a.Out)
 		enc.SetIndent("", "  ")
@@ -925,7 +818,7 @@ func writeFleetByUser(a *App, reports []fleet.Report, product string, names map[
 	for i, u := range out.Users {
 		product := u.Product
 		if product == "" {
-			product = noProduct
+			product = fleet.NoProduct
 		}
 		rows[i] = []string{u.Account, u.ID, u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused)}
 		if len(names) > 0 {
@@ -1016,7 +909,7 @@ func writeTabs(a *App, header []string, rows [][]string) {
 func writeOldDefaultProduct(a *App, reports []fleet.Report) {
 	var setups []string
 	for _, r := range reports {
-		for _, p := range reportProducts(r) {
+		for _, p := range fleet.ReportProducts(r) {
 			if p.Product == account.OldDefaultProduct {
 				setups = append(setups, r.Account+"/"+r.ID)
 				break
@@ -1027,27 +920,6 @@ func writeOldDefaultProduct(a *App, reports []fleet.Report) {
 		a.printf("Product %s is the old default and names no team: set product in the file of %s, then apply.\n",
 			account.OldDefaultProduct, strings.Join(setups, ", "))
 	}
-}
-
-// noProduct stands for the product of a report from a version that didn't send it.
-const noProduct = "-"
-
-// reportProducts is the report's product split; a report from an older version counts as one
-// product: its default, or noProduct.
-func reportProducts(r fleet.Report) []fleet.ProductSummary {
-	if len(r.Products) > 0 {
-		return r.Products
-	}
-	p := r.Product
-	if p == "" {
-		p = noProduct
-	}
-	return []fleet.ProductSummary{{Product: p, Users: r.Users, SpendUSD: r.SpendUSD}}
-}
-
-func addCounts(a, b fleet.Counts) fleet.Counts {
-	return fleet.Counts{Onboarded: a.Onboarded + b.Onboarded, SetUp: a.SetUp + b.SetUp, Paused: a.Paused + b.Paused,
-		IAMUsers: a.IAMUsers + b.IAMUsers}
 }
 
 // ago is how long before now t was, in a short form.

@@ -142,47 +142,12 @@ func (a *App) completeGroups(cmd *cobra.Command, _ []string, _ string) ([]string
 }
 
 // FleetGroupRowJSON is one group of fleet report --by group --json.
-type FleetGroupRowJSON struct {
-	Group   string   `json:"group"`
-	Members []string `json:"members"`
-	// Setups, Onboarded and SpendUSD count the group's installed setups, as fleet report does.
-	Setups    int     `json:"setups"`
-	Onboarded int     `json:"onboarded"`
-	SpendUSD  float64 `json:"spend_usd"`
-	// Active is the users who spent this month, from the setups' daily usage; nil when none sends it.
-	Active *int `json:"active,omitempty"`
-}
+type FleetGroupRowJSON = fleet.GroupSummary
 
 // FleetByGroupJSON is fleet report --by group --json.
 type FleetByGroupJSON struct {
 	Groups   []FleetGroupRowJSON `json:"groups"`
 	Problems []string            `json:"problems,omitempty"`
-}
-
-// groupRow sums the installed setups of reports, the group's.
-func groupRow(g fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month string) FleetGroupRowJSON {
-	row := FleetGroupRowJSON{Group: g.Name, Members: nonNil(g.Members)}
-	for _, r := range g.Keep(reports) {
-		if r.Status != fleet.StatusActive {
-			continue
-		}
-		row.Setups++
-		row.Onboarded += r.Users.Onboarded
-		if r.Month == month {
-			row.SpendUSD += r.SpendUSD
-		}
-		if u := us[fleet.Key(r.Account, r.ID)]; u != nil && u.Month == month {
-			n := 0
-			for _, p := range u.Products {
-				n += p.ActiveUsers
-			}
-			if row.Active == nil {
-				row.Active = new(int)
-			}
-			*row.Active += n
-		}
-	}
-	return row
 }
 
 // fleetReportByGroup prints one line per group: every group of the bucket for the central admin,
@@ -195,7 +160,7 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 		if err != nil {
 			return err
 		}
-		out.Groups = append(out.Groups, groupRow(g, reports, us, month))
+		out.Groups = append(out.Groups, fleet.SummarizeGroup(g, reports, us, month))
 		return nil
 	}
 	rb, owner, err := a.bucketOwner(ctx, c, bucket, region)
@@ -272,12 +237,7 @@ func writeFleetByGroup(a *App, groups []FleetGroupRowJSON, now time.Time) error 
 		return nil
 	}
 	groups = slices.Clone(groups)
-	sort.SliceStable(groups, func(i, j int) bool {
-		if groups[i].SpendUSD != groups[j].SpendUSD {
-			return groups[i].SpendUSD > groups[j].SpendUSD
-		}
-		return groups[i].Group < groups[j].Group
-	})
+	fleet.SortGroupSummaries(groups)
 	header := []string{"GROUP", "MEMBERS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}
 	var rows, shareRows [][]string
 	for _, g := range groups {
