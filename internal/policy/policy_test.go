@@ -232,12 +232,15 @@ func TestGroupAccessPointPolicy(t *testing.T) {
 	if ap != "arn:aws:s3:eu-west-1:999999999999:accesspoint/bedrock-team-a" {
 		t.Fatal(ap)
 	}
-	if GroupAccessPointPolicy(ap, nil, []string{"x/*"}, nil) != "" {
-		t.Error("a policy without readers")
+	if p := GroupAccessPointPolicy(ap, nil, []string{"x/*"}, nil); strings.Contains(p, "Allow") || !strings.Contains(p, `"NotResource":["`+ap+`/object/x/*"]`) ||
+		!strings.Contains(p, `"Sid":"DenyListsOutsideTheGroup"}`) {
+		t.Errorf("without readers, only the denials:\n%s", p)
 	}
 	p := GroupAccessPointPolicy(ap, []string{"arn:aws:iam::444455556666:role/r"}, []string{"111122223333/*", "_groups/team-a.json"}, []string{"111122223333/*"})
 	for _, want := range []string{`"Resource":["` + ap + `/object/111122223333/*","` + ap + `/object/_groups/team-a.json"]`,
-		`"Action":"s3:ListBucket","Condition":{"StringLike":{"s3:prefix":["111122223333/*"]}}`, `"AWS":["arn:aws:iam::444455556666:role/r"]`} {
+		`"Action":"s3:ListBucket","Condition":{"StringLike":{"s3:prefix":["111122223333/*"]}}`, `"AWS":["arn:aws:iam::444455556666:role/r"]`,
+		`"Effect":"Deny","NotResource":["` + ap + `/object/111122223333/*","` + ap + `/object/_groups/team-a.json"],"Principal":"*"`,
+		`"Condition":{"StringNotLike":{"s3:prefix":["111122223333/*"]}},"Effect":"Deny"`} {
 		if !strings.Contains(p, want) {
 			t.Errorf("policy lacks %s:\n%s", want, p)
 		}

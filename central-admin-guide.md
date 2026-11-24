@@ -358,7 +358,9 @@ readers see it. Shell completion offers the groups for `--group`.
 - The access point `bedrock-<group>` is in the bucket's account and region, with public access
   blocked. Its policy allows the readers `s3:GetObject` on the members' reports and daily usage
   (`<account>/*`, or `<account>/<id>.json` and `<account>/<id>/usage/*`) and on the group's own
-  file, and `s3:ListBucket` of those prefixes only. A group without readers has no policy.
+  file, and `s3:ListBucket` of those prefixes only. It denies every other read and list through
+  the access point, to anyone: a role of the bucket's own account, whose IAM policy alone would
+  otherwise do, can't read past the group either. A group without readers keeps only the denials.
 - Readers are checked: an IAM role or user ARN with a 12-digit account, no wildcards.
 - Readers see the reports as sent, so the users' emails of setups that send them
   (`include_emails`). Tell the teams before you add readers.

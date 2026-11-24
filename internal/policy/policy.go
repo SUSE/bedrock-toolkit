@@ -628,23 +628,34 @@ func AccessPointARN(region, account, name string) string {
 
 // GroupAccessPointPolicy lets readers (IAM principal ARNs) read, through the access point apARN,
 // the objects matching objects (key patterns) and list the keys matching listPrefixes (s3:prefix
-// patterns), and nothing else. It is empty when there are no readers or nothing to read.
+// patterns). It denies everyone else's reads and lists through the access point, so a principal
+// of the bucket's own account, whose IAM policy alone would do, can't read past the group either.
+// It is empty when there is nothing to read.
 func GroupAccessPointPolicy(apARN string, readers, objects, listPrefixes []string) string {
-	if len(readers) == 0 || len(objects) == 0 {
+	if len(objects) == 0 {
 		return ""
 	}
 	res := make([]string, len(objects))
 	for i, o := range objects {
 		res[i] = apARN + "/object/" + o
 	}
-	stmts := []stmt{{"Sid": "GroupReadersReadMembers", "Effect": "Allow", "Principal": doc{"AWS": readers},
-		"Action": "s3:GetObject", "Resource": res}}
-	if len(listPrefixes) > 0 {
-		stmts = append(stmts, stmt{"Sid": "GroupReadersListMembers", "Effect": "Allow", "Principal": doc{"AWS": readers},
-			"Action": "s3:ListBucket", "Resource": apARN,
-			"Condition": doc{"StringLike": doc{"s3:prefix": listPrefixes}}})
+	var stmts []stmt
+	if len(readers) > 0 {
+		stmts = append(stmts, stmt{"Sid": "GroupReadersReadMembers", "Effect": "Allow", "Principal": doc{"AWS": readers},
+			"Action": "s3:GetObject", "Resource": res})
+		if len(listPrefixes) > 0 {
+			stmts = append(stmts, stmt{"Sid": "GroupReadersListMembers", "Effect": "Allow", "Principal": doc{"AWS": readers},
+				"Action": "s3:ListBucket", "Resource": apARN,
+				"Condition": doc{"StringLike": doc{"s3:prefix": listPrefixes}}})
+		}
 	}
-	return document(stmts...)
+	stmts = append(stmts, stmt{"Sid": "DenyReadsOutsideTheGroup", "Effect": "Deny", "Principal": "*",
+		"Action": "s3:GetObject", "NotResource": res})
+	list := stmt{"Sid": "DenyListsOutsideTheGroup", "Effect": "Deny", "Principal": "*", "Action": "s3:ListBucket", "Resource": apARN}
+	if len(listPrefixes) > 0 {
+		list["Condition"] = doc{"StringNotLike": doc{"s3:prefix": listPrefixes}}
+	}
+	return document(append(stmts, list)...)
 }
 
 // UserUsagePrefix is the key prefix of a user's daily usage files in the cost export bucket.

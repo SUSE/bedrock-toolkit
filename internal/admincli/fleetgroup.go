@@ -294,13 +294,16 @@ func accessPointItems(ctx context.Context, ap accessPointAPI, account, bucket, n
 	put := func(ctx context.Context) error {
 		if _, err := ap.PutAccessPointPolicy(ctx, &s3control.PutAccessPointPolicyInput{AccountId: aws.String(account), Name: aws.String(name),
 			Policy: aws.String(pol)}); err != nil {
+			if awsx.ErrorCode(err) == "MalformedPolicy" && strings.Contains(awsx.ErrorMessage(err), "Invalid principal") {
+				return fmt.Errorf("setting the policy of %s: a --reader doesn't exist, or IAM hasn't seen it yet (a role created in the last minute): check the ARNs and run the command again: %w", target, err)
+			}
 			return fmt.Errorf("setting the policy of %s: %w", target, err)
 		}
 		return nil
 	}
 	switch {
 	case pol == "" && cur != "":
-		p.Op, p.Details = plan.Delete, []string{"delete (the group has no readers)"}
+		p.Op, p.Details = plan.Delete, []string{"delete (the group has nothing to read)"}
 		p.Apply = func(ctx context.Context) error {
 			if _, err := ap.DeleteAccessPointPolicy(ctx, &s3control.DeleteAccessPointPolicyInput{AccountId: aws.String(account), Name: aws.String(name)}); err != nil {
 				return fmt.Errorf("deleting the policy of %s: %w", target, err)

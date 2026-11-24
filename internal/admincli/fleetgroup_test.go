@@ -166,7 +166,7 @@ func TestGroupItems(t *testing.T) {
 		t.Fatalf("not idempotent: %s", ops(items))
 	}
 
-	// A new member updates the file and the policy; dropping the readers deletes the policy.
+	// A new member updates the file and the policy; dropping the readers leaves only the denials.
 	more := want
 	more.Members = append(more.Members, "222222222222/mlm1")
 	items, _ = groupItems(ctx, aps, s3c, owner, "central", "team-a", &back, &more, now)
@@ -177,8 +177,12 @@ func TestGroupItems(t *testing.T) {
 	none := want
 	none.Readers = nil
 	items, _ = groupItems(ctx, aps, s3c, owner, "central", "team-a", &back, &none, now)
-	if got := ops(items); !strings.Contains(got, "delete policy of bedrock-team-a") {
+	if got := ops(items); !strings.Contains(got, "update policy of bedrock-team-a") {
 		t.Fatal(got)
+	}
+	applyAll(t, items)
+	if p := aps["bedrock-team-a"].policy; strings.Contains(p, "Allow") || !strings.Contains(p, "DenyReadsOutsideTheGroup") {
+		t.Fatalf("without readers the policy keeps only its denials:\n%s", p)
 	}
 
 	// Removing the group deletes the access point first, then the file.
@@ -327,5 +331,33 @@ func TestFleetGroupFlags(t *testing.T) {
 		if code, _, errs := run(t, c.args...); code == 0 || !strings.Contains(errs, c.want) {
 			t.Errorf("%v: %d %s", c.args, code, errs)
 		}
+	}
+}
+
+// newRoleAPs rejects the policy as IAM does for a reader it hasn't seen yet.
+type newRoleAPs struct{ fakeAPs }
+
+func (newRoleAPs) PutAccessPointPolicy(context.Context, *s3control.PutAccessPointPolicyInput, ...func(*s3control.Options)) (*s3control.PutAccessPointPolicyOutput, error) {
+	return nil, &smithy.GenericAPIError{Code: "MalformedPolicy", Message: "Invalid principal in policy"}
+}
+
+func TestGroupItemsInvalidPrincipal(t *testing.T) {
+	ctx := context.Background()
+	now := func() time.Time { return time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC) }
+	want := testGroup()
+	items, err := groupItems(ctx, newRoleAPs{fakeAPs{}}, fakeS3{}, owner, "central", "team-a", nil, &want, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last error
+	for _, it := range items {
+		if it.Apply != nil {
+			if last = it.Apply(ctx); last != nil {
+				break
+			}
+		}
+	}
+	if last == nil || !strings.Contains(last.Error(), "IAM hasn't seen it yet") {
+		t.Fatal(last)
 	}
 }

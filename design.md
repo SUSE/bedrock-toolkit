@@ -585,7 +585,8 @@ Three tiers read the same bucket, each with least privilege and no access to oth
   `${aws:PrincipalAccount}/*` (and `s3:GetBucketLocation`) to the same principals, so a setup's
   admin reads only their own account; it delegates `s3:GetObject` and `s3:ListBucket` to the
   owner's access points (Principal `*` with `s3:DataAccessPointAccount` = the owner, AWS's
-  delegation pattern: only an access point policy can grant through it), and denies requests
+  delegation pattern: across accounts only an access point policy can grant through it, while in
+  the owner's account an IAM policy can too, so each access point policy denies the rest), and denies requests
   without TLS. Setups can't read or list another account's prefix, or write one. `fleet init` refuses a bucket tagged `bedrock-admin:id` (a setup's cost
   export bucket), and tags its bucket `bedrock-admin:report-bucket`: without `--bucket`, `fleet init`
   and `fleet report` list the account's buckets (`ListBuckets`, `GetBucketTagging`) and use the one
@@ -600,7 +601,10 @@ Three tiers read the same bucket, each with least privilege and no access to oth
   access point, `bedrock-<group>`, in the bucket's account and region, public access blocked, no
   tags. Its policy allows the readers `s3:GetObject` on `<account>/*` (account members) or
   `<account>/<id>.json` and `<account>/<id>/usage/*` (setup members) and on `_groups/<group>.json`,
-  and `s3:ListBucket` with `s3:prefix` limited to those prefixes; no readers, no policy. `group add`
+  and `s3:ListBucket` with `s3:prefix` limited to those prefixes, and denies everyone (`Principal`
+  `*`) any other `s3:GetObject` (`NotResource`) or `s3:ListBucket` (`StringNotLike` on `s3:prefix`)
+  through the access point, since a principal of the bucket's own account needs no policy grant;
+  without readers only the denials stay. `group add`
   merges into the group and `group remove` takes entries away or, with none, deletes the access
   point and then the file; both build a plan (`--dry-run`, `--yes`) like `fleet init`, which
   reconciles every group's access point and policy with its file (drift is put back, a `bedrock-*`
