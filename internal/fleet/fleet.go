@@ -356,9 +356,6 @@ type Scope struct {
 // All is the whole bucket.
 var All = Scope{Prefixes: []string{""}}
 
-// AccountScope is one account's setups.
-func AccountScope(account string) Scope { return Scope{Prefixes: []string{account + "/"}} }
-
 // Read returns the latest report of every setup in the bucket, sorted by account and id.
 func Read(ctx context.Context, r Reader, bucket string) ([]Report, []string, error) {
 	return ReadScope(ctx, r, bucket, All)

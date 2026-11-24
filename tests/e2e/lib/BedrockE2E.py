@@ -955,7 +955,7 @@ class BedrockE2E:
 
     def create_fleet_role(self, kind):
         """Creates the role bedrock-e2e-<kind>-<run>, which the admin profile may assume, with no
-        rights yet: a group's reader (kind reader) or a setup's admin (kind setup-admin). Returns its ARN."""
+        rights yet: a group's reader (kind reader). Returns its ARN."""
         arn = self._session("admin").client("sts").get_caller_identity()["Arn"]
         m = re.match(r"^arn:aws:sts::\d{12}:assumed-role/([^/]+)/", arn)
         principal = self._iam().get_role(RoleName=m.group(1))["Role"]["Arn"] if m else arn
@@ -979,15 +979,6 @@ class BedrockE2E:
         self._put_fleet_policy("reader", [
             {"Effect": "Allow", "Action": "s3:GetObject", "Resource": f"{access_point}/object/*"},
             {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": access_point}])
-
-    def allow_setup_admin(self):
-        """The setup admin's own IAM policy: read and list the account's prefix of the report bucket."""
-        b = self.names()["report_bucket"]
-        self._put_fleet_policy("setup-admin", [
-            {"Effect": "Allow", "Action": "s3:GetObject", "Resource": f"arn:aws:s3:::{b}/{self.account}/*"},
-            {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": f"arn:aws:s3:::{b}",
-             "Condition": {"StringLike": {"s3:prefix": f"{self.account}/*"}}},
-            {"Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": f"arn:aws:s3:::{b}"}])
 
     def _put_fleet_policy(self, kind, statements):
         name = self._fleet_role(kind)
@@ -1062,7 +1053,7 @@ class BedrockE2E:
         return key
 
     def delete_fleet_roles(self):
-        for kind in ("reader", "setup-admin"):
+        for kind in ("reader",):
             name = self._fleet_role(kind)
             try:
                 for p in self._iam().list_role_policies(RoleName=name)["PolicyNames"]:

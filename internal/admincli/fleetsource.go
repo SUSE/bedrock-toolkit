@@ -26,16 +26,15 @@ type fleetSource struct {
 	Scope  fleet.Scope
 	// Group keeps only its members' reports, when reading a group.
 	Group *fleet.Group
-	// Own is the caller's account when they may read only its setups (a setup's admin).
-	Own string
 }
 
 // fleetSource finds what fleet report reads, by tier:
 //   - the central admin (the profile owns the bucket, or may list all of it): every setup, or
 //     with --group what the group's readers see;
 //   - a group's admin (no bucket of their own): the group saved with fleet group use (--group
-//     picks another saved one), through its access point;
-//   - a setup's admin (--bucket, but may not list all of it): their own account's setups.
+//     picks another saved one), through its access point.
+//
+// A setup's admin reads none of it: bedrock-admin usage shows their setup from its own cost export.
 func (a *App) fleetSource(ctx context.Context, c *awsx.Clients, bucket, region, group string) (*fleetSource, error) {
 	if group != "" {
 		if err := fleet.CheckGroupName(group); err != nil {
@@ -77,9 +76,9 @@ func (a *App) fleetSource(ctx context.Context, c *awsx.Clients, bucket, region, 
 	case group != "":
 		return nil, fmt.Errorf("may not read the groups of bucket %s: a group's admin runs bedrock-admin fleet group use <access point ARN>, then fleet report --group %s without --bucket", bucket, group)
 	}
-	a.info("Showing the setups of account %s only: the reports of your own account.\n", c.Account)
-	src.Scope, src.Own = fleet.AccountScope(c.Account), c.Account
-	return src, nil
+	return nil, fmt.Errorf("may not read s3://%s: only the central admin reads the whole bucket.\n"+
+		"  Setup admin: bedrock-admin usage shows your setup's users and spend.\n"+
+		"  Fleet view of several setups: ask the central admin for a group, then run bedrock-admin fleet group use <access point ARN>", bucket)
 }
 
 // groupScope narrows a full read of the bucket to group's members, as its readers see them.
@@ -111,7 +110,7 @@ func (a *App) savedGroupSource(ctx context.Context, c *awsx.Clients, group strin
 		return nil, fmt.Errorf("no report bucket in account %s, and no saved group.\n"+
 			"  Central admin: create the bucket with bedrock-admin fleet init.\n"+
 			"  Group admin: save your group with bedrock-admin fleet group use <access point ARN>.\n"+
-			"  Setup admin: pass --bucket <report bucket> to see your account's setups", c.Account)
+			"  Setup admin: bedrock-admin usage shows your setup's users and spend", c.Account)
 	}
 	sg, ok := saved.find(group)
 	if !ok {

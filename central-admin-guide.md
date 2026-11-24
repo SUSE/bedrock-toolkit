@@ -33,8 +33,8 @@ report to it, under its own account ID, with the setup admin's or its Lambda's o
   the end of the month they last reported, then are hidden (a note says how many); `--all` shows
   them. They're never in the totals, and `--by product|day|month` still count their months.
 
-A setup can write only its own account's reports, and its admin can read them (only those of their
-account). An admin of a team of setups can read that team's reports, read-only, once you put the
+A setup can write only its own account's reports, and can't read the bucket: its admin sees their
+own setup with `bedrock-admin usage`, or you make a group of their account. An admin of a team of setups can read that team's reports, read-only, once you put the
 setups in a [group](#4-let-team-admins-read-their-teams-groups). You read everything. You need no
 access to the teams' accounts. No shared bucket, organization or vendor is built in: the bucket is in your
 account, and you choose who may write to it.
@@ -95,10 +95,10 @@ Admins of the setups add this to their bedrock.yaml, then run bedrock-admin appl
 - The bucket: public access blocked, objects owned by the bucket owner (ACLs off), versioning on,
   default encryption SSE-S3, and the tag `bedrock-admin:report-bucket=true` (other tags are kept). Versioning keeps every report; nothing expires. Delete old versions
   yourself if you want to.
-- The bucket policy allows `s3:PutObject` and `s3:GetObject` on `<bucket>/${aws:PrincipalAccount}/*`,
-  and `s3:ListBucket` of that prefix, to principals of the organization (`aws:PrincipalOrgID`) or of
-  the listed accounts, so a setup's admin can read their own account's reports (IAM in their account
-  decides who may). It delegates `s3:GetObject` and `s3:ListBucket` to your account's access points
+- The bucket policy allows `s3:PutObject` on `<bucket>/${aws:PrincipalAccount}/*` to principals of
+  the organization (`aws:PrincipalOrgID`) or of the listed accounts, and no reads: a setup's admin
+  uses `bedrock-admin usage` for their own setup, and you can make a group of their account for a
+  fleet view. It delegates `s3:GetObject` and `s3:ListBucket` to your account's access points
   (`s3:DataAccessPointAccount`), whose policies let each group's readers read only the group's
   setups, and denies any request without TLS. Nothing else is allowed to other accounts.
 - With groups, it checks each group's access point and policy against `_groups/<group>.json`, puts
@@ -430,7 +430,7 @@ with up to about 4 hours of delay. It's the same figure the team sees in `bedroc
 | --- | --- |
 | You (the bucket's account) | Everything: read, delete, change the policy, manage groups |
 | A group's reader (group admin) | Read and list the group's members' reports and usage, and the group's file, through its access point. Not write, not other setups |
-| A setup's admin or Lambda | Write `<their account>/*`; read and list their own account's reports (`fleet report --bucket`). Not another account's prefix |
+| A setup's admin or Lambda | Write `<their account>/*` only. Not read the bucket: they use `bedrock-admin usage`, or a group you make of their account |
 | Anyone else | Nothing |
 
 A report never holds credentials, prompts or model output. A failed report is only a warning for

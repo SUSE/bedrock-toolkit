@@ -1,7 +1,7 @@
 *** Settings ***
 Documentation       The account setup (Steps 1.1-1.8 but web search): apply, plan, drift, bedrock-admin block,
 ...                 doctor, models, export, central reporting (fleet init, apply, the daily Lambda report,
-...                 fleet report, by month, fleet groups: a reader and a setup admin), a second setup in the same account (setups lists both), a setup sharing
+...                 fleet report, by month, fleet groups: a reader), a second setup in the same account (setups lists both), a setup sharing
 ...                 another's cost export, and uninstall. The run's setup has
 ...                 its own id (e2e<hex>) and is removed at the end, with its bucket.
 Resource            ../resources/common.resource
@@ -233,24 +233,6 @@ The Group's Reader Is Denied Outside The Group
     ${w}=    Admin As    reader    fleet    group    add    ${RUN}    --member    ${ACCOUNT}
     ...    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes    rc=any    output=result
     Should Not Be Equal As Integers    ${w.rc}    0
-
-A Setup Admin Reads Their Own Account
-    [Documentation]    A role that may read only the account's prefix: fleet report --bucket falls back
-    ...    to the account's setups. In a one-account run its own IAM grants it, so this covers the CLI's
-    ...    fallback, not the bucket policy's cross-account statement.
-    Create Fleet Role    setup-admin
-    Allow Setup Admin
-    ${r}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
-    ...    output=result
-    Should Contain    ${r.stderr}    Showing the setups of account ${ACCOUNT} only
-    ${f}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
-    ...    --json
-    ${accounts}=    Evaluate    {r["account"] for r in $f["reports"]}
-    Should Be Equal    ${accounts}    ${{ {$ACCOUNT} }}
-    ${u}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
-    ...    --by    user    --id    ${ID}    --json
-    ${others}=    Evaluate    [x for x in $u["users"] if x["account"] != $ACCOUNT]
-    Should Be Empty    ${others}
 
 Fleet Group Remove Deletes The Access Point
     Admin    fleet    group    remove    ${RUN}    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes

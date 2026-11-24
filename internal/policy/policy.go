@@ -565,8 +565,8 @@ func covers(patterns []string, want string) bool {
 const DelegateToAccessPointsSid = "DelegateReadsToAccessPoints"
 
 // ReportBucketPolicy lets the accounts of orgID, or the listed accounts, write their own reports
-// (<bucket>/<their account>/...) to the central report bucket and read them back (each account's
-// own IAM decides who in it may), and nothing else. Reads through the access points of owner (the
+// (<bucket>/<their account>/...) to the central report bucket, and nothing else: they can't read
+// it, not even their own reports (a setup's admin uses bedrock-admin usage). Reads through the access points of owner (the
 // bucket's account, one per fleet group) are delegated to the access point policies. It also
 // denies requests without TLS. Everything else stays with the bucket's own account.
 func ReportBucketPolicy(bucket, owner, orgID string, accounts []string) string {
@@ -590,10 +590,6 @@ func ReportBucketPolicy(bucket, owner, orgID string, accounts []string) string {
 	}
 	return document(
 		setups(stmt{"Sid": "SetupsWriteTheirOwnReport", "Effect": "Allow", "Action": "s3:PutObject", "Resource": own}, nil),
-		setups(stmt{"Sid": "SetupAdminsReadTheirOwnReports", "Effect": "Allow", "Action": "s3:GetObject", "Resource": own}, nil),
-		setups(stmt{"Sid": "SetupAdminsListTheirOwnReports", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": bucketARN},
-			doc{"StringLike": doc{"s3:prefix": "${aws:PrincipalAccount}/*"}}),
-		setups(stmt{"Sid": "SetupAdminsFindTheBucketRegion", "Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": bucketARN}, nil),
 		stmt{"Sid": DelegateToAccessPointsSid, "Effect": "Allow", "Principal": "*",
 			"Action":    []string{"s3:GetObject", "s3:ListBucket"},
 			"Resource":  []string{bucketARN, bucketARN + "/*"},

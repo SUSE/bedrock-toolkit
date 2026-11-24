@@ -188,13 +188,13 @@ func TestLambdaPermissionsReport(t *testing.T) {
 func TestReportBucketPolicy(t *testing.T) {
 	org := ReportBucketPolicy("central", "999999999999", "o-abcdefghij", nil)
 	for _, want := range []string{`"aws:PrincipalOrgID":"o-abcdefghij"`, `"arn:aws:s3:::central/${aws:PrincipalAccount}/*"`,
-		`"aws:SecureTransport":"false"`, `"Principal":"*"`, `"s3:prefix":"${aws:PrincipalAccount}/*"`,
+		`"aws:SecureTransport":"false"`, `"Principal":"*"`,
 		`"s3:DataAccessPointAccount":"999999999999"`, `"Sid":"` + DelegateToAccessPointsSid + `"`} {
 		if !strings.Contains(org, want) {
 			t.Errorf("org policy lacks %s:\n%s", want, org)
 		}
 	}
-	// Every read is limited to the caller's own account, or delegated to the owner's access points.
+	// The setups only write their own prefix; every read is delegated to the owner's access points.
 	var d struct {
 		Statement []struct {
 			Sid       string
@@ -211,14 +211,13 @@ func TestReportBucketPolicy(t *testing.T) {
 		if st.Effect != "Allow" {
 			continue
 		}
-		if st.Condition["StringEquals"]["aws:PrincipalOrgID"] == nil && st.Condition["StringEquals"]["s3:DataAccessPointAccount"] == nil {
+		switch {
+		case st.Condition["StringEquals"]["aws:PrincipalOrgID"] != nil:
+			if st.Action != "s3:PutObject" || st.Resource != "arn:aws:s3:::central/${aws:PrincipalAccount}/*" {
+				t.Errorf("%s gives the setups more than writing their own prefix: %v %v", st.Sid, st.Action, st.Resource)
+			}
+		case st.Condition["StringEquals"]["s3:DataAccessPointAccount"] == nil:
 			t.Errorf("%s isn't limited to the organization or the access points", st.Sid)
-		}
-		if st.Action == "s3:GetObject" && st.Resource != "arn:aws:s3:::central/${aws:PrincipalAccount}/*" {
-			t.Errorf("%s reads more than the caller's account: %v", st.Sid, st.Resource)
-		}
-		if st.Action == "s3:ListBucket" && st.Condition["StringLike"]["s3:prefix"] != "${aws:PrincipalAccount}/*" {
-			t.Errorf("%s lists more than the caller's account", st.Sid)
 		}
 	}
 	acc := ReportBucketPolicy("central", "999999999999", "", []string{"111111111111", "222222222222"})

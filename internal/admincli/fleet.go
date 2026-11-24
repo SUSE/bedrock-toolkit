@@ -44,8 +44,8 @@ the admins who may read some of them.
   bedrock-admin fleet group    let a group admin read a team's setups (add, remove, list, show, use)
 
 Admins of the setups then add the report: section that fleet init prints to their bedrock.yaml and
-run bedrock-admin apply. They can write their own account's reports only, and read them with
-fleet report --bucket. A group admin reads the setups of their groups, read-only, through the
+run bedrock-admin apply. They can write their own account's reports only, and not read the
+bucket (bedrock-admin usage shows their own setup). A group admin reads the setups of their groups, read-only, through the
 group's S3 access point (fleet group use). The central admin reads everything.
 None of them needs a bedrock.yaml; they use --profile (or AWS_PROFILE): the central account's for
 init and group add or remove, the reader's own otherwise.
@@ -227,9 +227,8 @@ func (a *App) fleetInitCmd() *cobra.Command {
 		Long: `fleet init creates the central report bucket in the profile's account, or fixes its settings:
 public access blocked, objects owned by the bucket owner, versioning on (every report is kept),
 default encryption (SSE-S3) and a bucket policy. The policy lets each account of your AWS
-organization (or of --accounts) write reports under its own account ID only, and read and list
-that account's reports (setup admins; IAM in their account decides who). It delegates reads to the
-account's access points, one per fleet group (bedrock-<group>), whose policies let the group's
+organization (or of --accounts) write reports under its own account ID only; they can't read
+the bucket (a setup's admin uses bedrock-admin usage). It delegates reads to the account's access points, one per fleet group (bedrock-<group>), whose policies let the group's
 readers read only its members' reports. fleet init puts each group's access point and policy back
 when they drifted, and deletes bedrock-* access points of the bucket that have no group.
 Nothing expires: delete old versions yourself if you want to.
@@ -490,7 +489,7 @@ its products, users (onboarded, set up, paused), this month's spend, when it las
 whether it is still installed, then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
 
 --by user lists the users of the installed setups in the --account accounts (required: one
-account's users at a time, not the whole fleet's; a setup's admin needs none): one line per user with id, email, product, kind,
+account's users at a time, not the whole fleet's): one line per user with id, email, product, kind,
 set up and paused. It takes --id and --product to narrow it. A setup with include_emails: false, or
 on an older bedrock-admin without include_emails: true, sends counts only; a line says which.
 ACTIVE is the users who spent at least $0.01 this month, of those onboarded, from the setup's daily
@@ -527,9 +526,9 @@ shows their saved groups.
 Who reads what: the central admin (the profile owns the bucket) reads every setup; without
 --bucket it reads the bucket fleet init tagged. --group <name> shows what that group's readers see.
 A group admin, after fleet group use, reads their default group through its access point; --group
-picks another saved group. A setup's admin passes --bucket and reads only their own account's
-setups (with --by user, --account is not needed). Readers see users' emails in their scope where
-the setup sends them.`,
+picks another saved group. Readers see users' emails in their scope where the setup sends them.
+A setup's admin can't read the bucket: bedrock-admin usage shows their setup, and the central admin
+can make a group of their account (fleet group add <name> --member <account>) for a combined view.`,
 		Example: `  bedrock-admin fleet report
   bedrock-admin fleet report --by user --account 111122223333
   bedrock-admin fleet report --by product
@@ -566,8 +565,7 @@ the setup sends them.`,
 			if all && by != "setup" {
 				return errors.New("--all works only with --by setup")
 			}
-			if by == "user" && len(accounts) == 0 && bucket == "" {
-				// With --bucket, a setup's admin who may read only their account's setups needs none.
+			if by == "user" && len(accounts) == 0 {
 				return errors.New("--by user needs --account: it lists one account's users at a time")
 			}
 			if by == "group" && group != "" {
@@ -593,12 +591,6 @@ the setup sends them.`,
 			src, err := a.fleetSource(ctx, c, bucket, region, group)
 			if err != nil {
 				return err
-			}
-			if by == "user" && len(accounts) == 0 {
-				if src.Own == "" {
-					return errors.New("--by user needs --account: it lists one account's users at a time")
-				}
-				accounts = []string{src.Own}
 			}
 			a.fleetPinned = pinnedColumns(by, accounts, ids, product)
 			s3c, bucketName := src.S3, src.Bucket
