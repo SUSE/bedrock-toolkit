@@ -1,0 +1,8 @@
+{{define "audit.html"}}{{template "head" .}}
+<h1>Sign-ins</h1>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Email</th><th scope="col">Subject</th><th scope="col">Roles</th><th scope="col">From</th><th scope="col">Detail</th></tr></thead>
+<tbody>{{range .Audit}}<tr><td>{{.At.UTC.Format "2006-01-02 15:04:05"}}</td><td>{{.Event}}</td><td>{{.Email}}</td><td>{{.Subject}}</td><td>{{.Roles}}</td><td>{{.Remote}}</td><td>{{.Detail}}</td></tr>{{else}}<tr><td colspan="7">No sign-ins yet.</td></tr>{{end}}</tbody>
+</table></div>
+<p class="note">The last 200 events. "From" is the client address; a forwarded address is as the proxy said.</p>
+{{template "foot" .}}{{end}}

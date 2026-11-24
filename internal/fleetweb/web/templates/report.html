@@ -1,0 +1,27 @@
+{{define "report.html"}}{{template "head" .}}
+<form class="filters" method="get">
+{{if ne .View "group"}}<label>Group <select name="group"><option value="">all of yours</option>{{range .Groups}}<option{{if eq . $.Q.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+<label>Account <input name="account" value="{{range $i, $a := .Q.Accounts}}{{if $i}},{{end}}{{$a}}{{end}}" placeholder="111122223333" size="14"></label>
+<label>ID <input name="id" value="{{range $i, $a := .Q.IDs}}{{if $i}},{{end}}{{$a}}{{end}}" size="10"></label>
+{{if or (eq .View "user") (eq .View "product") (eq .View "day") (eq .View "month")}}<label>Product <input name="product" value="{{.Q.Product}}" size="10"></label>{{end}}
+{{if or (eq .View "product") (eq .View "day") (eq .View "month")}}<label>Month <input type="month" name="month" value="{{.Q.Month}}"></label>{{end}}
+{{if eq .View "month"}}<label>Months <input type="number" name="months" min="1" max="24" value="{{.Q.Months}}"></label>{{end}}
+{{if eq .View "setup"}}<label>Sort <select name="sort">{{range $s := list "spend" "set-up" "onboarded"}}<option{{if eq $s $.Q.Sort}} selected{{end}}>{{$s}}</option>{{end}}</select></label>{{end}}
+<button type="submit">Show</button>
+{{if .CSV}}<a class="csv" href="{{.CSV}}" download>CSV</a>{{end}}
+</form>
+<h1>{{.Result.Title}}</h1>
+{{range .Result.Tables}}
+{{if .Title}}<h2>{{.Title}}</h2>{{end}}
+<div class="scroll"><table>
+<thead><tr>{{range .Header}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
+<tbody>{{range .Rows}}<tr>{{range .}}{{template "cell" .}}{{end}}</tr>{{end}}</tbody>
+{{if .Foot}}<tfoot><tr>{{range .Foot}}{{template "cell" .}}{{end}}</tr></tfoot>{{end}}
+</table></div>
+{{end}}
+{{range .Result.Notes}}<p class="note">{{.}}</p>{{end}}
+{{if .Updated}}<p class="note">Last report received {{.Updated}}; loaded {{.Loaded}}.</p>{{end}}
+{{if .Problems}}<details><summary>{{len .Problems}} objects the app can't read</summary><ul>{{range .Problems}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "cell"}}{{if .BarMax}}<td><meter min="0" max="{{.BarMax}}" value="{{.Bar}}"></meter></td>{{else if .Numeric}}<td class="num">{{.Text}}</td>{{else}}<td>{{.Text}}</td>{{end}}{{end}}

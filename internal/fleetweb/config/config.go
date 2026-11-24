@@ -1,0 +1,200 @@
+// Package config reads the fleet web app's settings: a YAML file named by BEDROCK_FLEET_CONFIG, then
+// BEDROCK_FLEET_* environment variables, which win. A secret can also be read from a file named by
+// the variable with _FILE appended (BEDROCK_FLEET_SESSION_SECRET_FILE).
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Config is the app's settings.
+type Config struct {
+	// Listen is the address to serve on (default :8080).
+	Listen string `yaml:"listen"`
+	// BaseURL is the app's external URL, for the OIDC redirect and the CSRF origin check.
+	BaseURL string `yaml:"base_url"`
+	Bucket  string `yaml:"bucket"`
+	// Region is the bucket's region (default: asked from S3).
+	Region string `yaml:"region"`
+	// DatabaseURL is postgres://… or sqlite:<path>; DatabasePassword, if set, replaces its password.
+	DatabaseURL      string `yaml:"database_url"`
+	DatabasePassword string `yaml:"-"`
+	// QueueURL is the SQS queue of the bucket's events; when empty and DiscoverQueue is true, the
+	// queue fleet init --events tagged is used if there is one.
+	QueueURL       string        `yaml:"queue_url"`
+	DiscoverQueue  *bool         `yaml:"discover_queue"`
+	PullInterval   time.Duration `yaml:"pull_interval"`
+	ResyncInterval time.Duration `yaml:"resync_interval"`
+	OIDC           OIDC          `yaml:"oidc"`
+	// GlobalIdPGroups are the IdP groups of the global admins, who see every setup.
+	GlobalIdPGroups []string      `yaml:"global_idp_groups"`
+	SessionSecret   string        `yaml:"-"`
+	SessionTTL      time.Duration `yaml:"session_ttl"`
+	// DevIdPGroups replaces the IdP with a local sign-in in these groups: only on the loopback.
+	DevIdPGroups []string `yaml:"dev_idp_groups"`
+}
+
+// OIDC is the identity provider.
+type OIDC struct {
+	Issuer       string   `yaml:"issuer"`
+	ClientID     string   `yaml:"client_id"`
+	ClientSecret string   `yaml:"-"`
+	Scopes       []string `yaml:"scopes"`
+	GroupsClaim  string   `yaml:"groups_claim"`
+}
+
+const prefix = "BEDROCK_FLEET_"
+
+// Load reads the file named by BEDROCK_FLEET_CONFIG, if any, then the environment, and checks the result.
+func Load(getenv func(string) string) (Config, error) {
+	var c Config
+	if path := getenv(prefix + "CONFIG"); path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return c, err
+		}
+		dec := yaml.NewDecoder(strings.NewReader(string(b)))
+		dec.KnownFields(true)
+		if err := dec.Decode(&c); err != nil {
+			return c, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	var errs []error
+	str := func(dst *string, name string) {
+		if v := getenv(prefix + name); v != "" {
+			*dst = v
+		}
+	}
+	secret := func(dst *string, name string) {
+		str(dst, name)
+		if path := getenv(prefix + name + "_FILE"); path != "" {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+			*dst = strings.TrimRight(string(b), "\r\n")
+		}
+	}
+	list := func(dst *[]string, name string) {
+		if v := getenv(prefix + name); v != "" {
+			*dst = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
+		}
+	}
+	dur := func(dst *time.Duration, name string) {
+		if v := getenv(prefix + name); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s%s: %w", prefix, name, err))
+			}
+			*dst = d
+		}
+	}
+	str(&c.Listen, "LISTEN")
+	str(&c.BaseURL, "BASE_URL")
+	str(&c.Bucket, "BUCKET")
+	str(&c.Region, "REGION")
+	secret(&c.DatabaseURL, "DATABASE_URL")
+	secret(&c.DatabasePassword, "DATABASE_PASSWORD")
+	str(&c.QueueURL, "QUEUE_URL")
+	if v := getenv(prefix + "DISCOVER_QUEUE"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%sDISCOVER_QUEUE: %w", prefix, err))
+		}
+		c.DiscoverQueue = &b
+	}
+	dur(&c.PullInterval, "PULL_INTERVAL")
+	dur(&c.ResyncInterval, "RESYNC_INTERVAL")
+	str(&c.OIDC.Issuer, "OIDC_ISSUER")
+	str(&c.OIDC.ClientID, "OIDC_CLIENT_ID")
+	secret(&c.OIDC.ClientSecret, "OIDC_CLIENT_SECRET")
+	list(&c.OIDC.Scopes, "OIDC_SCOPES")
+	str(&c.OIDC.GroupsClaim, "OIDC_GROUPS_CLAIM")
+	list(&c.GlobalIdPGroups, "GLOBAL_IDP_GROUPS")
+	secret(&c.SessionSecret, "SESSION_SECRET")
+	dur(&c.SessionTTL, "SESSION_TTL")
+	list(&c.DevIdPGroups, "DEV_IDP_GROUPS")
+	if err := errors.Join(errs...); err != nil {
+		return c, err
+	}
+	c.defaults()
+	return c, c.Check()
+}
+
+func (c *Config) defaults() {
+	if c.Listen == "" {
+		c.Listen = ":8080"
+	}
+	if c.DiscoverQueue == nil {
+		t := true
+		c.DiscoverQueue = &t
+	}
+	if c.PullInterval == 0 {
+		c.PullInterval = 5 * time.Minute
+	}
+	if c.ResyncInterval == 0 {
+		c.ResyncInterval = time.Hour
+	}
+	if c.SessionTTL == 0 {
+		c.SessionTTL = 8 * time.Hour
+	}
+}
+
+// Check reports what's missing or wrong, all at once.
+func (c Config) Check() error {
+	var errs []error
+	need := func(v, name string) {
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s%s is required", prefix, name))
+		}
+	}
+	need(c.Bucket, "BUCKET")
+	need(c.DatabaseURL, "DATABASE_URL")
+	need(c.BaseURL, "BASE_URL")
+	need(c.SessionSecret, "SESSION_SECRET")
+	if len(c.DevIdPGroups) == 0 {
+		need(c.OIDC.Issuer, "OIDC_ISSUER")
+		need(c.OIDC.ClientID, "OIDC_CLIENT_ID")
+		if len(c.GlobalIdPGroups) == 0 {
+			errs = append(errs, fmt.Errorf("%sGLOBAL_IDP_GROUPS is required: the IdP groups of the global admins", prefix))
+		}
+	} else {
+		host, _, err := net.SplitHostPort(c.Listen)
+		if err != nil || host == "" || !loopback(host) {
+			errs = append(errs, fmt.Errorf("%sDEV_IDP_GROUPS signs in anyone who reaches the app: listen on 127.0.0.1 or localhost only (%sLISTEN=127.0.0.1:8080)", prefix, prefix))
+		}
+	}
+	if c.SessionSecret != "" && len(c.SessionSecret) < 32 {
+		errs = append(errs, fmt.Errorf("%sSESSION_SECRET: at least 32 bytes (openssl rand -base64 48)", prefix))
+	}
+	if c.PullInterval < 30*time.Second {
+		errs = append(errs, fmt.Errorf("%sPULL_INTERVAL: at least 30s", prefix))
+	}
+	if c.ResyncInterval < 5*time.Minute {
+		errs = append(errs, fmt.Errorf("%sRESYNC_INTERVAL: at least 5m", prefix))
+	}
+	if c.QueueURL != "" {
+		if u, err := url.Parse(c.QueueURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			errs = append(errs, fmt.Errorf("%sQUEUE_URL: want https://sqs.<region>.amazonaws.com/<account>/<name>", prefix))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

@@ -271,7 +271,7 @@ func (l *Loader) load(ctx context.Context) error {
 	return nil
 }
 
-// Run reloads every Interval, or at once after Kick, until ctx ends.
+// Run loads at once, then reloads every Interval, or at once after Kick, until ctx ends.
 func (l *Loader) Run(ctx context.Context) {
 	l.init()
 	interval := l.Interval
@@ -280,6 +280,7 @@ func (l *Loader) Run(ctx context.Context) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	_ = l.Load(ctx)
 	for {
 		select {
 		case <-ctx.Done():

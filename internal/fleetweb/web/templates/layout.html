@@ -1,0 +1,24 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Bedrock fleet</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+<strong class="brand">Bedrock fleet</strong>
+{{if .User}}<nav>{{range .Views}}<a href="{{if eq . "setup"}}/{{else}}/{{.}}s{{end}}"{{if eq . $.View}} aria-current="page"{{end}}>{{title .}}</a>{{end}}{{if .Global}}<a href="/audit"{{if eq .View "audit"}} aria-current="page"{{end}}>Sign-ins</a>{{end}}</nav>
+<form class="who" method="post" action="/logout"><span title="{{.Roles}}">{{.User}}</span><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>{{end}}
+</header>
+<main>
+{{if .Stale}}<p class="warn" role="status">{{.Stale}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{end}}
+
+{{define "foot"}}
+</main>
+</body>
+</html>
+{{end}}

@@ -1,0 +1,419 @@
+package web
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
+	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
+	"github.com/SUSE/bedrock-toolkit/internal/usage"
+)
+
+// Views are the report's views, as fleet report --by.
+var Views = []string{"setup", "user", "product", "day", "month", "group"}
+
+var viewTitles = map[string]string{"setup": "Setups", "user": "Users", "product": "Products", "day": "Days", "month": "Months", "group": "Groups"}
+
+// query is a report request's filters.
+type query struct {
+	By       string
+	Accounts []string
+	IDs      []string
+	Group    string
+	Product  string
+	Month    string
+	Months   int
+	Sort     string
+}
+
+var monthRE = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
+
+func list(q url.Values, name string) []string {
+	var out []string
+	for _, v := range q[name] {
+		for _, s := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+			if !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// parseQuery reads and checks the filters, as fleet report checks its flags.
+func parseQuery(q url.Values, now time.Time) (query, error) {
+	r := query{By: cmp.Or(q.Get("by"), "setup"), Accounts: list(q, "account"), IDs: list(q, "id"), Group: q.Get("group"),
+		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: cmp.Or(q.Get("sort"), "spend"), Months: 6}
+	if !slices.Contains(Views, r.By) {
+		return r, fmt.Errorf("unknown view %q", r.By)
+	}
+	cur := now.UTC().Format("2006-01")
+	if r.Month == "" {
+		r.Month = cur
+	}
+	if !monthRE.MatchString(r.Month) {
+		return r, errors.New("month: use YYYY-MM")
+	}
+	if r.Month > cur {
+		return r, errors.New("month: not in the future")
+	}
+	if oldest := fleet.LastMonths(cur, data.Months)[0]; r.Month < oldest {
+		return r, fmt.Errorf("month: the app keeps usage from %s on", oldest)
+	}
+	if s := q.Get("months"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > data.Months {
+			return r, fmt.Errorf("months: 1 to %d", data.Months)
+		}
+		r.Months = n
+	}
+	if err := fleet.SortReports(nil, r.Sort); err != nil {
+		return r, err
+	}
+	if r.Group != "" {
+		if err := fleet.CheckGroupName(r.Group); err != nil {
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+// values is the query as URL values, for links and the CSV export.
+func (q query) values() url.Values {
+	v := url.Values{}
+	set := func(k, val, def string) {
+		if val != "" && val != def {
+			v.Set(k, val)
+		}
+	}
+	set("by", q.By, "")
+	if len(q.Accounts) > 0 {
+		v.Set("account", strings.Join(q.Accounts, ","))
+	}
+	if len(q.IDs) > 0 {
+		v.Set("id", strings.Join(q.IDs, ","))
+	}
+	set("group", q.Group, "")
+	set("product", q.Product, "")
+	set("month", q.Month, "")
+	if q.Months != 6 {
+		v.Set("months", strconv.Itoa(q.Months))
+	}
+	set("sort", q.Sort, "spend")
+	return v
+}
+
+// cell is one table cell; Bar draws a meter after the text.
+type cell struct {
+	Text    string
+	Bar     float64
+	BarMax  float64
+	Numeric bool
+}
+
+type table struct {
+	Title  string
+	Header []string
+	Rows   [][]cell
+	// Foot is a totals row.
+	Foot []cell
+}
+
+// result is a view: its tables, notes, and the CSV of its main table (plain numbers).
+type result struct {
+	Title     string
+	Tables    []table
+	Notes     []string
+	CSVHeader []string
+	CSVRows   [][]string
+}
+
+func txt(s string) cell         { return cell{Text: s} }
+func num(v any) cell            { return cell{Text: fmt.Sprint(v), Numeric: true} }
+func money(v float64) cell      { return cell{Text: usd(v), Numeric: true} }
+func usd(v float64) string      { return fmt.Sprintf("%.2f", v) }
+func yesNo(b bool) string       { return map[bool]string{true: "yes", false: "no"}[b] }
+func bar(v, top float64) cell   { return cell{Bar: v, BarMax: top} }
+func partialMark(p bool) string { return map[bool]string{true: "*", false: ""}[p] }
+
+// scope applies the group and account/id filters to what the admin may see.
+func scope(v *data.View, q query) ([]fleet.Report, []fleet.Group, error) {
+	reports, groups := v.Reports, v.Groups
+	if q.Group != "" {
+		i := slices.IndexFunc(groups, func(g fleet.Group) bool { return g.Name == q.Group })
+		if i < 0 {
+			return nil, nil, fmt.Errorf("no group %q among yours", q.Group)
+		}
+		reports, groups = groups[i].Keep(reports), groups[i:i+1]
+	}
+	reports, err := fleet.Filter(reports, q.Accounts, q.IDs)
+	return reports, groups, err
+}
+
+// usageOf keeps the usage files of reports.
+func usageOf(us map[string]*usage.FleetUsage, reports []fleet.Report) map[string]*usage.FleetUsage {
+	out := map[string]*usage.FleetUsage{}
+	for _, r := range reports {
+		if u := us[fleet.Key(r.Account, r.ID)]; u != nil {
+			out[fleet.Key(r.Account, r.ID)] = u
+		}
+	}
+	return out
+}
+
+func ago(now, t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
+// build makes the view q asks for, from what the admin may see.
+func build(v *data.View, q query, now time.Time) (result, error) {
+	reports, groups, err := scope(v, q)
+	if err != nil {
+		return result{}, err
+	}
+	cur := now.UTC().Format("2006-01")
+	switch q.By {
+	case "user":
+		if len(q.Accounts) == 0 {
+			return result{Title: "Users", Notes: []string{"Enter an account to list its users: like fleet report --by user, the page lists one account's users at a time."}}, nil
+		}
+		return byUser(reports, q), nil
+	case "product", "day":
+		return byUsage(reports, usageOf(v.Usage[q.Month], reports), q, now)
+	case "month":
+		return byMonth(reports, v.Usage, q, now)
+	case "group":
+		return byGroup(groups, reports, usageOf(v.Usage[cur], reports), cur), nil
+	}
+	return bySetup(reports, usageOf(v.Usage[cur], reports), q, now), nil
+}
+
+func bySetup(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, now time.Time) result {
+	reports = slices.Clone(reports)
+	_ = fleet.SortReports(reports, q.Sort)
+	month := now.UTC().Format("2006-01")
+	res := result{Title: "Fleet report, " + now.UTC().Format("January 2, 2006"),
+		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "MONTH", "REPORTED", "STATUS"}}
+	t := table{Header: []string{"Account", "ID", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Month", "Reported", "Status"}}
+	for _, r := range reports {
+		active, csvActive := "-", ""
+		if n, of, ok := fleet.Active(us[fleet.Key(r.Account, r.ID)], month); ok {
+			active, csvActive = fmt.Sprintf("%d/%d", n, of), fmt.Sprint(n)
+		}
+		products := strings.Join(fleet.ProductNames(r), ", ")
+		t.Rows = append(t.Rows, []cell{txt(r.Account), txt(r.ID), txt(r.Region), txt(r.Version), txt(products), num(r.Users.Onboarded),
+			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), txt(r.Month), txt(ago(now, r.ReportedAt)), txt(r.Status)})
+		res.CSVRows = append(res.CSVRows, []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
+			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), r.Month,
+			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status})
+	}
+	res.Tables = append(res.Tables, t)
+	totals := fleet.InstalledTotals(reports, month)
+	if len(totals.Products) > 0 {
+		pt := table{Title: "Installed setups by product", Header: []string{"Product", "Setups", "Onboarded", "Set up", "Paused", "Spend (USD)"}}
+		for _, p := range totals.Products {
+			pt.Rows = append(pt.Rows, []cell{txt(p.Product), num(p.Setups), num(p.Users.Onboarded), num(p.Users.SetUp), num(p.Users.Paused), money(p.SpendUSD)})
+		}
+		res.Tables = append(res.Tables, pt)
+	}
+	if len(reports) == 0 {
+		res.Notes = append(res.Notes, "No reports.")
+		return res
+	}
+	res.Notes = append(res.Notes, fmt.Sprintf("%d installed setups: %s; $%.2f this month.", totals.Setups, totals.Users.Text(), totals.SpendUSD),
+		"SPEND is for MONTH, the month of the last report.",
+		"ACTIVE: users who spent at least $0.01 this month, of those onboarded; - when the setup sends no daily usage yet.")
+	return res
+}
+
+func byUser(reports []fleet.Report, q query) result {
+	out := fleet.ListUsers(reports, q.Product, nil)
+	res := result{Title: "Users", CSVHeader: []string{"ACCOUNT", "ID", "EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}}
+	t := table{Header: []string{"Account", "ID", "Email", "Product", "Kind", "Set up", "Paused"}}
+	for _, u := range out.Users {
+		product := cmp.Or(u.Product, fleet.NoProduct)
+		row := []string{u.Account, u.ID, u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused)}
+		cells := make([]cell, len(row))
+		for i, s := range row {
+			cells[i] = txt(s)
+		}
+		t.Rows = append(t.Rows, cells)
+		res.CSVRows = append(res.CSVRows, row)
+	}
+	res.Tables = []table{t}
+	if len(out.Users) == 0 && len(out.NotListed) == 0 {
+		res.Notes = append(res.Notes, "No users.")
+	} else if len(out.Users) > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d users.", len(out.Users)))
+	}
+	for _, n := range out.NotListed {
+		res.Notes = append(res.Notes, n+".")
+	}
+	return res
+}
+
+func checkProduct(product string, known []string, when string) error {
+	if product != "" && len(known) > 0 && !slices.Contains(known, product) {
+		return fmt.Errorf("no setup has users with product %s in %s; known products: %s", product, when, strings.Join(known, ", "))
+	}
+	return nil
+}
+
+func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, now time.Time) (result, error) {
+	if err := checkProduct(q.Product, fleet.UsageProducts(us), q.Month); err != nil {
+		return result{}, err
+	}
+	start, _ := time.Parse("2006-01", q.Month)
+	res := result{Title: "Fleet usage in " + start.Format("January 2006")}
+	if q.Product != "" {
+		res.Title += ", product " + q.Product
+	}
+	var noData []string
+	setups := 0
+	for _, r := range reports {
+		if us[fleet.Key(r.Account, r.ID)] != nil {
+			setups++
+		} else if r.Status == fleet.StatusActive {
+			noData = append(noData, r.Account+"/"+r.ID)
+		}
+	}
+	if t, err := time.Parse(time.RFC3339, fleet.UsageAsOf(us)); err == nil {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d setups; cost export as of %s.", setups, t.UTC().Format("Jan 2 15:04 MST")))
+	}
+	if q.By == "product" {
+		ps := fleet.UsageByProduct(us, q.Product)
+		top := 0.0
+		for _, p := range ps {
+			top = max(top, p.TrackedUSD)
+		}
+		t := table{Header: []string{"Product", "Setups", "Active", "Spend (USD)", ""}}
+		res.CSVHeader = []string{"PRODUCT", "SETUPS", "ACTIVE", "ONBOARDED", "SPEND (USD)"}
+		var active, onboarded int
+		var total float64
+		for _, p := range ps {
+			t.Rows = append(t.Rows, []cell{txt(p.Product), num(p.Setups), {Text: fmt.Sprintf("%d/%d", p.ActiveUsers, p.Onboarded), Numeric: true},
+				money(p.TrackedUSD), bar(p.TrackedUSD, top)})
+			res.CSVRows = append(res.CSVRows, []string{p.Product, fmt.Sprint(p.Setups), fmt.Sprint(p.ActiveUsers), fmt.Sprint(p.Onboarded), usd(p.TrackedUSD)})
+			active, onboarded, total = active+p.ActiveUsers, onboarded+p.Onboarded, total+p.TrackedUSD
+		}
+		if q.Product == "" && len(ps) > 0 {
+			t.Foot = []cell{txt("total"), num(setups), {Text: fmt.Sprintf("%d/%d", active, onboarded), Numeric: true}, money(total), txt("")}
+		}
+		res.Tables = []table{t}
+		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.")
+	} else {
+		ds := fleet.UsageByDay(us, q.Month, q.Product, now)
+		top, partial := 0.0, false
+		for _, d := range ds {
+			top = max(top, d.TrackedUSD)
+		}
+		t := table{Header: []string{"Date", "Active", "Spend (USD)", ""}}
+		res.CSVHeader = []string{"DATE", "ACTIVE", "SPEND (USD)", "PARTIAL"}
+		for _, d := range ds {
+			partial = partial || d.Partial
+			t.Rows = append(t.Rows, []cell{txt(d.Date), num(d.ActiveUsers), {Text: usd(d.TrackedUSD) + partialMark(d.Partial), Numeric: true}, bar(d.TrackedUSD, top)})
+			res.CSVRows = append(res.CSVRows, []string{d.Date, fmt.Sprint(d.ActiveUsers), usd(d.TrackedUSD), yesNo(d.Partial)})
+		}
+		res.Tables = []table{t}
+		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 that day. SPEND is tracked spend of personal roles.")
+		if partial {
+			res.Notes = append(res.Notes, "* still being billed: AWS adds spend up to a day late.")
+		}
+	}
+	if len(us) == 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC.", q.Month))
+	}
+	if len(noData) > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("No daily data from %s (older version, reporting off, or the daily run hasn't happened yet).", strings.Join(noData, ", ")))
+	}
+	return res, nil
+}
+
+func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage, q query, now time.Time) (result, error) {
+	months := fleet.LastMonths(q.Month, q.Months)
+	byMonth := map[string]map[string]*usage.FleetUsage{}
+	var known []string
+	for _, m := range months {
+		byMonth[m] = usageOf(all[m], reports)
+		for _, p := range fleet.UsageProducts(byMonth[m]) {
+			if !slices.Contains(known, p) {
+				known = append(known, p)
+			}
+		}
+	}
+	slices.Sort(known)
+	if err := checkProduct(q.Product, known, months[0]+" to "+months[len(months)-1]); err != nil {
+		return result{}, err
+	}
+	ms := fleet.UsageByMonth(byMonth, months, q.Product, now)
+	res := result{Title: "Fleet usage per month", CSVHeader: []string{"MONTH", "SETUPS", "ACTIVE", "ONBOARDED", "SPEND (USD)", "PARTIAL"}}
+	if q.Product != "" {
+		res.Title += ", product " + q.Product
+	}
+	top, partial := 0.0, false
+	for _, m := range ms {
+		top = max(top, m.TrackedUSD)
+	}
+	t := table{Header: []string{"Month", "Setups", "Active", "Spend (USD)", ""}}
+	for _, m := range ms {
+		partial = partial || m.Partial
+		active := "-"
+		if m.Setups > 0 {
+			active = fmt.Sprintf("%d/%d", m.ActiveUsers, m.Onboarded)
+		}
+		t.Rows = append(t.Rows, []cell{txt(m.Month), num(m.Setups), {Text: active, Numeric: true}, {Text: usd(m.TrackedUSD) + partialMark(m.Partial), Numeric: true}, bar(m.TrackedUSD, top)})
+		res.CSVRows = append(res.CSVRows, []string{m.Month, fmt.Sprint(m.Setups), fmt.Sprint(m.ActiveUsers), fmt.Sprint(m.Onboarded), usd(m.TrackedUSD), yesNo(m.Partial)})
+	}
+	res.Tables = []table{t}
+	res.Notes = []string{"ACTIVE: users who spent at least $0.01 in the month, of those onboarded; - when no setup sent daily usage that month.",
+		"SPEND is tracked spend of personal roles."}
+	if partial {
+		res.Notes = append(res.Notes, "* this month, still being billed.")
+	}
+	return res, nil
+}
+
+func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month string) result {
+	var sums []fleet.GroupSummary
+	for _, g := range groups {
+		sums = append(sums, fleet.SummarizeGroup(g, reports, us, month))
+	}
+	fleet.SortGroupSummaries(sums)
+	res := result{Title: "Fleet report by group", CSVHeader: []string{"GROUP", "MEMBERS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}}
+	t := table{Header: []string{"Group", "Members", "Setups", "Onboarded", "Active", "Spend (USD)"}}
+	for _, g := range sums {
+		active, csvActive := "-", ""
+		if g.Active != nil {
+			active, csvActive = fmt.Sprintf("%d/%d", *g.Active, g.Onboarded), fmt.Sprint(*g.Active)
+		}
+		t.Rows = append(t.Rows, []cell{txt(g.Group), num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
+		res.CSVRows = append(res.CSVRows, []string{g.Group, fmt.Sprint(len(g.Members)), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
+	}
+	res.Tables = []table{t}
+	if len(sums) == 0 {
+		res.Notes = []string{"No groups yet."}
+		return res
+	}
+	res.Notes = []string{"SETUPS, ONBOARDED and SPEND count the installed setups this month; a setup in two groups counts in both.",
+		"ACTIVE: users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet."}
+	return res
+}

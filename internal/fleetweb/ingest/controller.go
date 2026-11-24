@@ -53,6 +53,7 @@ type Controller struct {
 	RetryMin         time.Duration // first retry of a failed queue, default 30s
 	RetryMax         time.Duration // longest retry, default 15m
 	DiscoverInterval time.Duration // how often to look for a queue that isn't there, default 15m
+	ProbeTimeout     time.Duration // bounds finding and checking the queue, default 30s
 
 	ConsumerWorkers int
 	Wait            time.Duration // the consumer's long poll
@@ -129,6 +130,9 @@ func (c *Controller) queue(ctx context.Context) (string, error) {
 	if c.SQS == nil {
 		return "", nil
 	}
+	// A queue that doesn't answer must not hold up pulling.
+	ctx, cancel := context.WithTimeout(ctx, orDefault(c.ProbeTimeout, 30*time.Second))
+	defer cancel()
 	q := c.QueueURL
 	if q == "" && c.Discover {
 		found, err := Discover(ctx, c.SQS, c.In.Bucket)
