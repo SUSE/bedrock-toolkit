@@ -36,6 +36,9 @@ const (
 	IDTag               = "bedrock-admin:id"
 	// ReportBucketTag marks the central report bucket made by fleet init, so fleet finds it.
 	ReportBucketTag = "bedrock-admin:report-bucket"
+	// ReportEventsTag marks the SQS queue fleet init --events made for a report bucket; its value is
+	// the bucket's name, so the fleet web app finds the queue.
+	ReportEventsTag = "bedrock-admin:report-events"
 	// UsageTag on a personal role is s3://<bucket>/<prefix>/, where the user's daily usage files are.
 	UsageTag               = "bedrock-admin:usage"
 	CostAllocationOwnerTag = "iamPrincipal/owner"
