@@ -969,6 +969,8 @@ class BedrockE2E:
             if e.response["Error"]["Code"] != "EntityAlreadyExists":
                 raise
             r = self._iam().get_role(RoleName=name)
+        # S3 rejects a policy naming a role IAM hasn't spread yet (MalformedPolicy: Invalid principal).
+        time.sleep(20)
         self._trust_set_at[name] = time.time()
         return r["Role"]["Arn"]
 
@@ -1074,10 +1076,15 @@ class BedrockE2E:
     def _delete_access_points(self, bucket):
         """Deletes the access points of the bucket (fleet groups') left by a failed run."""
         c = self._session("admin").client("s3control", region_name=self._settings()["REGION"])
-        for page in c.get_paginator("list_access_points").paginate(AccountId=self.account, Bucket=bucket):
+        args = {"AccountId": self.account, "Bucket": bucket}
+        while True:  # boto3 has no paginator for list_access_points
+            page = c.list_access_points(**args)
             for ap in page.get("AccessPointList", []):
                 c.delete_access_point(AccountId=self.account, Name=ap["Name"])
                 logger.info(f"deleted access point {ap['Name']}", also_console=True)
+            if not page.get("NextToken"):
+                return
+            args["NextToken"] = page["NextToken"]
 
     def lambda_snapshot_should_exist(self, result):
         """The snapshot in the Lambda result was saved where the Lambda's settings say."""

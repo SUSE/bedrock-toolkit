@@ -241,9 +241,10 @@ A Setup Admin Reads Their Own Account
     Create Fleet Role    setup-admin
     Allow Setup Admin
     ${r}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
-    ...    --json    output=result
+    ...    output=result
     Should Contain    ${r.stderr}    Showing the setups of account ${ACCOUNT} only
-    ${f}=    Evaluate    json.loads($r.stdout)    json
+    ${f}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --json
     ${accounts}=    Evaluate    {r["account"] for r in $f["reports"]}
     Should Be Equal    ${accounts}    ${{ {$ACCOUNT} }}
     ${u}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
