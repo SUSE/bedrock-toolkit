@@ -221,6 +221,7 @@ func (a *App) fleetBucket(ctx context.Context, c *awsx.Clients, bucket, region s
 func (a *App) fleetInitCmd() *cobra.Command {
 	var bucket, region, orgID string
 	var accounts []string
+	var events bool
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Create or fix the central report bucket",
@@ -232,6 +233,12 @@ the bucket (a setup's admin uses bedrock-admin usage). It delegates reads to the
 readers read only its members' reports. fleet init puts each group's access point and policy back
 when they drifted, and deletes bedrock-* access points of the bucket that have no group.
 Nothing expires: delete old versions yourself if you want to.
+
+--events also makes an SQS queue, bedrock-events-<bucket>, with a dead-letter queue, and has the
+bucket send it an event for each .json object written or deleted, so the fleet web app
+(bedrock-fleet) updates within seconds instead of pulling the bucket every few minutes. Only the
+bucket may send to the queue. Once made, fleet init keeps the queue's settings; --events=false
+removes the queue and the notification (the web app then falls back to pulling).
 
 It tags the bucket bedrock-admin:report-bucket, so without --bucket fleet init and fleet report
 find it (when the account has exactly one). Without --bucket and no tagged bucket, fleet init
@@ -278,6 +285,15 @@ is given; --dry-run only shows what it would do.`,
 				}
 				items, problems = append(items, gi...), probs
 			}
+			var want *bool
+			if cmd.Flags().Changed("events") {
+				want = &events
+			}
+			ei, err := eventsItems(ctx, eventsQueues(c, rb.Region), c.S3In(rb.Region), c.Account, rb.Region, rb.Name, exists, want)
+			if err != nil {
+				return err
+			}
+			items = append(items, ei...)
 			defer a.warnAll(problems)
 			who := "accounts of organization " + orgID
 			if len(accounts) > 0 {
@@ -299,6 +315,7 @@ is given; --dry-run only shows what it would do.`,
 	fl.StringVar(&region, "region", "", "region of a new bucket (default: the profile's; an existing bucket's own)")
 	fl.StringVar(&orgID, "org-id", "", "AWS organization whose accounts may report (default: the profile's)")
 	fl.StringSliceVar(&accounts, "accounts", nil, "account IDs that may report, instead of an organization")
+	fl.BoolVar(&events, "events", false, "send the bucket's events to an SQS queue for the fleet web app; =false removes it (default: keep as is)")
 	return cmd
 }
 

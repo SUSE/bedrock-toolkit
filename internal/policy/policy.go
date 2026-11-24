@@ -659,3 +659,14 @@ func GroupAccessPointPolicy(apARN string, readers, objects, listPrefixes []strin
 
 // UserUsagePrefix is the key prefix of a user's daily usage files in the cost export bucket.
 func UserUsagePrefix(id, role string) string { return UsageFilesPrefix + id + "/" + role + "/" }
+
+// ReportEventsQueuePolicy lets the report bucket, and only it, send its S3 events to the queue.
+func ReportEventsQueuePolicy(queueARN, bucket, owner string) string {
+	return document(
+		stmt{"Sid": "ReportBucketSendsEvents", "Effect": "Allow", "Principal": doc{"Service": "s3.amazonaws.com"},
+			"Action": "sqs:SendMessage", "Resource": queueARN,
+			"Condition": doc{"ArnEquals": doc{"aws:SourceArn": "arn:aws:s3:::" + bucket},
+				"StringEquals": doc{"aws:SourceAccount": owner}}},
+		stmt{"Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "sqs:*", "Resource": queueARN,
+			"Condition": doc{"Bool": doc{"aws:SecureTransport": "false"}}})
+}

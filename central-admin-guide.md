@@ -53,6 +53,10 @@ account, and you choose who may write to it.
   `s3:PutObject` and `s3:DeleteObject` on `_groups/*`, and `s3:CreateAccessPoint`,
   `s3:GetAccessPoint`, `s3:DeleteAccessPoint`, `s3:ListAccessPoints`, `s3:GetAccessPointPolicy`,
   `s3:PutAccessPointPolicy` and `s3:DeleteAccessPointPolicy` on the account's access points.
+  For the web app's events (`--events`), also `s3:GetBucketNotification` and
+  `s3:PutBucketNotification` on the bucket, and `sqs:CreateQueue`, `sqs:GetQueueUrl`,
+  `sqs:GetQueueAttributes`, `sqs:SetQueueAttributes`, `sqs:ListQueueTags`, `sqs:TagQueue` and
+  `sqs:DeleteQueue` on `bedrock-events-*`. Without them, a plain `fleet init` skips the queue.
 - Who may report: your AWS organization (found with `organizations:DescribeOrganization`, or pass
   `--org-id o-...`), or a list of account IDs (`--accounts`).
 
@@ -109,6 +113,8 @@ Admins of the setups add this to their bedrock.yaml, then run bedrock-admin appl
   or the policy changed by hand. Run it again any time; with nothing to fix it shows `No changes.`
 - It refuses a setup's own cost export bucket (tagged `bedrock-admin:id`): keep reports apart.
 - `--org-id` and `--accounts` can't be combined.
+- `--events` is for the [fleet web app](fleet-web-guide.md): see
+  [Send the bucket's events to the web app](#send-the-buckets-events-to-the-web-app).
 
 </details>
 
@@ -444,6 +450,30 @@ With `--accounts`, run `fleet init --accounts` again with the full new list; it 
 A setup that stops reporting keeps its last report in the bucket. Delete
 `<account>/<id>.json` (and its versions) yourself to drop it from `fleet report`.
 
+## Send the bucket's events to the web app
+
+The [fleet web app](fleet-web-guide.md) pulls the bucket every 5 minutes. To have it update within
+seconds of each report instead:
+
+```bash
+bedrock-admin fleet init --events
+```
+
+It adds, in the bucket's region:
+
+- an SQS queue `bedrock-events-<bucket>` (SSE, 20 s long polling, tagged
+  `bedrock-admin:report-events=<bucket>` so the app finds it), whose policy lets only your bucket
+  in your account send to it (`aws:SourceArn`, `aws:SourceAccount`) and denies requests without TLS;
+- a dead-letter queue `bedrock-events-<bucket>-dlq`, which keeps for 14 days an event the app
+  failed on 5 times;
+- a bucket notification `bedrock-admin-report-events` for every `.json` object created or deleted.
+  Other notifications of the bucket are kept.
+
+Later `fleet init` runs check the queue's settings, policy and tag and put back what changed.
+`fleet init --events=false` removes the notification and both queues; running web apps fall back
+to pulling. An event only tells the app which object changed: it re-reads that object, and still
+re-reads the whole bucket every hour in case an event was lost.
+
 ## Stop collecting
 
 Ask the teams to remove `report:` and run `apply` (it removes the daily schedule). Then empty and delete the bucket in the S3 console or with the AWS CLI;
@@ -457,6 +487,7 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | Check or fix it | `bedrock-admin fleet init` |
 | Only some accounts may report | `bedrock-admin fleet init --accounts 111111111111,222222222222` |
 | See what `fleet init` would change | `bedrock-admin fleet init --dry-run` |
+| Let the web app update within seconds | `bedrock-admin fleet init --events` (`--events=false` removes it) |
 | Read every setup's latest report | `bedrock-admin fleet report` |
 | An account's users, one per line | `bedrock-admin fleet report --by user --account ACCOUNT` (`--id ID`, `--product NAME`) |
 | Full reports as JSON | `bedrock-admin fleet report --json` |
