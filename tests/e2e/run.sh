@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs an e2e suite in a container. Builds both CLIs for Linux first.
+# Runs an e2e suite in a container. Builds the CLIs and bedrock-fleet for Linux first.
 #
 #   ./run.sh <suite> [robot options...]
 #       suites: cli account users user-access iam-user usage web-search billing, or "fast"
@@ -36,9 +36,9 @@ arch() {
 build_clis() {
   local goarch build
   goarch=$(arch)
-  build="go generate ./... && for c in bedrock-admin bedrock; do
+  build="go generate ./... && for c in bedrock-admin bedrock bedrock-fleet; do
     CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -o tests/e2e/bin/\$c ./cmd/\$c || exit 1; done"
-  echo "Building bedrock-admin and bedrock for linux/$goarch"
+  echo "Building bedrock-admin, bedrock and bedrock-fleet for linux/$goarch"
   if command -v go >/dev/null; then
     (cd "$repo" && sh -c "$build")
   else

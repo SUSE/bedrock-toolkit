@@ -1077,6 +1077,130 @@ class BedrockE2E:
                 return
             args["NextToken"] = page["NextToken"]
 
+    # ---------------------------------------------------------------- fleet web app
+
+    def _events_queue(self):
+        """The name of the report bucket's events queue, as fleet.EventsQueueName makes it."""
+        name = "bedrock-events-" + self.names()["report_bucket"].replace(".", "-")
+        return name[:76].rstrip("-")
+
+    def _sqs(self):
+        return self._session("admin").client("sqs", region_name=self._settings()["REGION"])
+
+    def report_events_queue_should_exist(self):
+        """fleet init --events made the queue, tagged for the web app to find, with its DLQ."""
+        sqs, name = self._sqs(), self._events_queue()
+        try:
+            url = sqs.get_queue_url(QueueName=name)["QueueUrl"]
+            sqs.get_queue_url(QueueName=name + "-dlq")
+        except ClientError as e:
+            raise Failure(f"queue {name}: {e.response['Error']['Code']}")
+        tags = sqs.list_queue_tags(QueueUrl=url).get("Tags", {})
+        if tags.get("bedrock-admin:report-events") != self.names()["report_bucket"]:
+            raise Failure(f"queue {name} tags: {tags}")
+
+    def report_events_queue_should_not_exist(self):
+        for name in (self._events_queue(), self._events_queue() + "-dlq"):
+            try:
+                self._sqs().get_queue_url(QueueName=name)
+            except ClientError as e:
+                if e.response["Error"]["Code"] in ("AWS.SimpleQueueService.NonExistentQueue", "QueueDoesNotExist"):
+                    continue
+                raise
+            raise Failure(f"queue {name} still exists")
+
+    def delete_report_events_queues(self):
+        """Deletes the events queues left by a failed run. The bucket's notification goes with the bucket."""
+        for name in (self._events_queue(), self._events_queue() + "-dlq"):
+            try:
+                url = self._sqs().get_queue_url(QueueName=name)["QueueUrl"]
+            except ClientError:
+                continue
+            self._sqs().delete_queue(QueueUrl=url)
+            logger.info(f"deleted queue {name}", also_console=True)
+
+    def start_fleet_web(self, pull_interval="30s"):
+        """Starts bedrock-fleet on a free loopback port with SQLite and the dev sign-in as a global
+        admin, reading the run's report bucket with the admin profile. Returns its base URL."""
+        import socket
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        s = self._settings()
+        env = self._env()
+        env.update({
+            "AWS_PROFILE": s["ADMIN_PROFILE"],
+            "BEDROCK_FLEET_LISTEN": f"127.0.0.1:{port}",
+            "BEDROCK_FLEET_BASE_URL": base,
+            "BEDROCK_FLEET_BUCKET": self.names()["report_bucket"],
+            "BEDROCK_FLEET_REGION": s["REGION"],
+            "BEDROCK_FLEET_DATABASE_URL": "sqlite:" + str(self.work / "fleet-web.db"),
+            "BEDROCK_FLEET_SESSION_SECRET": secrets.token_urlsafe(48),
+            "BEDROCK_FLEET_DEV_IDP_GROUPS": "e2e-global",
+            "BEDROCK_FLEET_GLOBAL_IDP_GROUPS": "e2e-global",
+            "BEDROCK_FLEET_PULL_INTERVAL": pull_interval,
+        })
+        self._fleet_log = open(self.work / "bedrock-fleet.log", "a")
+        self._fleet = subprocess.Popen([str(BIN / "bedrock-fleet"), "serve"], env=env, cwd=self.cwd,
+                                       stdout=self._fleet_log, stderr=subprocess.STDOUT)
+        self._fleet_base = base
+        self._fleet_opener = None
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            if self._fleet.poll() is not None:
+                raise Failure(f"bedrock-fleet exited with {self._fleet.returncode}; see {self.work}/bedrock-fleet.log")
+            try:
+                with urllib.request.urlopen(base + "/readyz", timeout=5) as r:
+                    if r.status == 200:
+                        logger.info(f"bedrock-fleet ready on {base}", also_console=True)
+                        return base
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(2)
+        raise Failure("bedrock-fleet not ready after 2 minutes")
+
+    def stop_fleet_web(self):
+        p = getattr(self, "_fleet", None)
+        if p is None:
+            return
+        p.terminate()
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        self._fleet = None
+        self._fleet_log.close()
+        logger.info("--- bedrock-fleet.log\n" + (self.work / "bedrock-fleet.log").read_text())
+
+    def fleet_web_health(self):
+        """/healthz, decoded."""
+        with urllib.request.urlopen(self._fleet_base + "/healthz", timeout=10) as r:
+            h = json.loads(r.read())
+        logger.info(json.dumps(h, indent=2))
+        return h
+
+    def fleet_web_mode_should_be(self, mode):
+        h = self.fleet_web_health()
+        got = (h.get("ingest") or {}).get("mode")
+        if got != mode:
+            raise Failure(f"ingest mode {got}, expected {mode}: {h}")
+        return h
+
+    def fleet_web_page(self, path):
+        """GETs path as the dev global admin (signing in first) and returns the body."""
+        if self._fleet_opener is None:
+            import http.cookiejar
+            self._fleet_opener = urllib.request.build_opener(
+                urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+            self._fleet_opener.open(self._fleet_base + "/login", timeout=10).read()
+        with self._fleet_opener.open(self._fleet_base + path, timeout=30) as r:
+            return r.read().decode()
+
+    def delete_central_object(self, key):
+        s3 = self._session("admin").client("s3", region_name=self._settings()["REGION"])
+        s3.delete_object(Bucket=self.names()["report_bucket"], Key=key)
+
     def lambda_snapshot_should_exist(self, result):
         """The snapshot in the Lambda result was saved where the Lambda's settings say."""
         env = self._lambda().get_function_configuration(FunctionName=self.names()["lambda"])["Environment"]["Variables"]

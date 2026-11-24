@@ -189,6 +189,35 @@ Fleet Report Shows The Setup
     Should Be Equal As Integers    ${m}[months][0][setups]    1
     Should Be True    ${m}[months][0][partial]
 
+Fleet Init --events Sends The Bucket's Events To A Queue
+    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
+    ...    --events    --yes    config=none
+    Report Events Queue Should Exist
+    # Without the flag, fleet init keeps the queue.
+    ${out}=    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --accounts    ${ACCOUNT}    --dry-run    config=none
+    Should Contain    ${out}    No changes
+
+The Web App Finds The Queue And Shows A New Report
+    [Documentation]    bedrock-fleet finds the queue by its tag; a report written now reaches the app
+    ...    by its S3 event, well before the 30 s pull interval it would fall back to.
+    Start Fleet Web
+    Wait Until Keyword Succeeds    2 min    5 s    Fleet Web Mode Should Be    event
+    ${csv}=    Fleet Web Page    /?format=csv
+    Should Contain    ${csv}    ${ID}
+    ${key}=    Put Other Report    ${RUN}w
+    Set Suite Variable    ${WEB_KEY}    ${key}
+    Wait Until Keyword Succeeds    1 min    3 s    Fleet Web Should List    ${RUN}w
+
+The Web App Falls Back To Pull Without The Queue
+    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
+    ...    --events\=false    --yes    config=none
+    Report Events Queue Should Not Exist
+    Wait Until Keyword Succeeds    3 min    5 s    Fleet Web Mode Should Be    pull
+    Delete Central Object    ${WEB_KEY}
+    Wait Until Keyword Succeeds    2 min    5 s    Fleet Web Should Not List    ${RUN}w
+    [Teardown]    Stop Fleet Web
+
 Fleet Group Add Creates The Access Point
     [Documentation]    A group of the run's setup only, read by a role of its own. Another setup of the
     ...    account (a copy of the report under another id) stays outside the group.
@@ -420,11 +449,23 @@ Start Account Run
     Set Up Account
 
 Tear Down If Set Up
+    Stop Fleet Web
     ${exists}=    Bucket Exists
     IF    ${exists}    Tear Down Run
     ${keep}=    Keep Setup
+    IF    not ${keep}    Delete Report Events Queues
     IF    not ${keep}    Delete Report Bucket
     IF    not ${keep}    Delete Fleet Roles
+
+Fleet Web Should List
+    [Arguments]    ${setup}
+    ${csv}=    Fleet Web Page    /?format=csv
+    Should Contain    ${csv}    ${setup}
+
+Fleet Web Should Not List
+    [Arguments]    ${setup}
+    ${csv}=    Fleet Web Page    /?format=csv
+    Should Not Contain    ${csv}    ${setup}
 
 Report Lists Its Users
     [Arguments]    ${report}
