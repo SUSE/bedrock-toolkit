@@ -1,0 +1,450 @@
+// Package auth signs admins in to the fleet web app with OpenID Connect (authorization code with
+// PKCE) and keeps them signed in with an encrypted, authenticated session cookie. The session holds
+// only the IdP groups that grant access; what they grant is resolved on every request.
+package auth
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+)
+
+// Principal is a signed-in admin.
+type Principal struct {
+	Subject string   `json:"sub"`
+	Email   string   `json:"email,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Groups  []string `json:"groups,omitempty"`
+	Expires int64    `json:"exp"`
+	// CSRF is the session's token for forms.
+	CSRF string `json:"csrf"`
+}
+
+// Display is the admin's name for the page.
+func (p *Principal) Display() string {
+	for _, s := range []string{p.Email, p.Name, p.Subject} {
+		if s != "" {
+			return s
+		}
+	}
+	return "unknown"
+}
+
+// Config configures sign-in.
+type Config struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	// Scopes default to openid, email and profile.
+	Scopes []string
+	// GroupsClaim is the ID token (or user info) claim with the admin's IdP groups (default "groups").
+	GroupsClaim string
+	// BaseURL is the app's external URL; the redirect URL is BaseURL + "/callback".
+	BaseURL       string
+	SessionSecret []byte
+	// SessionTTL defaults to 8 hours.
+	SessionTTL time.Duration
+	// DevGroups, when set, replaces the IdP: /login signs in a local developer with these groups.
+	// Only for a base URL on localhost.
+	DevGroups []string
+	// Authorize keeps the IdP groups that grant access and says what they grant ("" for nothing).
+	Authorize func(groups []string) (relevant []string, roles string)
+	// Audit records sign-ins, sign-outs and denied sign-ins.
+	Audit  func(ctx context.Context, e store.AuditEvent)
+	Log    *slog.Logger
+	Client *http.Client
+}
+
+// Auth handles sign-in and sessions.
+type Auth struct {
+	cfg     Config
+	aead    cipher.AEAD
+	secure  bool
+	origin  string
+	session string
+	login   string
+
+	mu       sync.Mutex
+	provider *oidc.Provider
+}
+
+// MinSecret is the shortest session secret accepted.
+const MinSecret = 32
+
+// New checks cfg and returns the handler.
+func New(cfg Config) (*Auth, error) {
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil, errors.New("base URL: want https://host[:port]")
+	}
+	local := IsLocalHost(u.Hostname())
+	if u.Scheme == "http" && !local {
+		return nil, errors.New("base URL: use https, or http only on localhost")
+	}
+	if len(cfg.DevGroups) > 0 && !local {
+		return nil, errors.New("dev sign-in is only for a base URL on localhost")
+	}
+	if len(cfg.DevGroups) == 0 && (cfg.Issuer == "" || cfg.ClientID == "") {
+		return nil, errors.New("OIDC issuer and client ID are required")
+	}
+	if len(cfg.SessionSecret) < MinSecret {
+		return nil, fmt.Errorf("session secret: at least %d bytes", MinSecret)
+	}
+	if cfg.GroupsClaim == "" {
+		cfg.GroupsClaim = "groups"
+	}
+	if len(cfg.Scopes) == 0 {
+		cfg.Scopes = []string{oidc.ScopeOpenID, "email", "profile"}
+	}
+	if !slices.Contains(cfg.Scopes, oidc.ScopeOpenID) {
+		cfg.Scopes = append([]string{oidc.ScopeOpenID}, cfg.Scopes...)
+	}
+	if cfg.SessionTTL <= 0 {
+		cfg.SessionTTL = 8 * time.Hour
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Client == nil {
+		cfg.Client = &http.Client{Timeout: 15 * time.Second}
+	}
+	key := sha256.Sum256(cfg.SessionSecret)
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	a := &Auth{cfg: cfg, aead: aead, secure: u.Scheme == "https", origin: u.Scheme + "://" + u.Host,
+		session: "bedrock-fleet", login: "bedrock-fleet-login"}
+	if a.secure {
+		a.session, a.login = "__Host-"+a.session, "__Host-"+a.login
+	}
+	return a, nil
+}
+
+// IsLocalHost reports whether host is the loopback.
+func IsLocalHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// Dev reports whether the dev sign-in replaces the IdP.
+func (a *Auth) Dev() bool { return len(a.cfg.DevGroups) > 0 }
+
+// Origin is the app's origin (scheme://host[:port]).
+func (a *Auth) Origin() string { return a.origin }
+
+// Routes adds /login, /callback and /logout.
+func (a *Auth) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /login", a.handleLogin)
+	mux.HandleFunc("GET /callback", a.handleCallback)
+	mux.HandleFunc("POST /logout", a.handleLogout)
+}
+
+// Principal returns the request's signed-in admin.
+func (a *Auth) Principal(r *http.Request) (*Principal, bool) {
+	c, err := r.Cookie(a.session)
+	if err != nil {
+		return nil, false
+	}
+	var p Principal
+	if err := a.open(a.session, c.Value, &p); err != nil || time.Now().Unix() >= p.Expires || p.Subject == "" {
+		return nil, false
+	}
+	return &p, true
+}
+
+// CheckCSRF checks a state-changing request: its csrf form value must be the session's, and its
+// Origin (or Referer) must be the app's.
+func (a *Auth) CheckCSRF(r *http.Request, p *Principal) bool {
+	if o := r.Header.Get("Origin"); o != "" {
+		if o != a.origin {
+			return false
+		}
+	} else if ref := r.Header.Get("Referer"); ref != "" && !strings.HasPrefix(ref, a.origin+"/") {
+		return false
+	}
+	tok := r.PostFormValue("csrf")
+	return tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(p.CSRF)) == 1
+}
+
+// SafeNext returns next if it's a path on this site, else "/".
+func SafeNext(next string) string {
+	if next == "" || next[0] != '/' || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n") {
+		return "/"
+	}
+	if u, err := url.Parse(next); err != nil || u.Host != "" || u.Scheme != "" {
+		return "/"
+	}
+	return next
+}
+
+type loginState struct {
+	State    string `json:"state"`
+	Nonce    string `json:"nonce"`
+	Verifier string `json:"verifier"`
+	Next     string `json:"next"`
+	Expires  int64  `json:"exp"`
+}
+
+func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
+	next := SafeNext(r.URL.Query().Get("next"))
+	if a.Dev() {
+		a.cfg.Log.Warn("dev sign-in: no identity provider; anyone who can reach this address is signed in", "groups", a.cfg.DevGroups)
+		a.signIn(w, r, claims{Subject: "dev", Email: "dev@localhost", Name: "Local developer"}, a.cfg.DevGroups, next)
+		return
+	}
+	p, err := a.oidcProvider(r.Context())
+	if err != nil {
+		a.cfg.Log.Error("identity provider unavailable", "issuer", a.cfg.Issuer, "error", err)
+		Error(w, http.StatusServiceUnavailable, "The identity provider can't be reached. Try again in a minute.")
+		return
+	}
+	ls := loginState{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(), Next: next,
+		Expires: time.Now().Add(10 * time.Minute).Unix()}
+	v, err := a.seal(a.login, ls)
+	if err != nil {
+		Error(w, http.StatusInternalServerError, "Can't start the sign-in.")
+		return
+	}
+	a.setCookie(w, a.login, v, 600)
+	http.Redirect(w, r, a.oauth(p).AuthCodeURL(ls.State, oidc.Nonce(ls.Nonce), oauth2.S256ChallengeOption(ls.Verifier)), http.StatusFound)
+}
+
+type claims struct {
+	Subject string `json:"sub"`
+	Email   string `json:"email"`
+	Name    string `json:"name"`
+}
+
+func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
+	ctx := oidc.ClientContext(r.Context(), a.cfg.Client)
+	c, err := r.Cookie(a.login)
+	var ls loginState
+	if err != nil || a.open(a.login, c.Value, &ls) != nil || time.Now().Unix() >= ls.Expires {
+		Error(w, http.StatusBadRequest, "The sign-in expired or was started in another browser. Sign in again.")
+		return
+	}
+	a.setCookie(w, a.login, "", -1)
+	q := r.URL.Query()
+	if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(ls.State)) != 1 {
+		Error(w, http.StatusBadRequest, "The sign-in doesn't match this browser. Sign in again.")
+		return
+	}
+	if e := q.Get("error"); e != "" {
+		a.cfg.Log.Warn("identity provider refused the sign-in", "error", e, "description", q.Get("error_description"))
+		Error(w, http.StatusForbidden, "The identity provider refused the sign-in: "+e)
+		return
+	}
+	p, err := a.oidcProvider(ctx)
+	if err != nil {
+		Error(w, http.StatusServiceUnavailable, "The identity provider can't be reached. Try again in a minute.")
+		return
+	}
+	oc := a.oauth(p)
+	tok, err := oc.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(ls.Verifier))
+	if err != nil {
+		a.cfg.Log.Warn("sign-in: code exchange failed", "error", err)
+		Error(w, http.StatusBadGateway, "The sign-in couldn't be completed. Sign in again.")
+		return
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	idt, err := p.Verifier(&oidc.Config{ClientID: a.cfg.ClientID}).Verify(ctx, raw)
+	if err != nil || subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(ls.Nonce)) != 1 {
+		a.cfg.Log.Warn("sign-in: invalid ID token", "error", err)
+		Error(w, http.StatusBadGateway, "The identity provider's answer isn't valid. Sign in again.")
+		return
+	}
+	var cl claims
+	var all map[string]any
+	if err := idt.Claims(&cl); err != nil || idt.Claims(&all) != nil {
+		Error(w, http.StatusBadGateway, "The identity provider's answer isn't valid. Sign in again.")
+		return
+	}
+	groups, found := groupsClaim(all, a.cfg.GroupsClaim)
+	if !found || cl.Email == "" {
+		// Some IdPs send groups and email only from the user info endpoint.
+		if ui, err := p.UserInfo(ctx, oc.TokenSource(ctx, tok)); err == nil {
+			var uall map[string]any
+			if ui.Claims(&uall) == nil {
+				if g, ok := groupsClaim(uall, a.cfg.GroupsClaim); ok && !found {
+					groups = g
+				}
+			}
+			if cl.Email == "" && ui.Subject == cl.Subject {
+				cl.Email = ui.Email
+			}
+		}
+	}
+	a.signIn(w, r, cl, groups, ls.Next)
+}
+
+func groupsClaim(all map[string]any, name string) ([]string, bool) {
+	v, ok := all[name]
+	if !ok {
+		return nil, false
+	}
+	switch g := v.(type) {
+	case string:
+		return strings.Fields(strings.ReplaceAll(g, ",", " ")), true
+	case []any:
+		var out []string
+		for _, x := range g {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups []string, next string) {
+	relevant, roles := a.cfg.Authorize(groups)
+	ev := store.AuditEvent{At: time.Now().UTC(), Subject: cl.Subject, Email: cl.Email, Remote: Remote(r)}
+	if roles == "" {
+		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no IdP group grants access"
+		a.audit(r.Context(), ev)
+		Error(w, http.StatusForbidden, "You are signed in as "+(&Principal{Subject: cl.Subject, Email: cl.Email}).Display()+
+			", but none of your groups may use this app. Ask a central admin to add your IdP group to a fleet group.")
+		return
+	}
+	p := Principal{Subject: cl.Subject, Email: cl.Email, Name: cl.Name, Groups: relevant,
+		Expires: time.Now().Add(a.cfg.SessionTTL).Unix(), CSRF: random()}
+	v, err := a.seal(a.session, p)
+	if err == nil && len(v) > 3800 {
+		err = errors.New("session too large")
+	}
+	if err != nil {
+		a.cfg.Log.Error("can't make the session", "error", err)
+		Error(w, http.StatusInternalServerError, "Can't sign you in: too many IdP groups grant access.")
+		return
+	}
+	a.setCookie(w, a.session, v, int(a.cfg.SessionTTL/time.Second))
+	ev.Event, ev.Roles = "sign-in", roles
+	a.audit(r.Context(), ev)
+	a.cfg.Log.Info("sign-in", "subject", cl.Subject, "email", cl.Email, "roles", roles)
+	http.Redirect(w, r, next, http.StatusFound)
+}
+
+func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.Principal(r)
+	if ok {
+		if !a.CheckCSRF(r, p) {
+			Error(w, http.StatusForbidden, "The request didn't come from this app.")
+			return
+		}
+		a.audit(r.Context(), store.AuditEvent{At: time.Now().UTC(), Event: "sign-out", Subject: p.Subject, Email: p.Email,
+			Remote: Remote(r)})
+	}
+	a.setCookie(w, a.session, "", -1)
+	http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
+}
+
+func (a *Auth) audit(ctx context.Context, e store.AuditEvent) {
+	if a.cfg.Audit != nil {
+		a.cfg.Audit(context.WithoutCancel(ctx), e)
+	}
+}
+
+// Remote is the request's client for the audit log: its address, and what proxies say it forwarded.
+func Remote(r *http.Request) string {
+	s := r.RemoteAddr
+	if f := r.Header.Get("X-Forwarded-For"); f != "" {
+		s += " (forwarded for " + f + ")"
+	}
+	return s
+}
+
+func (a *Auth) oauth(p *oidc.Provider) *oauth2.Config {
+	return &oauth2.Config{ClientID: a.cfg.ClientID, ClientSecret: a.cfg.ClientSecret, Endpoint: p.Endpoint(),
+		RedirectURL: a.origin + "/callback", Scopes: a.cfg.Scopes}
+}
+
+// oidcProvider discovers the IdP on first use, and again after a failure, so the app starts while
+// the IdP is down.
+func (a *Auth) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.provider != nil {
+		return a.provider, nil
+	}
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(context.WithoutCancel(ctx), a.cfg.Client), 15*time.Second)
+	defer cancel()
+	p, err := oidc.NewProvider(ctx, a.cfg.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	a.provider = p
+	return p, nil
+}
+
+func (a *Auth) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true,
+		Secure: a.secure, SameSite: http.SameSiteLaxMode})
+}
+
+// seal encrypts v; name is authenticated too, so one cookie can't stand in for another.
+func (a *Auth) seal(name string, v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, a.aead.NonceSize())
+	_, _ = rand.Read(nonce)
+	return base64.RawURLEncoding.EncodeToString(a.aead.Seal(nonce, nonce, b, []byte(name))), nil
+}
+
+func (a *Auth) open(name, s string, v any) error {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(b) < a.aead.NonceSize() {
+		return errors.New("bad cookie")
+	}
+	plain, err := a.aead.Open(nil, b[:a.aead.NonceSize()], b[a.aead.NonceSize():], []byte(name))
+	if err != nil {
+		return errors.New("bad cookie")
+	}
+	return json.Unmarshal(plain, v)
+}
+
+func random() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Error writes a plain error page.
+func Error(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>%d %s</title></head><body><h1>%s</h1><p>%s</p><p><a href="/">Back</a></p></body></html>`,
+		code, http.StatusText(code), http.StatusText(code), html.EscapeString(msg))
+}
