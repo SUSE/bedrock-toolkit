@@ -1,0 +1,292 @@
+// Package data turns the store into the reports the web app shows, and limits them to what the
+// signed-in admin may see. It reuses internal/fleet, so the app's numbers are the CLI's.
+package data
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
+	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+	"github.com/SUSE/bedrock-toolkit/internal/usage"
+)
+
+// Snapshot is the whole fleet at one generation of the store.
+type Snapshot struct {
+	Generation int64
+	LoadedAt   time.Time
+	// Reports are sorted by account and ID, Groups by name.
+	Reports []fleet.Report
+	Groups  []fleet.Group
+	// Usage is month -> fleet.Key(account, id) -> the setup's usage file.
+	Usage map[string]map[string]*usage.FleetUsage
+	// Problems are the objects that aren't valid, as "key: why".
+	Problems []string
+	// Updated is when the newest object was written to the bucket.
+	Updated time.Time
+}
+
+// Build makes a snapshot of the store's objects.
+func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
+	s := &Snapshot{Generation: gen, LoadedAt: now.UTC(), Usage: map[string]map[string]*usage.FleetUsage{}}
+	bad := func(o store.Object, err error) { s.Problems = append(s.Problems, fmt.Sprintf("%s: %v", o.Key, err)) }
+	for _, o := range objs {
+		if o.LastModified.After(s.Updated) {
+			s.Updated = o.LastModified
+		}
+		switch o.Kind {
+		case store.KindReport:
+			var r fleet.Report
+			if err := json.Unmarshal(o.Body, &r); err != nil {
+				bad(o, err)
+				continue
+			}
+			s.Reports = append(s.Reports, r)
+		case store.KindGroup:
+			var g fleet.Group
+			if err := json.Unmarshal(o.Body, &g); err != nil {
+				bad(o, err)
+				continue
+			}
+			g.Normalize()
+			s.Groups = append(s.Groups, g)
+		case store.KindUsage:
+			var u usage.FleetUsage
+			if err := json.Unmarshal(o.Body, &u); err != nil {
+				bad(o, err)
+				continue
+			}
+			if s.Usage[u.Month] == nil {
+				s.Usage[u.Month] = map[string]*usage.FleetUsage{}
+			}
+			s.Usage[u.Month][fleet.Key(u.Account, u.ID)] = &u
+		case store.KindInvalid:
+			s.Problems = append(s.Problems, o.Key+": "+string(o.Body))
+		}
+	}
+	sort.Slice(s.Reports, func(i, j int) bool {
+		if s.Reports[i].Account != s.Reports[j].Account {
+			return s.Reports[i].Account < s.Reports[j].Account
+		}
+		return s.Reports[i].ID < s.Reports[j].ID
+	})
+	sort.Slice(s.Groups, func(i, j int) bool { return s.Groups[i].Name < s.Groups[j].Name })
+	sort.Strings(s.Problems)
+	return s
+}
+
+// Access is what a signed-in admin may see: the whole fleet, or the setups of some groups.
+type Access struct {
+	Global bool
+	Groups []string
+}
+
+// Any reports whether the admin may see anything.
+func (a Access) Any() bool { return a.Global || len(a.Groups) > 0 }
+
+// Roles is the access for logs and the page: "global", "group:eng,ops" or "none".
+func (a Access) Roles() string {
+	switch {
+	case a.Global:
+		return "global"
+	case len(a.Groups) > 0:
+		return "group:" + strings.Join(a.Groups, ",")
+	}
+	return "none"
+}
+
+// Resolve maps an admin's IdP groups to access: global when one is in globalIdP, otherwise every
+// fleet group whose idp_groups has one. It is resolved on every request against the current groups,
+// so removing an IdP group from a fleet group takes effect at once.
+func Resolve(idpGroups, globalIdP []string, groups []fleet.Group) Access {
+	has := map[string]bool{}
+	for _, g := range idpGroups {
+		has[g] = true
+	}
+	for _, g := range globalIdP {
+		if has[g] {
+			return Access{Global: true}
+		}
+	}
+	var a Access
+	for _, g := range groups {
+		if slices.ContainsFunc(g.IdPGroups, func(n string) bool { return has[n] }) {
+			a.Groups = append(a.Groups, g.Name)
+		}
+	}
+	return a
+}
+
+// Relevant keeps the IdP groups that grant access (to keep sessions small).
+func Relevant(idpGroups, globalIdP []string, groups []fleet.Group) []string {
+	want := map[string]bool{}
+	for _, g := range globalIdP {
+		want[g] = true
+	}
+	for _, g := range groups {
+		for _, n := range g.IdPGroups {
+			want[n] = true
+		}
+	}
+	var out []string
+	for _, g := range idpGroups {
+		if want[g] && !slices.Contains(out, g) {
+			out = append(out, g)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// View is the part of a snapshot an admin may see. Every page is built from a View, never from
+// the Snapshot, so no page can show more than the admin's scope.
+type View struct {
+	Access   Access
+	Reports  []fleet.Report
+	Groups   []fleet.Group
+	Usage    map[string]map[string]*usage.FleetUsage
+	Problems []string
+	Updated  time.Time
+	LoadedAt time.Time
+}
+
+// For returns what a may see: everything for a global admin; for a group admin, the setups of
+// their groups (each once) and only those groups. Ingest problems are for global admins only.
+func (s *Snapshot) For(a Access) *View {
+	v := &View{Access: a, Updated: s.Updated, LoadedAt: s.LoadedAt}
+	if a.Global {
+		v.Reports, v.Groups, v.Usage, v.Problems = s.Reports, s.Groups, s.Usage, s.Problems
+		return v
+	}
+	seen := map[string]bool{}
+	for _, g := range s.Groups {
+		if !slices.Contains(a.Groups, g.Name) {
+			continue
+		}
+		v.Groups = append(v.Groups, g)
+		for _, r := range g.Keep(s.Reports) {
+			if k := fleet.Key(r.Account, r.ID); !seen[k] {
+				seen[k] = true
+				v.Reports = append(v.Reports, r)
+			}
+		}
+	}
+	sort.Slice(v.Reports, func(i, j int) bool {
+		if v.Reports[i].Account != v.Reports[j].Account {
+			return v.Reports[i].Account < v.Reports[j].Account
+		}
+		return v.Reports[i].ID < v.Reports[j].ID
+	})
+	v.Usage = map[string]map[string]*usage.FleetUsage{}
+	for m, us := range s.Usage {
+		for k, u := range us {
+			if seen[k] {
+				if v.Usage[m] == nil {
+					v.Usage[m] = map[string]*usage.FleetUsage{}
+				}
+				v.Usage[m][k] = u
+			}
+		}
+	}
+	return v
+}
+
+// Months is how many months of usage files are loaded, this one included.
+const Months = 24
+
+// Loader keeps the current snapshot, reloading it when the store's generation changes.
+type Loader struct {
+	Store interface {
+		Generation(ctx context.Context) (int64, error)
+		Load(ctx context.Context, fromMonth string) ([]store.Object, error)
+	}
+	// Interval is how often the generation is checked (default 15s).
+	Interval time.Duration
+	Log      *slog.Logger
+
+	cur  atomic.Pointer[Snapshot]
+	mu   sync.Mutex
+	err  error
+	kick chan struct{}
+	once sync.Once
+}
+
+func (l *Loader) init() { l.once.Do(func() { l.kick = make(chan struct{}, 1) }) }
+
+// Current is the latest snapshot, or nil before the first load. When the store fails, it stays the
+// last one loaded.
+func (l *Loader) Current() *Snapshot { return l.cur.Load() }
+
+// Err is the last load's error, or nil.
+func (l *Loader) Err() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.err
+}
+
+// Kick asks for a reload now, after this replica changed the store.
+func (l *Loader) Kick() {
+	l.init()
+	select {
+	case l.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Load reloads the snapshot if the store's generation changed.
+func (l *Loader) Load(ctx context.Context) error {
+	err := l.load(ctx)
+	l.mu.Lock()
+	l.err = err
+	l.mu.Unlock()
+	if err != nil && l.Log != nil {
+		l.Log.Warn("can't load the reports; serving the last ones", "error", err)
+	}
+	return err
+}
+
+func (l *Loader) load(ctx context.Context) error {
+	gen, err := l.Store.Generation(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the store: %w", err)
+	}
+	if cur := l.cur.Load(); cur != nil && cur.Generation == gen {
+		return nil
+	}
+	now := time.Now().UTC()
+	from := fleet.LastMonths(now.Format("2006-01"), Months)[0]
+	objs, err := l.Store.Load(ctx, from)
+	if err != nil {
+		return fmt.Errorf("reading the store: %w", err)
+	}
+	l.cur.Store(Build(objs, gen, now))
+	return nil
+}
+
+// Run reloads every Interval, or at once after Kick, until ctx ends.
+func (l *Loader) Run(ctx context.Context) {
+	l.init()
+	interval := l.Interval
+	if interval <= 0 {
+		interval = 15 * time.Second
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-l.kick:
+		}
+		_ = l.Load(ctx)
+	}
+}
