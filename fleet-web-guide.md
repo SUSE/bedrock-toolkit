@@ -1,0 +1,219 @@
+# Fleet web app guide
+
+`bedrock-fleet` serves the views of `bedrock-admin fleet report` on the web, for people who
+shouldn't need AWS credentials to read them. Admins sign in with your identity provider (OIDC), and
+each sees what the CLI would show them:
+
+- **Global admins**, members of an IdP group you name, see the whole fleet.
+- **Group admins** see the setups of the [fleet groups](central-admin-guide.md#fleet-groups) whose
+  `idp_groups` list one of their IdP groups, and nothing else. Someone in several groups sees all
+  of them.
+
+A setup's own admin uses `bedrock-admin usage`; for a web view of their setup, make a group of
+their account and add their IdP group to it.
+
+The app reads the report bucket into a database and serves pages from there, so a slow or
+unreachable bucket never slows a page down. It's read-only: it never writes to the bucket, and
+groups are still managed with `bedrock-admin fleet group`.
+
+## What you need
+
+- The report bucket (`bedrock-admin fleet init`) and, for group admins, groups with `idp_groups`:
+
+  ```bash
+  bedrock-admin fleet group add team-a --member 111122223333 --idp-group fleet-team-a
+  ```
+
+- An OIDC client at your identity provider (Okta, Entra ID, Keycloak, Google Workspace, IAM
+  Identity Center through an OIDC app, ...): authorization code flow, redirect URI
+  `<base URL>/callback`, and the user's groups in the ID token's `groups` claim (or another claim:
+  `BEDROCK_FLEET_OIDC_GROUPS_CLAIM`). The app uses PKCE, so a public client without a secret works
+  too.
+- A database: PostgreSQL for anything shared, or SQLite for one instance.
+- AWS credentials for the app that may only read the bucket (and receive its events). Print the
+  policy:
+
+  ```text
+  $ bedrock-fleet policy --bucket bedrock-reports-111122223333 --region us-west-2 --account 111122223333
+  ```
+
+  It allows `s3:ListBucket` and `s3:GetObject` on the bucket, and `sqs:ReceiveMessage`,
+  `sqs:DeleteMessage`, `sqs:GetQueueAttributes` and `sqs:ListQueueTags` on its event queue, plus
+  `sqs:ListQueues` to find it (`--events=false` leaves SQS out). Run the app in the bucket's
+  account; from another account the bucket's policy would also have to allow it.
+
+## Fresh within seconds, or within minutes
+
+The app picks how it keeps up with the bucket when it starts, and shows it at `/healthz`
+(`ingest.mode`) and in its logs:
+
+- **Event mode**, when the bucket sends its events to an SQS queue
+  (`bedrock-admin fleet init --events`, see the
+  [central admin guide](central-admin-guide.md#send-the-buckets-events-to-the-web-app)) and the
+  app can read it. The app finds the queue by its tag `bedrock-admin:report-events`, or you set
+  `BEDROCK_FLEET_QUEUE_URL`. A new report shows within seconds. It still re-reads the whole bucket
+  every hour (`BEDROCK_FLEET_RESYNC_INTERVAL`) in case an event was lost.
+- **Pull mode** otherwise: it re-reads the bucket every 5 minutes (`BEDROCK_FLEET_PULL_INTERVAL`),
+  fetching only the objects whose ETag changed.
+
+If the queue stops working, the app pulls instead (`ingest.fallback: true`) and tries the queue
+again with a growing delay, from 30 seconds up to 15 minutes. Nothing to do on your side.
+
+## Run it
+
+### On your machine, to try it
+
+With SQLite and the local sign-in, which signs you in without an identity provider. It works only
+on a loopback address:
+
+```bash
+export AWS_PROFILE=central-admin
+BEDROCK_FLEET_LISTEN=127.0.0.1:8080 \
+BEDROCK_FLEET_BASE_URL=http://localhost:8080 \
+BEDROCK_FLEET_BUCKET=bedrock-reports-111122223333 \
+BEDROCK_FLEET_REGION=us-west-2 \
+BEDROCK_FLEET_DATABASE_URL=sqlite:fleet.db \
+BEDROCK_FLEET_SESSION_SECRET="$(openssl rand -base64 48)" \
+BEDROCK_FLEET_DEV_IDP_GROUPS=fleet-admins \
+BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
+go run ./cmd/bedrock-fleet
+```
+
+Open <http://localhost:8080>. With `BEDROCK_FLEET_DEV_IDP_GROUPS=fleet-team-a` instead you see what
+`team-a`'s admins see.
+
+### With Docker
+
+```bash
+make image
+docker run -p 8080:8080 \
+  -e BEDROCK_FLEET_BASE_URL=https://fleet.example.com \
+  -e BEDROCK_FLEET_BUCKET=bedrock-reports-111122223333 -e BEDROCK_FLEET_REGION=us-west-2 \
+  -e BEDROCK_FLEET_DATABASE_URL='postgres://fleet@db.example.com:5432/fleet?sslmode=require' \
+  -e BEDROCK_FLEET_DATABASE_PASSWORD_FILE=/run/secrets/db-password \
+  -e BEDROCK_FLEET_OIDC_ISSUER=https://login.example.com -e BEDROCK_FLEET_OIDC_CLIENT_ID=bedrock-fleet \
+  -e BEDROCK_FLEET_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc-client-secret \
+  -e BEDROCK_FLEET_SESSION_SECRET_FILE=/run/secrets/session-secret \
+  -e BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
+  -v "$PWD/secrets:/run/secrets:ro" \
+  bedrock-fleet
+```
+
+With SQLite, mount a volume and use `sqlite:/data/fleet.db`; run one instance only. Give the
+container AWS credentials the usual way (an instance or task role, or `AWS_*` variables).
+
+### On AWS: ECS Express Mode
+
+[`deploy/aws/bedrock-fleet-ecs.yaml`](deploy/aws/bedrock-fleet-ecs.yaml) runs the app on Fargate
+behind an HTTPS load balancer with ECS Express Mode, with RDS PostgreSQL in private subnets. The
+database password and the session key are generated into Secrets Manager. The task role may only
+read the bucket and receive its events. Push the image to ECR, then, in the bucket's account and
+region:
+
+```text
+$ aws cloudformation deploy --stack-name bedrock-fleet --template-file deploy/aws/bedrock-fleet-ecs.yaml \
+    --capabilities CAPABILITY_IAM --parameter-overrides \
+    Image=111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.0.0 \
+    Bucket=bedrock-reports-111122223333 OidcIssuer=https://login.example.com OidcClientId=bedrock-fleet \
+    GlobalIdPGroups=fleet-admins VpcId=vpc-0abc ServiceSubnetIds=subnet-0a,subnet-0b \
+    DatabaseSubnetIds=subnet-0c,subnet-0d
+$ aws cloudformation describe-stacks --stack-name bedrock-fleet --query 'Stacks[0].Outputs'
+```
+
+The service's URL is known only once it exists: deploy again with `BaseUrl=https://<Endpoint>` (or
+your own domain), and register `<BaseUrl>/callback` with your IdP. For a confidential client, put
+its secret in Secrets Manager and pass `OidcClientSecretArn`. The database has deletion protection
+and is snapshotted when the stack deletes it.
+
+### On Kubernetes: Helm
+
+Create a Secret with `database-url`, `session-secret` and, for a confidential client,
+`oidc-client-secret`, then:
+
+```text
+$ helm install fleet deploy/helm/bedrock-fleet \
+    --set image.repository=registry.example.com/bedrock-fleet,image.tag=v1.0.0 \
+    --set existingSecret=bedrock-fleet \
+    --set config.baseURL=https://fleet.example.com,config.bucket=bedrock-reports-111122223333,config.region=us-west-2 \
+    --set config.oidc.issuer=https://login.example.com,config.oidc.clientID=bedrock-fleet \
+    --set 'config.globalIdPGroups={fleet-admins}' \
+    --set ingress.enabled=true,ingress.host=fleet.example.com
+```
+
+On EKS, give the service account the policy with IRSA (`serviceAccount.annotations`) or EKS Pod
+Identity. `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
+[`values.yaml`](deploy/helm/bedrock-fleet/values.yaml) for the rest.
+
+## Settings
+
+Environment variables, or a YAML file named by `BEDROCK_FLEET_CONFIG` (the keys in brackets);
+variables win. Secrets come only from variables, or from a file with `_FILE`.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `BEDROCK_FLEET_BASE_URL` (`base_url`) | required | The app's external URL; https outside a loopback address |
+| `BEDROCK_FLEET_BUCKET` (`bucket`) | required | The report bucket |
+| `BEDROCK_FLEET_REGION` (`region`) | required | The bucket's region |
+| `BEDROCK_FLEET_DATABASE_URL` (`database_url`) | required | `postgres://USER@HOST:5432/DB?sslmode=require` or `sqlite:PATH` |
+| `BEDROCK_FLEET_DATABASE_PASSWORD`, `_FILE` | | Added to a postgres URL without one |
+| `BEDROCK_FLEET_OIDC_ISSUER` (`oidc.issuer`) | required | The IdP's issuer URL |
+| `BEDROCK_FLEET_OIDC_CLIENT_ID` (`oidc.client_id`) | required | |
+| `BEDROCK_FLEET_OIDC_CLIENT_SECRET`, `_FILE` | | Empty for a public client |
+| `BEDROCK_FLEET_OIDC_SCOPES` (`oidc.scopes`) | `openid email profile` | Comma-separated; add the scope your IdP needs for the groups claim, if any |
+| `BEDROCK_FLEET_OIDC_GROUPS_CLAIM` (`oidc.groups_claim`) | `groups` | The claim with the IdP groups |
+| `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` (`global_idp_groups`) | required | IdP groups of the global admins, comma-separated |
+| `BEDROCK_FLEET_SESSION_SECRET`, `_FILE` | required | At least 32 bytes; seals the session cookies |
+| `BEDROCK_FLEET_SESSION_TTL` (`session_ttl`) | `8h` | How long a sign-in lasts |
+| `BEDROCK_FLEET_QUEUE_URL` (`queue_url`) | | The event queue; else found by tag |
+| `BEDROCK_FLEET_DISCOVER_QUEUE` (`discover_queue`) | `true` | Look for the tagged queue |
+| `BEDROCK_FLEET_PULL_INTERVAL` (`pull_interval`) | `5m` | Pull mode's re-read; at least `30s` |
+| `BEDROCK_FLEET_RESYNC_INTERVAL` (`resync_interval`) | `1h` | Event mode's safety re-read; at least `5m` |
+| `BEDROCK_FLEET_LISTEN` (`listen`) | `:8080` | |
+| `BEDROCK_FLEET_DEV_IDP_GROUPS` (`dev_idp_groups`) | | Local sign-in with these IdP groups, instead of OIDC; loopback only |
+
+Changing a group's `idp_groups` takes effect within seconds in event mode (minutes in pull mode).
+Someone removed from a group loses it at once; someone added gets it at their next sign-in.
+
+## Pages
+
+| Page | Shows | Like |
+| --- | --- | --- |
+| `/` | Each setup's latest report | `fleet report` |
+| `/users` | An account's users (enter the account) | `fleet report --by user --account ...` |
+| `/products` | Each product's active users and spend in a month | `fleet report --by product` |
+| `/days` | Each day of a month | `fleet report --by day` |
+| `/months` | The last months | `fleet report --by month` |
+| `/groups` | Each group's setups, users and spend | `fleet report --by group` |
+| `/audit` | Sign-ins, sign-outs and denials (global admins) | |
+
+Each page takes the same filters as the CLI (account, id, group, product, month, months, sort), and
+all but `/users` download as CSV. A group admin's `group` filter offers only their own groups.
+
+Health, for load balancers and monitoring, without signing in:
+
+- `/readyz`: 200 once the app has data to serve, else 503.
+- `/healthz`: always 200 while the process runs, with `status` `ok` or `degraded` (the database or
+  the last sync failed), the ingest mode and the time of the last sync. It holds no account IDs,
+  queue URLs or error text; those are in the logs.
+
+## Security
+
+- Sign-in: OIDC authorization code with PKCE, state and nonce; the ID token is checked against the
+  issuer's keys. The session is an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`__Host-`,
+  `Secure` over https) holding only the subject, email and the IdP groups that matter to the app.
+- Every page and CSV is filtered on the server by the caller's groups, checked again on each
+  request against the current groups.
+- Sign-out needs a CSRF token; there's nothing else to change.
+- Pages send a strict Content-Security-Policy (no inline script or style), `X-Frame-Options: DENY`
+  and HSTS over https. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
+- Sign-ins, sign-outs and denials go to the audit log (`/audit`) with the subject, email, roles and the client
+  address (from `X-Forwarded-For` when present: trust it only behind your own proxy).
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| "You have no access" after sign-in | None of your IdP groups is in `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` or a group's `idp_groups`, or the IdP doesn't send the groups claim (check the scopes and the claim name) |
+| `/healthz` says `pull` with `fallback: true` | The queue is configured or tagged but the app can't read it: check the task role's SQS rights |
+| `/healthz` says `degraded` | The database or the bucket can't be read; the app serves the last data it has. See the logs |
+| Sign-in fails with a redirect URI error | Register exactly `<BEDROCK_FLEET_BASE_URL>/callback` with the IdP |

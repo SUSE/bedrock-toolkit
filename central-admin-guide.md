@@ -334,7 +334,8 @@ Send that to the readers. `fleet group add` on an existing group adds to it; `fl
 takes members, readers or IdP groups away, or deletes the group (its access point and file) when
 given none of them. Both show the plan and ask first (`--yes`, `--dry-run`). A member account
 covers every setup of the account, also later ones; `account/id` covers one. `--idp-group` names a
-group of your identity provider for the planned fleet web app; it grants nothing yet.
+group of your identity provider whose members may read the group in the
+[fleet web app](fleet-web-guide.md); it grants no AWS access.
 
 ```console
 $ bedrock-admin fleet group add team-a --reader arn:aws:iam::444455556666:role/team-a-lead

@@ -598,7 +598,7 @@ add <name> --member <account>`) for a combined fleet view.
 - **Fleet groups** (`internal/fleet.Group`, schema 1, `bedrock-admin fleet group`): the single
   source of truth is `s3://<bucket>/_groups/<group>.json`: name, members (an account, for all its
   setups, or `account/id`), readers (IAM role or user ARNs, checked: 12-digit account, no
-  wildcard), `idp_groups` (for the web app below) and the access point ARN. Each group has one
+  wildcard), `idp_groups` (for the [web app](#fleet-web-app)) and the access point ARN. Each group has one
   access point, `bedrock-<group>`, in the bucket's account and region, public access blocked, no
   tags. Its policy allows the readers `s3:GetObject` on `<account>/*` (account members) or
   `<account>/<id>.json` and `<account>/<id>/usage/*` (setup members) and on `_groups/<group>.json`,
@@ -684,41 +684,92 @@ add <name> --member <account>`) for a combined fleet view.
 - Readers of both tiers see users' emails in their scope where the setup sends them
   (`include_emails`): a group's reads are of the same objects.
 
-### Fleet web app (phase 2, planned)
+### Fleet web app
 
-Not built yet. A web app serves the same two tiers as `fleet report`, with authentication and
-authorization, for people without AWS credentials.
+`cmd/bedrock-fleet` serves the views of `fleet report` on the web, with OIDC sign-in, for people
+without AWS credentials ([fleet-web-guide.md](fleet-web-guide.md)). It has two tiers: global admins
+and group admins. A setup's admin uses `bedrock-admin usage`; for a web view of a setup, the central
+admin makes a group of its account.
 
-- **Binary**: `cmd/bedrock-fleet`, Go, reusing `internal/fleet` (reports, groups, scopes) and
-  `internal/usage`; one container image.
-- **Authentication**: generic OIDC in the app (authorization code with PKCE) on every platform, so
-  it doesn't depend on a load balancer or platform feature; any OIDC identity provider.
-- **Authorization**: RBAC from the IdP's groups claim, mapped through the `idp_groups` of the
-  `_groups` files: a person sees the union of their groups' scopes. A configured global-admin IdP
-  group sees everything; a setup's admin who wants a fleet view gets a group of their account. The
-  bucket stays the source of truth: the CLI and the app share the group definitions.
-- **Storage**: PostgreSQL (SQLite for a single node and development), a read model of the reports
-  and usage files, upserted idempotently by object key and version ID, so replays and duplicates
-  are harmless.
-- **Ingestion**, chosen at start and re-checked at run time:
-  - *Event mode* when an SQS queue is configured, or found by the tag
-    `bedrock-admin:report-events`, and readable: S3 object-created notifications to the queue, a
-    dead-letter queue for poison messages, and an hourly full re-sync as a safety net.
-  - *Pull mode* otherwise: a re-sync every 5 minutes (list, then read what changed by ETag or
-    version).
-  - The app falls back from events to pull while the queue is unreadable, and back again.
-  - `fleet init --events` would create the queue, its DLQ and the bucket notification.
-- **Least privilege**: the app's role may only read the bucket (`s3:GetObject`, `s3:ListBucket`,
-  or through an access point), plus `sqs:ReceiveMessage`, `sqs:DeleteMessage` and
-  `sqs:GetQueueAttributes` on its queue in event mode. It never writes to S3 or changes groups.
-- **Reactive design**: responsive (pages served from the read model, never from S3 on the
-  request path), resilient (ingestion isolated from serving, bounded retries with backoff, DLQ,
-  per-object failures recorded as problems), elastic (stateless web tier, horizontal scaling,
-  bounded worker pools for S3 reads, parallel per-prefix syncs) and message-driven (S3 events
-  through SQS, back-pressure by the queue's visibility and the pool size).
-- **Deployment**: the main AWS target is ECS Express Mode with RDS or Aurora PostgreSQL (App Runner
-  is closed to new customers from 2026-04-30); a Helm chart for Kubernetes; `docker run` with
-  SQLite elsewhere.
+- **Binary**: Go, reusing `internal/fleet` (reports, groups, scopes, and the views' sums, so the CLI
+  and the app show the same numbers) and `internal/usage`; one static, distroless, non-root image.
+  `bedrock-fleet policy` prints the app's IAM policy. Packages under `internal/fleetweb/`: `store`,
+  `ingest`, `data`, `auth`, `web`, `config`.
+- **Authentication** (`auth`): generic OIDC in the app on every platform, so it doesn't depend on
+  a load balancer or platform feature: authorization code with PKCE, state and nonce, the ID
+  token verified against the issuer's keys (discovered lazily, so the app starts while the IdP is
+  down). The session is an AES-GCM sealed cookie (`__Host-`, `HttpOnly`, `SameSite=Lax`, `Secure`
+  over https) with the subject, email and only the IdP groups that matter (global groups and
+  groups in some `idp_groups`), so it stays small. Sign-out is a POST with a CSRF token and an
+  Origin check. A local sign-in with fixed groups (`BEDROCK_FLEET_DEV_IDP_GROUPS`) replaces OIDC for
+  development and refuses a non-loopback listen address.
+- **Authorization** (`data.Resolve`, `Snapshot.For`): roles come from the session's IdP groups: a
+  group in `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` makes a global admin, a group in a fleet group's
+  `idp_groups` makes an admin of that group; several give the union. They are resolved again on
+  each request against the current `_groups` files, so a removal from `idp_groups` takes effect at
+  the next sync, while an addition needs a new sign-in (the cookie holds only groups that mattered
+  then). Every view, filter, CSV and error message works on the caller's view only: the snapshot
+  cut to the union of their groups' scopes (`fleet.Scope.Allows`), with only those groups. A
+  `group` filter outside them is a 400; an unknown account lists only accounts in scope. No access
+  is a 403 page and an audit `denied`.
+- **Storage** (`store`): PostgreSQL (pgx), or SQLite (modernc, no cgo) for one node and
+  development. `fleet_objects` is the read model: one row per report, usage or group key with its
+  ETag, version ID, time and body; an upsert changes a row only when the ETag or version differs,
+  so replays and duplicate events are harmless, and each change bumps a generation counter.
+  `fleet_audit` holds sign-ins, sign-outs and denials. Migrations are idempotent, under an advisory
+  lock on PostgreSQL.
+- **Ingestion** (`ingest`): `Sync` lists the bucket and fetches only keys whose ETag changed (8
+  workers), deleting rows of keys gone; `Fetch` reads one key. Only report, usage and group keys
+  are read (`Classify`), and a body must match its key (`Check`). The `Controller` picks the mode
+  at start and re-checks it at run time:
+  - *Event mode* when a queue is configured (`BEDROCK_FLEET_QUEUE_URL`), or found by the tag
+    `bedrock-admin:report-events` with the bucket as value (`ListQueues`, `ListQueueTags`), and
+    `GetQueueAttributes` and a receive work. Consumers run on every replica: they long-poll only as
+    many messages as they have free workers (8), fetch or delete only the event's key, and delete
+    the message after the store changed; a failure leaves it to SQS's retry and, after 5 receives,
+    the DLQ. The leader re-syncs at start and every hour.
+  - *Pull mode* otherwise: the leader re-syncs every 5 minutes (at least 30 s).
+  - The leader is the replica holding a PostgreSQL session advisory lock (always the one process
+    on SQLite); the others take over when it dies.
+  - A queue that fails at run time (or doesn't answer the probe within 30 s) switches the app to
+    pull, and the queue is tried again with exponential backoff from 30 s to 15 minutes.
+  - `/healthz` and the logs show the mode, whether it's a fallback, leadership and the last sync.
+- **Serving** (`data`, `web`): the `Loader` rebuilds an in-memory snapshot from the store when the
+  generation changes (kicked by ingestion, or every 15 s for other replicas' changes), so pages
+  never touch S3 or wait on the database. The views are server-rendered `html/template` pages with
+  the same filters, sorts and columns as `fleet report`, CSV export (cells that start like a
+  formula get a leading `'`), and no JavaScript. The users view needs an account, as `--by user`
+  does, and has no CSV. Months are limited to the last 24, like `--months`. There is no account
+  `NAME` column: the app has no Organizations rights.
+- **Least privilege**: the app may only `s3:ListBucket` and `s3:GetObject` the bucket, and on its
+  queue `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` and
+  `sqs:ListQueueTags` (with `sqs:ListQueues` on `*`, which can't be narrowed, to find it). It never
+  writes to S3 or changes groups.
+- **Events** (`fleet init --events`, `internal/admincli/fleetevents.go`): an SSE SQS queue
+  `bedrock-events-<bucket>` (dots replaced, 20 s long polling, 60 s visibility) tagged
+  `bedrock-admin:report-events=<bucket>`, whose policy lets only `s3.amazonaws.com` for this bucket
+  and account (`aws:SourceArn`, `aws:SourceAccount`) send and denies requests without TLS; a DLQ
+  `<queue>-dlq` (14 days, `maxReceiveCount` 5); and a bucket notification
+  `bedrock-admin-report-events` for `s3:ObjectCreated:*` and `s3:ObjectRemoved:*` on `.json`,
+  merged with the bucket's other notifications. Created DLQ first, then the queue, then the
+  notification (S3 checks it may send); `--events=false` removes them in the reverse order. Without
+  the flag, `fleet init` fixes an existing queue's attributes, policy and tag, and skips the
+  queue when the caller has no SQS rights.
+- **Reactive design**: responsive (pages from memory; a concurrency limit of 256 requests answers
+  503 with `Retry-After` beyond it; server timeouts), resilient (ingestion isolated from serving; a
+  failing database or bucket leaves the last snapshot served with `/healthz` `degraded`; the
+  database is retried with backoff at start; per-object failures are logged and retried by the next
+  sync), elastic (stateless replicas, sessions in cookies, one leader for syncs, consumers on all)
+  and message-driven (S3 events through SQS, back-pressure by receiving only for free workers).
+- **Health**: `/readyz` is 503 until the first snapshot; `/healthz` is always 200 with `ok` or
+  `degraded`, the mode and times, and no account IDs, queue URLs or error text, since it is public.
+- **Deployment** (`deploy/`): `docker/Dockerfile`; `aws/bedrock-fleet-ecs.yaml`, ECS Express Mode
+  (`AWS::ECS::ExpressGatewayService`) on Fargate with RDS PostgreSQL, the secrets in Secrets
+  Manager (a generated database password rather than RDS's managed one, which rotates under
+  running tasks) and the least-privilege task role (App Runner is closed to new customers from
+  2026-04-30); `helm/bedrock-fleet`, with probes, an Ingress, an IRSA-ready service account,
+  secrets from an existing Secret and an optional throwaway PostgreSQL. Express Mode assigns the
+  URL, so the first deploy runs with a placeholder base URL until the stack is updated with it.
 
 ## 9. Usage and untracked spend
 
@@ -928,19 +979,22 @@ Differences from the original design spec:
 
 ## 14. Implementation and release
 
-- Go, one module, standard layout: `cmd/bedrock-admin`, `cmd/bedrock`, `cmd/monthly-unpause` and
-  `internal/`. One static binary per CLI, nothing else to install.
+- Go, one module, standard layout: `cmd/bedrock-admin`, `cmd/bedrock`, `cmd/bedrock-fleet` (the
+  fleet web app), `cmd/monthly-unpause` and `internal/`. One static binary per CLI, nothing else to
+  install.
 - Libraries: the AWS SDK for Go v2, `parquet-go` for the cost export, `go.yaml.in/yaml/v3`, `cobra`,
-  and `text/tabwriter` for tables.
+  and `text/tabwriter` for tables; for `bedrock-fleet`, `go-oidc`, `pgx` and the cgo-free
+  `modernc.org/sqlite`.
 - CI (`.github/workflows/ci.yml`): `go generate`, `go vet`, `golangci-lint`, `go test -race` on amd64
-  and arm64 Linux runners, and a build of both CLIs for every release target. Its `ci` job sums up
+  and arm64 Linux runners, a build of the CLIs and `bedrock-fleet` for every release target, and a `deploy` job (the
+  image's build, `helm lint` and `cfn-lint`). Its `ci` job sums up
   the others, so branch protection on `main` requires only `ci` and `commits` (`commits.yml`:
   Conventional Commit subjects and sign-offs), and PRs merge by squash. `triage.yml` keeps one
   comment on a PR listing its failed checks.
 - Dependabot (`.github/dependabot.yml`): security updates only (Go modules, Actions, the e2e image);
   `.github/workflows/dependabot-merge.yml` squash-merges patch updates after CI passes; minor and
   major ones stay open for review.
-- Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds both CLIs for macOS
+- Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds both CLIs and `bedrock-fleet` for macOS
   and Linux (amd64 and arm64; no Windows), with the Lambda embedded in `bedrock-admin`, and attaches
   them and checksums to the GitHub release. `install.sh` (sh and curl only) installs either CLI from a
   release, checking `checksums.txt`.
@@ -953,5 +1007,5 @@ Differences from the original design spec:
 | Data freshness in `usage` | Show how recent the cost export data is in the untracked section |
 | IAM account access manager | Assigns the personal role directly, without role chaining. IT must enable it in the management account; only the trust policy and the user sign-in change. |
 | Exception approvals | Decide who may approve an unpause or a limit raise mid-month, and how |
-| Fleet web app | Phase 2 of fleet groups; see [Fleet web app](#fleet-web-app-phase-2-planned) |
+| Fleet web app, later | Write actions (group changes) in the app; an account name column, which needs Organizations rights the app doesn't have |
 | Exact gateway ARN | `bedrock-invoke` allows `gateway/*`. Narrow it to the one gateway if the account hosts others. |

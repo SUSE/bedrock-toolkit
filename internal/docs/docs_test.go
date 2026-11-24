@@ -20,7 +20,7 @@ import (
 
 const repo = "../.."
 
-var docs = []string{"README.md", "admin-guide.md", "central-admin-guide.md", "user-guide.md", "design.md", "CONTRIBUTING.md"}
+var docs = []string{"README.md", "admin-guide.md", "central-admin-guide.md", "user-guide.md", "design.md", "CONTRIBUTING.md", "fleet-web-guide.md"}
 
 // roots returns fresh command trees, keyed by binary name: parsed flags keep their values, so each
 // check needs new ones.
