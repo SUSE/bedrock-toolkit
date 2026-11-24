@@ -569,18 +569,52 @@ no vendor: the central admin ([central admin guide](central-admin-guide.md)) cre
 their own account with `bedrock-admin fleet init` and gives the `report:` section to the setups'
 admins.
 
+Three tiers read the same bucket, each with least privilege and no access to other accounts:
+
+| Tier | Reads | Through | Writes |
+| --- | --- | --- | --- |
+| Setup admin | Their own account's reports and usage | The bucket policy (`${aws:PrincipalAccount}/*`); their account's IAM decides who | Their account's reports (the setup's own sender) |
+| Group admin (a group's reader) | The group's members' reports and usage, and the group's file | The group's access point `bedrock-<group>` and its policy | Nothing |
+| Global (central) admin | Everything | The bucket's account | Everything, and the groups |
+
 - **Bucket** (`fleet init`, in the central admin's account): public access blocked,
   `BucketOwnerEnforced`, versioning on, SSE-S3, no lifecycle (reports are kept). The bucket policy
   allows `s3:PutObject` on `arn:aws:s3:::<bucket>/${aws:PrincipalAccount}/*` to principals of one
   organization (`aws:PrincipalOrgID`, default: the caller's, read with `DescribeOrganization`) or to
-  listed accounts, and denies requests without TLS. Setups can't list or read, and can't write
-  another account's prefix. `fleet init` refuses a bucket tagged `bedrock-admin:id` (a setup's cost
+  listed accounts, `s3:GetObject` on the same prefix and `s3:ListBucket` with `s3:prefix` =
+  `${aws:PrincipalAccount}/*` (and `s3:GetBucketLocation`) to the same principals, so a setup's
+  admin reads only their own account; it delegates `s3:GetObject` and `s3:ListBucket` to the
+  owner's access points (Principal `*` with `s3:DataAccessPointAccount` = the owner, AWS's
+  delegation pattern: only an access point policy can grant through it), and denies requests
+  without TLS. Setups can't read or list another account's prefix, or write one. `fleet init` refuses a bucket tagged `bedrock-admin:id` (a setup's cost
   export bucket), and tags its bucket `bedrock-admin:report-bucket`: without `--bucket`, `fleet init`
   and `fleet report` list the account's buckets (`ListBuckets`, `GetBucketTagging`) and use the one
   tagged bucket, in its own region; with several they ask for `--bucket`. With none, `fleet init`
   creates `bedrock-reports-<account>` (in `--region`, else the profile's region, else the region of
   the file given with `-f`) and `fleet report` stops. `fleet` reads a `bedrock.yaml` only when `-f`
   is given, and takes only its `profile:` and `region:`.
+- **Fleet groups** (`internal/fleet.Group`, schema 1, `bedrock-admin fleet group`): the single
+  source of truth is `s3://<bucket>/_groups/<group>.json`: name, members (an account, for all its
+  setups, or `account/id`), readers (IAM role or user ARNs, checked: 12-digit account, no
+  wildcard), `idp_groups` (for the web app below) and the access point ARN. Each group has one
+  access point, `bedrock-<group>`, in the bucket's account and region, public access blocked, no
+  tags. Its policy allows the readers `s3:GetObject` on `<account>/*` (account members) or
+  `<account>/<id>.json` and `<account>/<id>/usage/*` (setup members) and on `_groups/<group>.json`,
+  and `s3:ListBucket` with `s3:prefix` limited to those prefixes; no readers, no policy. `group add`
+  merges into the group and `group remove` takes entries away or, with none, deletes the access
+  point and then the file; both build a plan (`--dry-run`, `--yes`) like `fleet init`, which
+  reconciles every group's access point and policy with its file (drift is put back, a `bedrock-*`
+  access point of the bucket with no group is deleted, an unreadable group file is a problem and
+  its access point is left). `group add` refuses a bucket whose policy lacks the delegation
+  statement (run `fleet init`), and an access point of the name on another bucket.
+- **Discovery**: the central admin lists the groups (`fleet group list`, `show`, `fleet report --by
+  group`: one line per group with members, installed setups, onboarded and active users and
+  spend; a setup counts in each of its groups) and gives readers the access point ARN, which
+  `group add` prints with the reader's IAM needs. A reader runs `fleet group use <ARN>`: it reads
+  the group file through the access point and saves `{name, access point}` as the default in
+  `~/.config/bedrock-admin/fleet-groups.json` (0600). Their `fleet group list` shows the saved
+  groups and whether each is still readable; `fleet report --group` (shell completion: saved
+  groups, and the bucket's for the owner) switches.
 - **Report** (`internal/fleet.Report`, schema 1): `s3://<bucket>/<account>/<id>.json` with the id,
   region, `bedrock-admin` version, default product, status (`active`, `uninstalled` or `moved`, with `moved_to`), source (`apply`, `lambda`,
   `uninstall` or `move`), time, default limit, pause and alert percentages, `models:`, web search, user counts
@@ -603,8 +637,17 @@ admins.
   role `s3:PutObject` on `<bucket>/<account>/*`, plus `iam:GetRole` on the id's personal roles. With
   `report:` removed, `apply` removes the variable and the permission; the daily schedule stays for
   the users' files. `apply` deletes the old `bedrock-daily-report-<id>` schedule of earlier versions.
-- **Reading**: `fleet report` lists the bucket and shows the latest report of each setup; it skips
-  objects whose content doesn't match their key, and keys below `<account>/<id>/`. Its `ACTIVE`
+- **Reading**: `fleet report` resolves its tier first. The bucket's owner (the profile's account
+  has the tagged bucket, or may list all of `--bucket`) reads it all, or with `--group` what that group sees.
+  Without `--bucket` anyone else reads their default saved group through its access point (the
+  client in the access point's region, the ARN as the bucket). With `--bucket`, a list of the whole
+  bucket that is denied falls back to the setup admin's own account. Every view then works the same
+  on the scope (`fleet.Scope`: prefixes to list and keys to read). Reads run with bounded
+  concurrency (8); a key or prefix that can't be read is a problem listed under the table, not a
+  failure, so one bad member doesn't hide the others (S3 answers 403 for a missing key without
+  `s3:ListBucket`, so that reads as "not reported yet, or not readable"). It lists the latest
+  report of each setup; it skips `_groups/`, objects whose content doesn't match their key, and keys
+  below `<account>/<id>/`. Its `ACTIVE`
   column is the active and onboarded users of the setup's usage file for this month. Its `SPEND`
   (and each product's) is that file's tracked spend when its month is the report's and its `as_of` is at most 2 days
   older than the report (`spend_from: usage` in `--json`), else the report's budget spend, which counts a person in two
@@ -613,7 +656,7 @@ admins.
   old default of `configure`, which now requires `--product`. It shows counts, never users, so its
   length grows with setups, not users. `--by user` lists users, one line each (account, id, email,
   product, kind, set up, paused), of the active setups in the `--account` accounts only (required,
-  with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
+  except for a setup admin, whose scope is one account; with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
   (`include_emails` false, or missing: an older version). It refuses `--format`, which holds no
   emails; `--json` without `--by` still has every report's `people`, for scripts.
   `--by product` and `--by day` (with `--product` and `--month`) read every setup's usage file for the
@@ -633,6 +676,44 @@ admins.
   they last reported, with a note; `--all` shows them.
 - The report's `region` is in the file so neither the CLI nor the Lambda needs to read the bucket's
   location across accounts.
+- Readers of every tier see users' emails in their scope where the setup sends them
+  (`include_emails`): the group and setup-admin reads are of the same objects.
+
+### Fleet web app (phase 2, planned)
+
+Not built yet. A web app serves the same three tiers as `fleet report`, with authentication and
+authorization, for people without AWS credentials.
+
+- **Binary**: `cmd/bedrock-fleet`, Go, reusing `internal/fleet` (reports, groups, scopes) and
+  `internal/usage`; one container image.
+- **Authentication**: generic OIDC in the app (authorization code with PKCE) on every platform, so
+  it doesn't depend on a load balancer or platform feature; any OIDC identity provider.
+- **Authorization**: RBAC from the IdP's groups claim, mapped through the `idp_groups` of the
+  `_groups` files: a person sees the union of their groups' scopes. A configured global-admin IdP
+  group sees everything; a configured account mapping can give setup admins their account. The
+  bucket stays the source of truth: the CLI and the app share the group definitions.
+- **Storage**: PostgreSQL (SQLite for a single node and development), a read model of the reports
+  and usage files, upserted idempotently by object key and version ID, so replays and duplicates
+  are harmless.
+- **Ingestion**, chosen at start and re-checked at run time:
+  - *Event mode* when an SQS queue is configured, or found by the tag
+    `bedrock-admin:report-events`, and readable: S3 object-created notifications to the queue, a
+    dead-letter queue for poison messages, and an hourly full re-sync as a safety net.
+  - *Pull mode* otherwise: a re-sync every 5 minutes (list, then read what changed by ETag or
+    version).
+  - The app falls back from events to pull while the queue is unreadable, and back again.
+  - `fleet init --events` would create the queue, its DLQ and the bucket notification.
+- **Least privilege**: the app's role may only read the bucket (`s3:GetObject`, `s3:ListBucket`,
+  or through an access point), plus `sqs:ReceiveMessage`, `sqs:DeleteMessage` and
+  `sqs:GetQueueAttributes` on its queue in event mode. It never writes to S3 or changes groups.
+- **Reactive design**: responsive (pages served from the read model, never from S3 on the
+  request path), resilient (ingestion isolated from serving, bounded retries with backoff, DLQ,
+  per-object failures recorded as problems), elastic (stateless web tier, horizontal scaling,
+  bounded worker pools for S3 reads, parallel per-prefix syncs) and message-driven (S3 events
+  through SQS, back-pressure by the queue's visibility and the pool size).
+- **Deployment**: the main AWS target is ECS Express Mode with RDS or Aurora PostgreSQL (App Runner
+  is closed to new customers from 2026-04-30); a Helm chart for Kubernetes; `docker run` with
+  SQLite elsewhere.
 
 ## 9. Usage and untracked spend
 
@@ -781,7 +862,10 @@ sets.
   credentials can't run `bedrock-admin` anyway. This is a guardrail against the wrong profile. IAM
   is the control: personal roles and users' IAM users have no admin rights.
 - Central reports leave the account only when `report:` is set and go only to that bucket. They hold
-  the users' emails unless `include_emails: false`.
+  the users' emails unless `include_emails: false`. Who may read them: the bucket's account, the
+  setup's own account (its prefix only, as its IAM allows), and the readers of the groups the setup
+  is in (through the group's access point, read-only). Group readers need no access to the setups'
+  accounts and get none; a group's access point is created and changed only by the bucket's account.
 - `bedrock-deny-<id>` and the budget actions role are scoped to the id's `/bedrock-users/<id>/` roles
   and the IAM users tagged `bedrock-admin:id=<id>`.
 - The cost export bucket is private and writable only by Data Exports.
@@ -816,7 +900,7 @@ and a real AWS account:
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS |
-| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use` and `fleet report`, reads outside the group are denied, a setup admin role reads its own account with `--bucket`, `group remove` deletes the access point), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role, `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
@@ -864,4 +948,5 @@ Differences from the original design spec:
 | Data freshness in `usage` | Show how recent the cost export data is in the untracked section |
 | IAM account access manager | Assigns the personal role directly, without role chaining. IT must enable it in the management account; only the trust policy and the user sign-in change. |
 | Exception approvals | Decide who may approve an unpause or a limit raise mid-month, and how |
+| Fleet web app | Phase 2 of fleet groups; see [Fleet web app](#fleet-web-app-phase-2-planned) |
 | Exact gateway ARN | `bedrock-invoke` allows `gateway/*`. Narrow it to the one gateway if the account hosts others. |

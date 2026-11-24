@@ -1328,8 +1328,28 @@ central bucket; set `include_emails: false` and apply to send counts only. Befor
 unset `include_emails` meant counts only: after upgrading `bedrock-admin`, `plan` shows `update the
 central report settings: now with users' emails`, and `apply` turns it on unless the file says
 `include_emails: false`. Your setup can write only its
-own account's reports and can't read any. Remove `report:` and run `apply` to stop; the daily schedule
+own account's reports. Remove `report:` and run `apply` to stop; the daily schedule
 stays for the users' own usage files.
+
+### Read your account's reports
+
+You can read what your account's setups sent, and only that, with your own profile:
+
+```bash
+bedrock-admin fleet report --bucket bedrock-reports-999999999999 --region us-east-1
+```
+
+`fleet report` finds it may not read the whole bucket, prints `Showing the setups of account
+111122223333 only: the reports of your own account.` and shows them with every view of the central admin's
+(`--by user` without `--account`, `--by product`, `--by day`, `--by month`, `--id`, `--format`,
+`--json`; see [3. Read the reports](central-admin-guide.md#3-read-the-reports)). The bucket policy
+lets your account read its own prefix; your account's IAM decides who in it may: allow
+`s3:GetObject` on `arn:aws:s3:::<bucket>/<your account>/*` and `s3:ListBucket` on
+`arn:aws:s3:::<bucket>` (and `s3:GetBucketLocation`, or pass `--region`). A bucket created before
+this needs the central admin to run `fleet init` once.
+
+If you follow several teams' setups, ask the central admin to make a group of them; see
+[For a group's admin](central-admin-guide.md#for-a-groups-admin).
 
 The central admin's side (`bedrock-admin fleet`) is in the
 [central admin guide](central-admin-guide.md).
@@ -1383,6 +1403,7 @@ The end-to-end tests run the real binaries against a real AWS account, by hand, 
 | Send a user their commands again | `bedrock-admin users --commands` |
 | List the setups (ids) in the account | `bedrock-admin setups` |
 | Report to a central bucket | Add `report:` to `bedrock.yaml`, then `apply` |
+| Read my account's central reports | `bedrock-admin fleet report --bucket BUCKET --region REGION` |
 | Capture an account in a file | `bedrock-admin export > bedrock.yaml` |
 | Check my setup | `bedrock-admin doctor` |
 | Stop direct model calls | `bedrock-admin block policy`, send the file to your org admin; then `bedrock-admin block status` |

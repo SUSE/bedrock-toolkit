@@ -147,7 +147,7 @@ bedrock models                       # the models you may use
 | `unpause` | Restores a paused user's access |
 | `usage` | Spend per user (or per product or day with `--by`), and spend outside personal roles. Exits 2 when it finds untracked spend |
 | `users` | Who is onboarded, who has run `bedrock setup`, and who is paused |
-| `fleet` | For a central admin only: creates the report bucket and shows every setup's report, and each team's active users and spend per product, day or month, also as CSV or Markdown to share; see the [central admin guide](central-admin-guide.md) |
+| `fleet` | For a central admin: creates the report bucket and shows every setup's report, and groups of setups whose admins may read them (`fleet group`; a setup's admin reads their own account's), and each team's active users and spend per product, day or month, also as CSV or Markdown to share; see the [central admin guide](central-admin-guide.md) |
 | `uninstall` | Removes the account setup. Refuses while users remain |
 | `move` | Replaces another setup in the account with this one: offboards its users and uninstalls it |
 | `block` | Blocks model calls outside personal roles: `policy` writes the policy and instructions for your AWS Organizations admin, who runs `apply`; `status` shows which permission sets carry the deny |
@@ -175,6 +175,7 @@ problem. Run `<command> --help` for the flags.
 | A user who wants to use the Bedrock inference provider in code agents | [User guide](user-guide.md) |
 | The admin of an AWS account: you set up the account and manage users | [Admin guide](admin-guide.md) |
 | A central admin following many teams' setups through one report bucket | [Central admin guide](central-admin-guide.md) |
+| The admin of a team of setups, reading their reports through a fleet group | [For a group's admin](central-admin-guide.md#for-a-groups-admin) |
 | Reviewing how and why this solution works | [Design](design.md) |
 | Building, testing, or releasing the CLIs | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Running the end-to-end tests | [tests/e2e/README.md](tests/e2e/README.md) |

@@ -2,7 +2,8 @@
 
 For the one person who follows many Bedrock setups (several teams, accounts or ids) and wants to see
 how far each one is: how many users are onboarded, have set up, are paused, and what they spent.
-Admins of a single setup don't need this guide; see the [admin guide](admin-guide.md).
+Admins of a single setup don't need this guide; see the [admin guide](admin-guide.md). Admins of a
+team of setups (a group) read [For a group's admin](#for-a-groups-admin).
 
 ## Contents
 
@@ -11,6 +12,8 @@ Admins of a single setup don't need this guide; see the [admin guide](admin-guid
 - [1. Create the report bucket](#1-create-the-report-bucket)
 - [2. Ask the teams to report](#2-ask-the-teams-to-report)
 - [3. Read the reports](#3-read-the-reports)
+- [4. Let team admins read their teams: groups](#4-let-team-admins-read-their-teams-groups)
+- [For a group's admin](#for-a-groups-admin)
 - [What a report holds](#what-a-report-holds)
 - [Who can do what](#who-can-do-what)
 - [Add or remove accounts](#add-or-remove-accounts)
@@ -30,8 +33,10 @@ report to it, under its own account ID, with the setup admin's or its Lambda's o
   the end of the month they last reported, then are hidden (a note says how many); `--all` shows
   them. They're never in the totals, and `--by product|day|month` still count their months.
 
-A setup can write only its own account's reports and can't read any. You need no access to the
-teams' accounts. No shared bucket, organization or vendor is built in: the bucket is in your
+A setup can write only its own account's reports, and its admin can read them (only those of their
+account). An admin of a team of setups can read that team's reports, read-only, once you put the
+setups in a [group](#4-let-team-admins-read-their-teams-groups). You read everything. You need no
+access to the teams' accounts. No shared bucket, organization or vendor is built in: the bucket is in your
 account, and you choose who may write to it.
 
 ## What you need
@@ -44,7 +49,10 @@ account, and you choose who may write to it.
   bucket (`s3:CreateBucket`, `s3:PutBucketPolicy`, `s3:PutBucketVersioning`,
   `s3:PutEncryptionConfiguration`, `s3:PutBucketOwnershipControls`, `s3:PutBucketPublicAccessBlock`,
   `s3:PutBucketTagging` and the matching reads), to list and read objects, and
-  `s3:ListAllMyBuckets` to find the bucket again without `--bucket`.
+  `s3:ListAllMyBuckets` to find the bucket again without `--bucket`. For groups, also
+  `s3:PutObject` and `s3:DeleteObject` on `_groups/*`, and `s3:CreateAccessPoint`,
+  `s3:GetAccessPoint`, `s3:DeleteAccessPoint`, `s3:ListAccessPoints`, `s3:GetAccessPointPolicy`,
+  `s3:PutAccessPointPolicy` and `s3:DeleteAccessPointPolicy` on the account's access points.
 - Who may report: your AWS organization (found with `organizations:DescribeOrganization`, or pass
   `--org-id o-...`), or a list of account IDs (`--accounts`).
 
@@ -87,9 +95,15 @@ Admins of the setups add this to their bedrock.yaml, then run bedrock-admin appl
 - The bucket: public access blocked, objects owned by the bucket owner (ACLs off), versioning on,
   default encryption SSE-S3, and the tag `bedrock-admin:report-bucket=true` (other tags are kept). Versioning keeps every report; nothing expires. Delete old versions
   yourself if you want to.
-- The bucket policy allows `s3:PutObject` on `<bucket>/${aws:PrincipalAccount}/*`, to principals of
-  the organization (`aws:PrincipalOrgID`) or of the listed accounts, and denies any request without
-  TLS. Nothing else is allowed to other accounts.
+- The bucket policy allows `s3:PutObject` and `s3:GetObject` on `<bucket>/${aws:PrincipalAccount}/*`,
+  and `s3:ListBucket` of that prefix, to principals of the organization (`aws:PrincipalOrgID`) or of
+  the listed accounts, so a setup's admin can read their own account's reports (IAM in their account
+  decides who may). It delegates `s3:GetObject` and `s3:ListBucket` to your account's access points
+  (`s3:DataAccessPointAccount`), whose policies let each group's readers read only the group's
+  setups, and denies any request without TLS. Nothing else is allowed to other accounts.
+- With groups, it checks each group's access point and policy against `_groups/<group>.json`, puts
+  back what changed, and deletes `bedrock-*` access points of the bucket that have no group. A
+  group file it can't read is listed as a problem and its access point is left alone.
 - An existing bucket's own region is always used; `--region` matters only when creating one.
 - With an existing bucket, `fleet init` checks it is in your account, and fixes settings, the tag
   or the policy changed by hand. Run it again any time; with nothing to fix it shows `No changes.`
@@ -276,6 +290,112 @@ column (`yes`) replaces the `*`, and `REPORTED` is a UTC time. `csv` is the main
 spreadsheet opens it as is; `markdown` adds the title, the product totals and the notes. Neither
 includes users' emails, unlike `--json`. `--format` can't be used with `--json`.
 
+## 4. Let team admins read their teams: groups
+
+A group is a set of setups, whole accounts or single setups (`account/id`), and the IAM roles or
+users (its readers, in any account) that may read their reports, read-only, through an S3 access
+point. They get no access to the setups' accounts, to other setups' reports, or to change anything.
+
+```bash
+bedrock-admin fleet group add team-a --member 111122223333 --member 444455556666/mlm1 --reader arn:aws:iam::444455556666:role/team-a-admin
+```
+
+```text
+Fleet group team-a of s3://bedrock-reports-999999999999 in us-east-1 (account 999999999999)
+
+Fleet groups
++ group file s3://bedrock-reports-999999999999/_groups/team-a.json  members: add 111122223333, 444455556666/mlm1, readers: add arn:aws:iam::444455556666:role/team-a-admin, access point arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
++ access point bedrock-team-a                                       on bucket bedrock-reports-999999999999, public access blocked
++ policy of bedrock-team-a                                          let the readers read the members' reports
+
+Plan: 3 to create.
+Make these changes? (y/N): y
+...
+
+The readers of group team-a (arn:aws:iam::444455556666:role/team-a-admin) allow these in their IAM policy:
+
+  s3:GetObject on arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a/object/*
+  s3:ListBucket on arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
+
+then run, once:
+
+  bedrock-admin fleet group use arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
+
+and see the group with bedrock-admin fleet report.
+```
+
+Send that to the readers. `fleet group add` on an existing group adds to it; `fleet group remove`
+takes members, readers or IdP groups away, or deletes the group (its access point and file) when
+given none of them. Both show the plan and ask first (`--yes`, `--dry-run`). A member account
+covers every setup of the account, also later ones; `account/id` covers one. `--idp-group` names a
+group of your identity provider for the planned fleet web app; it grants nothing yet.
+
+```console
+$ bedrock-admin fleet group add team-a --reader arn:aws:iam::444455556666:role/team-a-lead
+$ bedrock-admin fleet group remove team-a --member 444455556666/mlm1
+$ bedrock-admin fleet group remove team-a
+$ bedrock-admin fleet group list
+$ bedrock-admin fleet group show team-a
+```
+
+To see which groups exist, and what each sees:
+
+```console
+$ bedrock-admin fleet group list
+$ bedrock-admin fleet report --by group
+$ bedrock-admin fleet report --group team-a --by product
+```
+
+`--by group` shows one line per group: members, installed setups, onboarded and active users, and
+this month's spend (a setup in two groups counts in both). `--group` shows any view as the group's
+readers see it. Shell completion offers the groups for `--group`.
+
+<details>
+<summary>Details</summary>
+
+- The group file `_groups/<group>.json` is the source of truth: name, members, readers, IdP groups
+  and the access point ARN. Setups can't write under `_groups/`; `fleet report` skips it.
+- The access point `bedrock-<group>` is in the bucket's account and region, with public access
+  blocked. Its policy allows the readers `s3:GetObject` on the members' reports and daily usage
+  (`<account>/*`, or `<account>/<id>.json` and `<account>/<id>/usage/*`) and on the group's own
+  file, and `s3:ListBucket` of those prefixes only. A group without readers has no policy.
+- Readers are checked: an IAM role or user ARN with a 12-digit account, no wildcards.
+- Readers see the reports as sent, so the users' emails of setups that send them
+  (`include_emails`). Tell the teams before you add readers.
+- A group name is 1 to 40 lowercase letters, digits and single dashes, starting and ending with a
+  letter or digit (the access point is `bedrock-<group>`).
+- `fleet group add` needs a bucket whose policy delegates to access points: run `fleet init` once
+  after upgrading `bedrock-admin`.
+
+</details>
+
+## For a group's admin
+
+You follow a team's setups. The central admin added you as a reader of a group and gave you a
+`fleet group use` command. Allow your role or user, in your account's IAM, `s3:GetObject` on
+`<access point ARN>/object/*` and `s3:ListBucket` on the access point ARN, then run, with your own
+profile:
+
+```bash
+bedrock-admin fleet group use arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
+```
+
+It checks you may read the group and saves it in `~/.config/bedrock-admin/fleet-groups.json` as
+your default. Then `fleet report` shows your group, with every view of
+[3. Read the reports](#3-read-the-reports) (`--by user`, `--by product`, `--by day`,
+`--by month`, `--account`, `--id`, `--sort`, `--format`, `--json`). With several groups:
+
+```console
+$ bedrock-admin fleet group list
+$ bedrock-admin fleet report --group team-b
+$ bedrock-admin fleet report --by group
+$ bedrock-admin fleet group use team-b
+```
+
+`fleet group list` shows your saved groups, the default, and whether you may still read each;
+`--group` shows another; `--by group` shows one line per saved group; `fleet group use <group>`
+changes the default. You can't change a group: ask the central admin.
+
 ## What a report holds
 
 `s3://<bucket>/<account>/<id>.json`, overwritten each time (versioning keeps the old ones):
@@ -306,8 +426,9 @@ with up to about 4 hours of delay. It's the same figure the team sees in `bedroc
 
 | Who | Can |
 | --- | --- |
-| You (the bucket's account) | Everything: read, delete, change the policy |
-| A setup's admin or Lambda | Write `<their account>/*.json` only. Not read, not list, not another account's prefix |
+| You (the bucket's account) | Everything: read, delete, change the policy, manage groups |
+| A group's reader (group admin) | Read and list the group's members' reports and usage, and the group's file, through its access point. Not write, not other setups |
+| A setup's admin or Lambda | Write `<their account>/*`; read and list their own account's reports (`fleet report --bucket`). Not another account's prefix |
 | Anyone else | Nothing |
 
 A report never holds credentials, prompts or model output. A failed report is only a warning for
@@ -345,5 +466,13 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | Setups with the most users first | `bedrock-admin fleet report --sort onboarded` (or `set-up`; `spend` is the default) |
 | A view to share, as CSV or Markdown | `bedrock-admin fleet report ... --format csv` (or `markdown`) |
 | An earlier month | add `--month YYYY-MM` to `--by product` or `--by day` |
+| Give a team admin their team's reports | `bedrock-admin fleet group add GROUP --member ACCOUNT[/ID] --reader ROLE_ARN` |
+| Take a member or reader away | `bedrock-admin fleet group remove GROUP --member ...` (`--reader`, `--idp-group`) |
+| Delete a group | `bedrock-admin fleet group remove GROUP` |
+| See the groups | `bedrock-admin fleet group list`, `bedrock-admin fleet group show GROUP` |
+| Each group's setups, users and spend | `bedrock-admin fleet report --by group` |
+| What a group sees | `bedrock-admin fleet report --group GROUP` (any view) |
+| Group admin: save a group | `bedrock-admin fleet group use ACCESS_POINT_ARN` |
+| Group admin: read my group, or another | `bedrock-admin fleet report` (`--group GROUP`) |
 | Several report buckets in the account | Add `--bucket NAME` to any of these |
 | Use your team setup's profile and region | Add `-f bedrock.yaml` to any of these |
