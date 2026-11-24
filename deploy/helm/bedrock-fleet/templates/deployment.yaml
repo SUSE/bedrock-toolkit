@@ -1,0 +1,70 @@
+{{- $c := .Values.config -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bedrock-fleet.fullname" . }}
+  labels: {{- include "bedrock-fleet.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels: {{- include "bedrock-fleet.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bedrock-fleet.selector" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "bedrock-fleet.serviceAccount" . }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: bedrock-fleet
+          image: "{{ required "image.repository is required" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: BEDROCK_FLEET_BASE_URL, value: {{ required "config.baseURL is required" $c.baseURL | quote }}}
+            - {name: BEDROCK_FLEET_BUCKET, value: {{ required "config.bucket is required" $c.bucket | quote }}}
+            - {name: BEDROCK_FLEET_REGION, value: {{ required "config.region is required" $c.region | quote }}}
+            {{- with $c.queueURL }}
+            - {name: BEDROCK_FLEET_QUEUE_URL, value: {{ . | quote }}}
+            {{- end }}
+            - {name: BEDROCK_FLEET_DISCOVER_QUEUE, value: {{ $c.discoverQueue | quote }}}
+            - {name: BEDROCK_FLEET_PULL_INTERVAL, value: {{ $c.pullInterval | quote }}}
+            - {name: BEDROCK_FLEET_RESYNC_INTERVAL, value: {{ $c.resyncInterval | quote }}}
+            - {name: BEDROCK_FLEET_OIDC_ISSUER, value: {{ required "config.oidc.issuer is required" $c.oidc.issuer | quote }}}
+            - {name: BEDROCK_FLEET_OIDC_CLIENT_ID, value: {{ required "config.oidc.clientID is required" $c.oidc.clientID | quote }}}
+            {{- with $c.oidc.scopes }}
+            - {name: BEDROCK_FLEET_OIDC_SCOPES, value: {{ . | quote }}}
+            {{- end }}
+            {{- with $c.oidc.groupsClaim }}
+            - {name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, value: {{ . | quote }}}
+            {{- end }}
+            - {name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, value: {{ required "config.globalIdPGroups is required" (join "," $c.globalIdPGroups) | quote }}}
+            - {name: BEDROCK_FLEET_SESSION_TTL, value: {{ $c.sessionTTL | quote }}}
+            - name: BEDROCK_FLEET_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet.secret" . }}, key: database-url}}
+            - name: BEDROCK_FLEET_SESSION_SECRET
+              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet.secret" . }}, key: session-secret}}
+            - name: BEDROCK_FLEET_OIDC_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet.secret" . }}, key: oidc-client-secret, optional: true}}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

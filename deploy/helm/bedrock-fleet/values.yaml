@@ -1,0 +1,80 @@
+# Two or more replicas need PostgreSQL. Pull mode runs on one replica at a time (a database lock);
+# event mode runs on all.
+replicaCount: 2
+
+image:
+  repository: ""     # required: where you pushed the image built from deploy/docker/Dockerfile
+  tag: ""            # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# The app's settings, as BEDROCK_FLEET_* environment variables (see fleet-web-guide.md).
+config:
+  baseURL: ""          # required, for example https://fleet.example.com
+  bucket: ""           # required: the report bucket
+  region: ""           # required: the bucket's region
+  queueURL: ""         # optional: else the queue tagged bedrock-admin:report-events is found, else pull mode
+  discoverQueue: true
+  pullInterval: 5m
+  resyncInterval: 1h
+  oidc:
+    issuer: ""         # required
+    clientID: ""       # required
+    scopes: ""         # default: openid email profile groups
+    groupsClaim: ""    # default: groups
+  globalIdPGroups: []  # required: IdP groups whose members are global admins
+  sessionTTL: 8h
+
+# A Secret you create, with the keys below. The chart never holds secret values itself.
+#   database-url        postgres://USER:PASSWORD@HOST:5432/fleet?sslmode=require
+#   oidc-client-secret  the IdP client's secret (omit for a public client)
+#   session-secret      at least 32 random bytes: openssl rand -base64 48
+existingSecret: ""
+
+# AWS credentials: on EKS, annotate the service account for IRSA or use EKS Pod Identity, with the
+# policy printed by bedrock-fleet policy. Elsewhere, put AWS_* variables in extraEnv from a Secret.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+    # eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/bedrock-fleet
+
+extraEnv: []
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: fleet.example.com
+  tls: []
+  #  - secretName: fleet-tls
+  #    hosts: [fleet.example.com]
+
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {memory: 512Mi}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile: {type: RuntimeDefault}
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# For trying the chart only: a single PostgreSQL pod with an emptyDir (data is lost on restart) and
+# a generated password. Use a managed database (RDS, Cloud SQL, an operator) for real use.
+devPostgres:
+  enabled: false
+  image: postgres:17-alpine

@@ -1,0 +1,230 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bedrock-fleet, the fleet web app of bedrock-toolkit, on ECS Express Mode (Fargate behind an HTTPS
+  load balancer) with RDS PostgreSQL. Deploy it in the report bucket's account and region. See
+  fleet-web-guide.md.
+
+Parameters:
+  Image:
+    Type: String
+    Description: The bedrock-fleet image, for example 111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.2.3
+  Bucket:
+    Type: String
+    Description: The report bucket (fleet init made it)
+  BaseUrl:
+    Type: String
+    Default: ""
+    Description: >-
+      The app's https URL. Leave it empty on the first deploy, then update the stack with the
+      Endpoint output (or your own domain) and register BaseUrl/callback with your IdP.
+  OidcIssuer:
+    Type: String
+    Description: The OIDC issuer URL, for example https://login.example.com/realms/acme
+  OidcClientId:
+    Type: String
+  OidcClientSecretArn:
+    Type: String
+    Default: ""
+    Description: A Secrets Manager secret holding the OIDC client's secret as plain text (empty for a public client)
+  GlobalIdPGroups:
+    Type: String
+    Description: Comma-separated IdP groups whose members are global admins
+  OidcGroupsClaim:
+    Type: String
+    Default: groups
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  ServiceSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Subnets of the tasks. Express Mode puts the load balancer in public subnets of this VPC.
+  DatabaseSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: At least two private subnets, in different zones, for the database
+  DatabaseInstanceClass:
+    Type: String
+    Default: db.t4g.micro
+  MaxTasks:
+    Type: Number
+    Default: 2
+    MinValue: 1
+
+Conditions:
+  HasBaseUrl: !Not [!Equals [!Ref BaseUrl, ""]]
+  HasClientSecret: !Not [!Equals [!Ref OidcClientSecretArn, ""]]
+
+Resources:
+  # Least privilege: read the bucket, and receive and delete its events. No writes.
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: read-reports
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::${Bucket}
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${Bucket}/*
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ListQueueTags]
+                Resource: !Sub
+                  - arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:bedrock-events-${Name}
+                  - Name: !Join ["-", !Split [".", !Ref Bucket]]
+              - Effect: Allow
+                Action: sqs:ListQueues
+                Resource: "*"
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: read-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !If
+                  - HasClientSecret
+                  - [!Ref DatabaseSecret, !Ref SessionSecret, !Ref OidcClientSecretArn]
+                  - [!Ref DatabaseSecret, !Ref SessionSecret]
+
+  InfrastructureRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices
+
+  # Not RDS's managed password: it rotates every 7 days, and the tasks read it only when they start.
+  DatabaseSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: bedrock-fleet database password
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"fleet"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+
+  SessionSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: bedrock-fleet session cookie key
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: bedrock-fleet tasks
+      VpcId: !Ref VpcId
+
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: bedrock-fleet database, reachable from the tasks only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref TaskSecurityGroup
+
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: bedrock-fleet database
+      SubnetIds: !Ref DatabaseSubnetIds
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      DBInstanceClass: !Ref DatabaseInstanceClass
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: fleet
+      MasterUsername: fleet
+      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DatabaseSecret}:SecretString:password}}"
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DatabaseSubnets
+      VPCSecurityGroups: [!Ref DatabaseSecurityGroup]
+      BackupRetentionPeriod: 7
+      DeletionProtection: true
+      AutoMinorVersionUpgrade: true
+
+  Service:
+    Type: AWS::ECS::ExpressGatewayService
+    Properties:
+      ServiceName: bedrock-fleet
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      InfrastructureRoleArn: !GetAtt InfrastructureRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      HealthCheckPath: /readyz
+      NetworkConfiguration:
+        Subnets: !Ref ServiceSubnetIds
+        SecurityGroups: [!Ref TaskSecurityGroup]
+      ScalingTarget:
+        MinTaskCount: 1
+        MaxTaskCount: !Ref MaxTasks
+      PrimaryContainer:
+        Image: !Ref Image
+        ContainerPort: 8080
+        Command: [serve]
+        Environment:
+          # Until BaseUrl is set, sign-in fails at the IdP; the app and its ingest still run.
+          - {Name: BEDROCK_FLEET_BASE_URL, Value: !If [HasBaseUrl, !Ref BaseUrl, "https://set-base-url.invalid"]}
+          - {Name: BEDROCK_FLEET_BUCKET, Value: !Ref Bucket}
+          - {Name: BEDROCK_FLEET_REGION, Value: !Ref AWS::Region}
+          - Name: BEDROCK_FLEET_DATABASE_URL
+            Value: !Sub postgres://fleet@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
+          - {Name: BEDROCK_FLEET_OIDC_ISSUER, Value: !Ref OidcIssuer}
+          - {Name: BEDROCK_FLEET_OIDC_CLIENT_ID, Value: !Ref OidcClientId}
+          - {Name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, Value: !Ref OidcGroupsClaim}
+          - {Name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, Value: !Ref GlobalIdPGroups}
+        Secrets: !If
+          - HasClientSecret
+          - - {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}
+            - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
+            - {Name: BEDROCK_FLEET_OIDC_CLIENT_SECRET, ValueFrom: !Ref OidcClientSecretArn}
+          - - {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}
+            - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
+
+Outputs:
+  Endpoint:
+    Description: The app's URL. Set BaseUrl to it (or to your domain) and register <BaseUrl>/callback with your IdP.
+    Value: !GetAtt Service.Endpoint
+  TaskRoleArn:
+    Description: The app's identity; it may only read the bucket and receive its events
+    Value: !GetAtt TaskRole.Arn

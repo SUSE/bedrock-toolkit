@@ -1,4 +1,4 @@
-.PHONY: all generate build test vet lint e2e clean
+.PHONY: all generate build image test vet lint e2e clean
 
 all: generate vet lint test build
 
@@ -10,6 +10,11 @@ build: generate
 	mkdir -p bin
 	go build -o bin/bedrock-admin ./cmd/bedrock-admin
 	go build -o bin/bedrock ./cmd/bedrock
+	go build -o bin/bedrock-fleet ./cmd/bedrock-fleet
+
+# The fleet web app's container image (deploy/docker/Dockerfile).
+image:
+	docker build -f deploy/docker/Dockerfile --build-arg VERSION=$$(git describe --tags --always --dirty) -t bedrock-fleet .
 
 test: generate
 	go test ./...

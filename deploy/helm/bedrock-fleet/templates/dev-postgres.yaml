@@ -1,0 +1,67 @@
+{{- if .Values.devPostgres.enabled }}
+{{- $name := printf "%s-postgres" (include "bedrock-fleet.fullname" .) }}
+{{- $secret := printf "%s-dev" (include "bedrock-fleet.fullname" .) }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace $secret }}
+{{- $pw := randAlphaNum 32 }}
+{{- $session := randAlphaNum 48 }}
+{{- if $old }}
+{{- $pw = index $old.data "postgres-password" | b64dec }}
+{{- $session = index $old.data "session-secret" | b64dec }}
+{{- end }}
+# Dev only: data is lost when the pod restarts.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels: {{- include "bedrock-fleet.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  postgres-password: {{ $pw | quote }}
+  database-url: {{ printf "postgres://fleet:%s@%s:5432/fleet?sslmode=disable" $pw $name | quote }}
+  session-secret: {{ $session | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "bedrock-fleet.labels" . | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/instance: {{ .Release.Name }}}
+  ports:
+    - {port: 5432, targetPort: 5432}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "bedrock-fleet.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: {{ .Values.devPostgres.image }}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          env:
+            - {name: POSTGRES_USER, value: fleet}
+            - {name: POSTGRES_DB, value: fleet}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $secret }}, key: postgres-password}}
+          ports:
+            - {containerPort: 5432}
+          readinessProbe:
+            exec: {command: [pg_isready, -U, fleet]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+{{- end }}

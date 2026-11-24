@@ -1,0 +1,6 @@
+bin/
+dist/
+.git/
+tests/e2e/.venv/
+tests/e2e/results/
+bedrock-*.yaml
