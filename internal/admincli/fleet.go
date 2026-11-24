@@ -21,7 +21,6 @@ import (
 
 	"github.com/SUSE/bedrock-toolkit/internal/account"
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
-	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/plan"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
@@ -36,19 +35,24 @@ var (
 func (a *App) fleetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "fleet",
-		Short: "For the central admin only: create the report bucket and read every setup's report",
-		Long: `fleet is for the central admin who collects reports from many setups (accounts and ids).
+		Short: "Create the central report bucket and read the setups' reports",
+		Long: `fleet is for the central admin who collects reports from many setups (accounts and ids), and for
+the admins who may read some of them.
 
   bedrock-admin fleet init     create the bucket other setups report to (bedrock-reports-<account>)
-  bedrock-admin fleet report   show the latest report of every setup
+  bedrock-admin fleet report   show the latest report of every setup you may read
+  bedrock-admin fleet group    let a group admin read a team's setups (add, remove, list, show, use)
 
 Admins of the setups then add the report: section that fleet init prints to their bedrock.yaml and
-run bedrock-admin apply. They can write their own account's reports only; they can't read any.
-Neither command needs a bedrock.yaml; they use --profile (or AWS_PROFILE) of the central account.
+run bedrock-admin apply. They can write their own account's reports only, and read them with
+fleet report --bucket. A group admin reads the setups of their groups, read-only, through the
+group's S3 access point (fleet group use). The central admin reads everything.
+None of them needs a bedrock.yaml; they use --profile (or AWS_PROFILE): the central account's for
+init and group add or remove, the reader's own otherwise.
 With -f, they use the file's profile, and its region when the profile has none.
-fleet init tags the bucket, so later both commands find it without --bucket or --region.`,
+fleet init tags the bucket, so later the central admin's commands find it without --bucket or --region.`,
 	}
-	cmd.AddCommand(a.fleetInitCmd(), a.fleetReportCmd())
+	cmd.AddCommand(a.fleetInitCmd(), a.fleetReportCmd(), a.fleetGroupCmd())
 	return cmd
 }
 
@@ -223,8 +227,12 @@ func (a *App) fleetInitCmd() *cobra.Command {
 		Long: `fleet init creates the central report bucket in the profile's account, or fixes its settings:
 public access blocked, objects owned by the bucket owner, versioning on (every report is kept),
 default encryption (SSE-S3) and a bucket policy. The policy lets each account of your AWS
-organization (or of --accounts) write reports under its own account ID only, and nobody else
-read them. Nothing expires: delete old versions yourself if you want to.
+organization (or of --accounts) write reports under its own account ID only, and read and list
+that account's reports (setup admins; IAM in their account decides who). It delegates reads to the
+account's access points, one per fleet group (bedrock-<group>), whose policies let the group's
+readers read only its members' reports. fleet init puts each group's access point and policy back
+when they drifted, and deletes bedrock-* access points of the bucket that have no group.
+Nothing expires: delete old versions yourself if you want to.
 
 It tags the bucket bedrock-admin:report-bucket, so without --bucket fleet init and fleet report
 find it (when the account has exactly one). Without --bucket and no tagged bucket, fleet init
@@ -259,49 +267,27 @@ is given; --dry-run only shows what it would do.`,
 				}
 				orgID = aws.ToString(o.Organization.Id)
 			}
-			items, err := reportBucketItems(ctx, c, rb, exists, policy.ReportBucketPolicy(rb.Name, orgID, accounts))
+			items, err := reportBucketItems(ctx, c, rb, exists, policy.ReportBucketPolicy(rb.Name, c.Account, orgID, accounts))
 			if err != nil {
 				return err
 			}
+			var problems []string
+			if exists {
+				gi, probs, err := reconcileGroups(ctx, accessPoints(c, rb.Region), c.S3In(rb.Region), c.Account, rb.Region, rb.Name, a.Now)
+				if err != nil {
+					return err
+				}
+				items, problems = append(items, gi...), probs
+			}
+			defer a.warnAll(problems)
 			who := "accounts of organization " + orgID
 			if len(accounts) > 0 {
 				who = "accounts " + strings.Join(accounts, ", ")
 			}
 			p := &plan.Plan{Header: fmt.Sprintf("Central report bucket s3://%s in %s (account %s), written by %s", rb.Name, rb.Region, c.Account, who),
 				Items: items}
-			if a.JSON {
-				if err := plan.RenderJSON(a.Out, p); err != nil {
-					return err
-				}
-			} else {
-				plan.Render(a.Out, p, a.Quiet)
-			}
-			if a.DryRun {
-				if p.Changes() > 0 {
-					return cli.Exit(cli.Problem)
-				}
-				return nil
-			}
-			if p.Changes() > 0 && !a.Yes {
-				if !cli.IsTerminal(a.In) {
-					return errors.New("fleet init needs --yes when not run from a terminal")
-				}
-				ok, err := cli.NewPrompter(a.In, a.Err).Confirm("Make these changes?")
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return errors.New("cancelled")
-				}
-			}
-			for _, it := range items {
-				if it.Apply == nil {
-					continue
-				}
-				a.info("- %s\n", it.Target)
-				if err := it.Apply(ctx); err != nil {
-					return err
-				}
+			if _, err := a.applyPlan(ctx, p, "fleet init"); err != nil || a.DryRun {
+				return err
 			}
 			a.info("\nAdmins of the setups add this to their bedrock.yaml, then run bedrock-admin apply:\n\n"+
 				"  report:\n    bucket: %s\n    region: %s\n\n"+
@@ -491,7 +477,7 @@ type FleetJSON struct {
 }
 
 func (a *App) fleetReportCmd() *cobra.Command {
-	var bucket, region, by, product, month, format string
+	var bucket, region, by, product, month, format, group string
 	var months int
 	var ids, accounts []string
 	var sortBy string
@@ -504,7 +490,7 @@ its products, users (onboarded, set up, paused), this month's spend, when it las
 whether it is still installed, then the installed setups' users and spend per product. Setups report on every apply and daily at 07:00 UTC; spend lags up to a day.
 
 --by user lists the users of the installed setups in the --account accounts (required: one
-account's users at a time, not the whole fleet's): one line per user with id, email, product, kind,
+account's users at a time, not the whole fleet's; a setup's admin needs none): one line per user with id, email, product, kind,
 set up and paused. It takes --id and --product to narrow it. A setup with include_emails: false, or
 on an older bedrock-admin without include_emails: true, sends counts only; a line says which.
 ACTIVE is the users who spent at least $0.01 this month, of those onboarded, from the setup's daily
@@ -533,7 +519,17 @@ them later too (by setup only). The other views always count them for the months
 ACTIVE and ONBOARDED, a PARTIAL column instead of *, and no users' emails (so not with --by user). csv is the main table only, for
 spreadsheets; markdown adds the title, the product totals and the notes, for wikis and chat.
 --json prints the full reports, with users' emails for setups that send them, and the daily usage.
-Without --bucket it reads the bucket fleet init tagged.`,
+
+--by group (central admin) shows one line per fleet group: members, installed setups, onboarded,
+active users and this month's spend. A setup in two groups counts in both. For a group admin, it
+shows their saved groups.
+
+Who reads what: the central admin (the profile owns the bucket) reads every setup; without
+--bucket it reads the bucket fleet init tagged. --group <name> shows what that group's readers see.
+A group admin, after fleet group use, reads their default group through its access point; --group
+picks another saved group. A setup's admin passes --bucket and reads only their own account's
+setups (with --by user, --account is not needed). Readers see users' emails in their scope where
+the setup sends them.`,
 		Example: `  bedrock-admin fleet report
   bedrock-admin fleet report --by user --account 111122223333
   bedrock-admin fleet report --by product
@@ -544,7 +540,10 @@ Without --bucket it reads the bucket fleet init tagged.`,
   bedrock-admin fleet report --format csv > setups.csv
   bedrock-admin fleet report --id mlm1 --id mlm2 --by day
   bedrock-admin fleet report --account 111122223333 --by month
-  bedrock-admin fleet report --sort onboarded`,
+  bedrock-admin fleet report --sort onboarded
+  bedrock-admin fleet report --by group
+  bedrock-admin fleet report --group team-a --by product
+  bedrock-admin fleet report --bucket bedrock-reports-999988887777 --region eu-west-1`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -558,7 +557,6 @@ Without --bucket it reads the bucket fleet init tagged.`,
 				return errors.New("--format and --json can't be used together")
 			}
 			a.fleetFormat = format
-			a.fleetPinned = pinnedColumns(by, accounts, ids, product)
 			if err := checkFleetUsageFlags(by, product, month, months, cmd.Flags().Changed("months"), now); err != nil {
 				return err
 			}
@@ -568,8 +566,12 @@ Without --bucket it reads the bucket fleet init tagged.`,
 			if all && by != "setup" {
 				return errors.New("--all works only with --by setup")
 			}
-			if by == "user" && len(accounts) == 0 {
+			if by == "user" && len(accounts) == 0 && bucket == "" {
+				// With --bucket, a setup's admin who may read only their account's setups needs none.
 				return errors.New("--by user needs --account: it lists one account's users at a time")
+			}
+			if by == "group" && group != "" {
+				return errors.New("--by group shows every group: leave out --group")
 			}
 			if by == "user" && format != "text" {
 				return errors.New("--by user can't be used with --format: it lists users' emails, and shared views hold none")
@@ -584,17 +586,28 @@ Without --bucket it reads the bucket fleet init tagged.`,
 			if err != nil {
 				return err
 			}
-			rb, exists, err := a.fleetBucket(ctx, c, bucket, region, false)
+			if by == "group" {
+				a.fleetPinned = nil
+				return a.fleetReportByGroup(ctx, c, bucket, region, accounts, ids, now)
+			}
+			src, err := a.fleetSource(ctx, c, bucket, region, group)
 			if err != nil {
 				return err
 			}
-			if !exists {
-				return fmt.Errorf("bucket %s doesn't exist; create it with fleet init", rb.Name)
+			if by == "user" && len(accounts) == 0 {
+				if src.Own == "" {
+					return errors.New("--by user needs --account: it lists one account's users at a time")
+				}
+				accounts = []string{src.Own}
 			}
-			s3c := c.S3In(rb.Region)
-			reports, problems, err := fleet.Read(ctx, s3c, rb.Name)
+			a.fleetPinned = pinnedColumns(by, accounts, ids, product)
+			s3c, bucketName := src.S3, src.Bucket
+			reports, problems, err := fleet.ReadScope(ctx, s3c, bucketName, src.Scope)
 			if err != nil {
 				return err
+			}
+			if src.Group != nil {
+				reports = src.Group.Keep(reports)
 			}
 			if reports, err = fleet.Filter(reports, accounts, ids); err != nil {
 				return err
@@ -602,7 +615,7 @@ Without --bucket it reads the bucket fleet init tagged.`,
 			if by == "month" {
 				byMonth := map[string]map[string]*usage.FleetUsage{}
 				for _, m := range fleet.LastMonths(month, months) {
-					if byMonth[m], err = fleet.ReadUsage(ctx, s3c, rb.Name, m, reports); err != nil {
+					if byMonth[m], err = fleet.ReadUsage(ctx, s3c, bucketName, m, reports); err != nil {
 						return err
 					}
 				}
@@ -621,7 +634,7 @@ Without --bucket it reads the bucket fleet init tagged.`,
 				}()
 				return writeFleetByUser(a, reports, product, accountNames(ctx, c))
 			}
-			us, err := fleet.ReadUsage(ctx, s3c, rb.Name, month, reports)
+			us, err := fleet.ReadUsage(ctx, s3c, bucketName, month, reports)
 			if err != nil {
 				return err
 			}
@@ -658,7 +671,8 @@ Without --bucket it reads the bucket fleet init tagged.`,
 	fl := cmd.Flags()
 	fl.StringVar(&bucket, "bucket", "", "name of the central report bucket (default: the one fleet init tagged)")
 	fl.StringVar(&region, "region", "", "region of the bucket (default: the bucket's own)")
-	fl.StringVar(&by, "by", "setup", "setup, product, day, month or user")
+	fl.StringVar(&by, "by", "setup", "setup, product, day, month, user or group")
+	fl.StringVar(&group, "group", "", "only this fleet group's setups: as its readers see them (central admin), or a group saved with fleet group use")
 	fl.StringVar(&product, "product", "", "with --by product, day, month or user: only this product")
 	fl.StringVar(&month, "month", "", "with --by product, day or month: this month (YYYY-MM) instead of the current one (with --by month: the last month)")
 	fl.StringSliceVar(&accounts, "account", nil, "only the setups in this AWS account; repeat for more (required with --by user)")
@@ -667,6 +681,7 @@ Without --bucket it reads the bucket fleet init tagged.`,
 	fl.BoolVar(&all, "all", false, "with --by setup: also uninstalled and moved setups from earlier months")
 	fl.IntVar(&months, "months", 6, "with --by month: how many months, up to 24")
 	fl.StringVar(&format, "format", "text", "text, csv or markdown (to share: plain numbers, no emails)")
+	_ = cmd.RegisterFlagCompletionFunc("group", a.completeGroups)
 	return cmd
 }
 

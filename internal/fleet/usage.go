@@ -16,26 +16,40 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
 
-// ReadUsage reads the daily usage of month of every reported setup, keyed by Key(account, id). Setups
-// without a usage file (older versions, or the Lambda hasn't run yet) are missing from the map.
+// ReadUsage reads the daily usage of month of every reported setup, keyed by Key(account, id), in
+// parallel (bounded). Setups without a usage file (older versions, or the Lambda hasn't run yet)
+// are missing from the map; so are files S3 denies, as it does for a missing key when the reader
+// may not list it.
 func ReadUsage(ctx context.Context, r Reader, bucket, month string, reports []Report) (map[string]*usage.FleetUsage, error) {
-	out := map[string]*usage.FleetUsage{}
-	for _, rep := range reports {
-		key := UsageKey(rep.Account, rep.ID, month)
+	got := make([]*usage.FleetUsage, len(reports))
+	errs := make([]error, len(reports))
+	forEach(len(reports), func(i int) {
+		key := UsageKey(reports[i].Account, reports[i].ID, month)
 		g, err := r.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
-		if awsx.IsNotFound(err) {
-			continue
+		if awsx.IsNotFound(err) || awsx.IsAccessDenied(err) {
+			return
 		}
 		if err != nil {
-			return nil, fmt.Errorf("reading s3://%s/%s: %w", bucket, key, err)
+			errs[i] = fmt.Errorf("reading s3://%s/%s: %w", bucket, key, err)
+			return
 		}
 		var u usage.FleetUsage
 		err = json.NewDecoder(g.Body).Decode(&u)
 		_ = g.Body.Close()
 		if err != nil {
-			return nil, fmt.Errorf("s3://%s/%s: not a usage file: %w", bucket, key, err)
+			errs[i] = fmt.Errorf("s3://%s/%s: not a usage file: %w", bucket, key, err)
+			return
 		}
-		out[Key(rep.Account, rep.ID)] = &u
+		got[i] = &u
+	})
+	out := map[string]*usage.FleetUsage{}
+	for i, rep := range reports {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		if got[i] != nil {
+			out[Key(rep.Account, rep.ID)] = got[i]
+		}
 	}
 	return out, nil
 }

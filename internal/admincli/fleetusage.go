@@ -18,14 +18,14 @@ const fleetBarWidth = 24
 
 func checkFleetUsageFlags(by, product, month string, months int, monthsSet bool, now time.Time) error {
 	switch by {
-	case "setup", "product", "day", "month", "user":
+	case "setup", "product", "day", "month", "user", "group":
 	default:
-		return fmt.Errorf("--by must be setup, product, day, month or user (got %q)", by)
+		return fmt.Errorf("--by must be setup, product, day, month, user or group (got %q)", by)
 	}
-	if by == "setup" && product != "" {
+	if (by == "setup" || by == "group") && product != "" {
 		return errors.New("--product goes with --by product, day, month or user")
 	}
-	if (by == "setup" || by == "user") && month != "" {
+	if (by == "setup" || by == "user" || by == "group") && month != "" {
 		return errors.New("--month goes with --by product, day or month")
 	}
 	if monthsSet && by != "month" {

@@ -560,26 +560,91 @@ func covers(patterns []string, want string) bool {
 	return false
 }
 
+// DelegateToAccessPointsSid is the bucket policy statement that lets the bucket owner's access
+// points (one per fleet group) decide who reads; fleet group add checks for it.
+const DelegateToAccessPointsSid = "DelegateReadsToAccessPoints"
+
 // ReportBucketPolicy lets the accounts of orgID, or the listed accounts, write their own reports
-// (<bucket>/<their account>/...) to the central report bucket, and nothing else; it also denies
-// requests without TLS. Reading stays with the bucket's own account.
-func ReportBucketPolicy(bucket, orgID string, accounts []string) string {
-	write := stmt{"Sid": "SetupsWriteTheirOwnReport", "Effect": "Allow", "Action": "s3:PutObject",
-		"Resource": fmt.Sprintf("arn:aws:s3:::%s/${aws:PrincipalAccount}/*", bucket)}
-	if orgID != "" {
-		write["Principal"] = "*"
-		write["Condition"] = doc{"StringEquals": doc{"aws:PrincipalOrgID": orgID}}
-	} else {
-		arns := make([]string, len(accounts))
-		for i, a := range accounts {
-			arns[i] = "arn:aws:iam::" + a + ":root"
+// (<bucket>/<their account>/...) to the central report bucket and read them back (each account's
+// own IAM decides who in it may), and nothing else. Reads through the access points of owner (the
+// bucket's account, one per fleet group) are delegated to the access point policies. It also
+// denies requests without TLS. Everything else stays with the bucket's own account.
+func ReportBucketPolicy(bucket, owner, orgID string, accounts []string) string {
+	own := fmt.Sprintf("arn:aws:s3:::%s/${aws:PrincipalAccount}/*", bucket)
+	bucketARN := "arn:aws:s3:::" + bucket
+	setups := func(s stmt, cond doc) stmt {
+		if orgID != "" {
+			s["Principal"] = "*"
+			cond = mergeCond(cond, doc{"StringEquals": doc{"aws:PrincipalOrgID": orgID}})
+		} else {
+			arns := make([]string, len(accounts))
+			for i, a := range accounts {
+				arns[i] = "arn:aws:iam::" + a + ":root"
+			}
+			s["Principal"] = doc{"AWS": arns}
 		}
-		write["Principal"] = doc{"AWS": arns}
+		if len(cond) > 0 {
+			s["Condition"] = cond
+		}
+		return s
 	}
-	return document(write,
+	return document(
+		setups(stmt{"Sid": "SetupsWriteTheirOwnReport", "Effect": "Allow", "Action": "s3:PutObject", "Resource": own}, nil),
+		setups(stmt{"Sid": "SetupAdminsReadTheirOwnReports", "Effect": "Allow", "Action": "s3:GetObject", "Resource": own}, nil),
+		setups(stmt{"Sid": "SetupAdminsListTheirOwnReports", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": bucketARN},
+			doc{"StringLike": doc{"s3:prefix": "${aws:PrincipalAccount}/*"}}),
+		setups(stmt{"Sid": "SetupAdminsFindTheBucketRegion", "Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": bucketARN}, nil),
+		stmt{"Sid": DelegateToAccessPointsSid, "Effect": "Allow", "Principal": "*",
+			"Action":    []string{"s3:GetObject", "s3:ListBucket"},
+			"Resource":  []string{bucketARN, bucketARN + "/*"},
+			"Condition": doc{"StringEquals": doc{"s3:DataAccessPointAccount": owner}}},
 		stmt{"Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*",
-			"Resource":  []string{"arn:aws:s3:::" + bucket, "arn:aws:s3:::" + bucket + "/*"},
+			"Resource":  []string{bucketARN, bucketARN + "/*"},
 			"Condition": doc{"Bool": doc{"aws:SecureTransport": "false"}}})
+}
+
+// mergeCond merges condition blocks operator by operator.
+func mergeCond(a, b doc) doc {
+	out := doc{}
+	for _, c := range []doc{a, b} {
+		for op, kv := range c {
+			m, _ := out[op].(doc)
+			if m == nil {
+				m = doc{}
+			}
+			for k, v := range kv.(doc) {
+				m[k] = v
+			}
+			out[op] = m
+		}
+	}
+	return out
+}
+
+// AccessPointARN is the ARN of an S3 access point.
+func AccessPointARN(region, account, name string) string {
+	return fmt.Sprintf("arn:aws:s3:%s:%s:accesspoint/%s", region, account, name)
+}
+
+// GroupAccessPointPolicy lets readers (IAM principal ARNs) read, through the access point apARN,
+// the objects matching objects (key patterns) and list the keys matching listPrefixes (s3:prefix
+// patterns), and nothing else. It is empty when there are no readers or nothing to read.
+func GroupAccessPointPolicy(apARN string, readers, objects, listPrefixes []string) string {
+	if len(readers) == 0 || len(objects) == 0 {
+		return ""
+	}
+	res := make([]string, len(objects))
+	for i, o := range objects {
+		res[i] = apARN + "/object/" + o
+	}
+	stmts := []stmt{{"Sid": "GroupReadersReadMembers", "Effect": "Allow", "Principal": doc{"AWS": readers},
+		"Action": "s3:GetObject", "Resource": res}}
+	if len(listPrefixes) > 0 {
+		stmts = append(stmts, stmt{"Sid": "GroupReadersListMembers", "Effect": "Allow", "Principal": doc{"AWS": readers},
+			"Action": "s3:ListBucket", "Resource": apARN,
+			"Condition": doc{"StringLike": doc{"s3:prefix": listPrefixes}}})
+	}
+	return document(stmts...)
 }
 
 // UserUsagePrefix is the key prefix of a user's daily usage files in the cost export bucket.

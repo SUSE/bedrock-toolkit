@@ -47,7 +47,7 @@ func (o Op) symbol() string {
 
 // Item is one line of the plan: an account setup step or a user.
 type Item struct {
-	Section string   `json:"section"` // "account" or "users"
+	Section string   `json:"section"` // "account", "groups" (fleet groups) or "users"
 	Step    string   `json:"step,omitempty"`
 	Target  string   `json:"target"`
 	Op      Op       `json:"op"`
@@ -141,7 +141,7 @@ func Render(w io.Writer, p *Plan, quiet bool) {
 	if p.Header != "" {
 		_, _ = fmt.Fprintln(w, p.Header)
 	}
-	for _, section := range []string{"account", "users"} {
+	for _, section := range []string{"account", "groups", "users"} {
 		var items []*Item
 		for _, it := range p.Items {
 			if it.Section == section && (!quiet || it.Op.Pending() || len(it.Warnings) > 0) {
@@ -151,10 +151,7 @@ func Render(w io.Writer, p *Plan, quiet bool) {
 		if len(items) == 0 {
 			continue
 		}
-		title := "Account setup"
-		if section == "users" {
-			title = "Users"
-		}
+		title := map[string]string{"account": "Account setup", "groups": "Fleet groups", "users": "Users"}[section]
 		_, _ = fmt.Fprintf(w, "\n%s\n", title)
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		for _, it := range items {

@@ -125,9 +125,12 @@ func (s store) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3
 	return &s3.PutObjectOutput{}, nil
 }
 
-func (s store) ListObjectsV2(_ context.Context, _ *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+func (s store) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
 	out := &s3.ListObjectsV2Output{IsTruncated: aws.Bool(false)}
 	for k := range s {
+		if !strings.HasPrefix(k, aws.ToString(in.Prefix)) {
+			continue
+		}
 		out.Contents = append(out.Contents, s3types.Object{Key: aws.String(k)})
 	}
 	return out, nil
@@ -155,6 +158,7 @@ func TestRead(t *testing.T) {
 	s["333333333333/x.json"] = []byte(`{"account":"111111111111","id":"z"}`)
 	s["333333333333/y.json"] = []byte(`not json`)
 	s["README.txt"] = []byte("skip")
+	s[GroupKey("team-a")] = []byte(`{"name":"team-a"}`)
 	s[UsageKey("222222222222", "b", "2025-10")] = []byte(`{"schema":1}`)
 	got, problems, err := Read(context.Background(), s, "central")
 	if err != nil {

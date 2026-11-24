@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strings"
@@ -185,18 +186,60 @@ func TestLambdaPermissionsReport(t *testing.T) {
 }
 
 func TestReportBucketPolicy(t *testing.T) {
-	org := ReportBucketPolicy("central", "o-abcdefghij", nil)
+	org := ReportBucketPolicy("central", "999999999999", "o-abcdefghij", nil)
 	for _, want := range []string{`"aws:PrincipalOrgID":"o-abcdefghij"`, `"arn:aws:s3:::central/${aws:PrincipalAccount}/*"`,
-		`"aws:SecureTransport":"false"`, `"Principal":"*"`} {
+		`"aws:SecureTransport":"false"`, `"Principal":"*"`, `"s3:prefix":"${aws:PrincipalAccount}/*"`,
+		`"s3:DataAccessPointAccount":"999999999999"`, `"Sid":"` + DelegateToAccessPointsSid + `"`} {
 		if !strings.Contains(org, want) {
 			t.Errorf("org policy lacks %s:\n%s", want, org)
 		}
 	}
-	if strings.Contains(org, "GetObject") || strings.Contains(org, "ListBucket") {
-		t.Errorf("org policy lets setups read:\n%s", org)
+	// Every read is limited to the caller's own account, or delegated to the owner's access points.
+	var d struct {
+		Statement []struct {
+			Sid       string
+			Effect    string
+			Action    any
+			Resource  any
+			Condition map[string]map[string]any
+		}
 	}
-	acc := ReportBucketPolicy("central", "", []string{"111111111111", "222222222222"})
+	if err := json.Unmarshal([]byte(org), &d); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range d.Statement {
+		if st.Effect != "Allow" {
+			continue
+		}
+		if st.Condition["StringEquals"]["aws:PrincipalOrgID"] == nil && st.Condition["StringEquals"]["s3:DataAccessPointAccount"] == nil {
+			t.Errorf("%s isn't limited to the organization or the access points", st.Sid)
+		}
+		if st.Action == "s3:GetObject" && st.Resource != "arn:aws:s3:::central/${aws:PrincipalAccount}/*" {
+			t.Errorf("%s reads more than the caller's account: %v", st.Sid, st.Resource)
+		}
+		if st.Action == "s3:ListBucket" && st.Condition["StringLike"]["s3:prefix"] != "${aws:PrincipalAccount}/*" {
+			t.Errorf("%s lists more than the caller's account", st.Sid)
+		}
+	}
+	acc := ReportBucketPolicy("central", "999999999999", "", []string{"111111111111", "222222222222"})
 	if !strings.Contains(acc, `"AWS":["arn:aws:iam::111111111111:root","arn:aws:iam::222222222222:root"]`) || strings.Contains(acc, "PrincipalOrgID") {
 		t.Errorf("accounts policy:\n%s", acc)
+	}
+}
+
+func TestGroupAccessPointPolicy(t *testing.T) {
+	ap := AccessPointARN("eu-west-1", "999999999999", "bedrock-team-a")
+	if ap != "arn:aws:s3:eu-west-1:999999999999:accesspoint/bedrock-team-a" {
+		t.Fatal(ap)
+	}
+	if GroupAccessPointPolicy(ap, nil, []string{"x/*"}, nil) != "" {
+		t.Error("a policy without readers")
+	}
+	p := GroupAccessPointPolicy(ap, []string{"arn:aws:iam::444455556666:role/r"}, []string{"111122223333/*", "_groups/team-a.json"}, []string{"111122223333/*"})
+	for _, want := range []string{`"Resource":["` + ap + `/object/111122223333/*","` + ap + `/object/_groups/team-a.json"]`,
+		`"Action":"s3:ListBucket","Condition":{"StringLike":{"s3:prefix":["111122223333/*"]}}`, `"AWS":["arn:aws:iam::444455556666:role/r"]`} {
+		if !strings.Contains(p, want) {
+			t.Errorf("policy lacks %s:\n%s", want, p)
+		}
 	}
 }

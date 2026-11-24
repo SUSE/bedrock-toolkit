@@ -201,7 +201,8 @@ func ErrorMessage(err error) string {
 func IsNotFound(err error) bool {
 	switch ErrorCode(err) {
 	case "NoSuchEntity", "NotFoundException", "NoSuchBucket", "NotFound", "ResourceNotFoundException",
-		"NoSuchKey", "NoSuchTagSet", "NoSuchBucketPolicy", "NoSuchPublicAccessBlockConfiguration":
+		"NoSuchKey", "NoSuchTagSet", "NoSuchBucketPolicy", "NoSuchPublicAccessBlockConfiguration",
+		"NoSuchAccessPoint", "NoSuchAccessPointPolicy":
 		return true
 	}
 	return false

@@ -19,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/SUSE/bedrock-toolkit/internal/awsx"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/pause"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
@@ -345,43 +346,82 @@ type Reader interface {
 	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 }
 
-// Read returns the latest report of every setup in the bucket, sorted by account and id. Objects
-// that aren't reports are skipped and returned as problems.
+// Scope is the part of the bucket to read: every report under Prefixes (listed; "" is the whole
+// bucket) and the reports at Keys (read directly, for readers that may not list).
+type Scope struct {
+	Prefixes []string
+	Keys     []string
+}
+
+// All is the whole bucket.
+var All = Scope{Prefixes: []string{""}}
+
+// AccountScope is one account's setups.
+func AccountScope(account string) Scope { return Scope{Prefixes: []string{account + "/"}} }
+
+// Read returns the latest report of every setup in the bucket, sorted by account and id.
 func Read(ctx context.Context, r Reader, bucket string) ([]Report, []string, error) {
-	var out []Report
+	return ReadScope(ctx, r, bucket, All)
+}
+
+// ReadScope returns the latest report of every setup in scope, sorted by account and id, reading
+// them in parallel (bounded). Listing the whole bucket must work; a prefix that can't be listed, a
+// key that can't be read and an object that isn't a report are returned as problems, so one
+// unreadable setup doesn't hide the others.
+func ReadScope(ctx context.Context, r Reader, bucket string, sc Scope) ([]Report, []string, error) {
 	var problems []string
-	var token *string
-	for {
-		l, err := r.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), ContinuationToken: token})
+	keys := slices.Clone(sc.Keys)
+	direct := map[string]bool{}
+	for _, k := range sc.Keys {
+		direct[k] = true
+	}
+	for _, prefix := range sc.Prefixes {
+		found, err := listReports(ctx, r, bucket, prefix)
 		if err != nil {
-			return nil, nil, fmt.Errorf("listing s3://%s: %w", bucket, err)
-		}
-		for _, o := range l.Contents {
-			key := aws.ToString(o.Key)
-			// Reports are <account>/<id>.json; deeper keys are the setups' usage files.
-			if !strings.HasSuffix(key, ".json") || strings.Count(key, "/") != 1 {
-				continue
+			if prefix == "" {
+				return nil, nil, err
 			}
-			g, err := r.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
-			if err != nil {
-				return nil, nil, fmt.Errorf("reading s3://%s/%s: %w", bucket, key, err)
-			}
-			var rep Report
-			err = json.NewDecoder(g.Body).Decode(&rep)
-			_ = g.Body.Close()
-			switch {
-			case err != nil:
-				problems = append(problems, fmt.Sprintf("%s: not a report: %v", key, err))
-			case Key(rep.Account, rep.ID) != key:
-				problems = append(problems, fmt.Sprintf("%s: says it is account %s, id %s", key, rep.Account, rep.ID))
-			default:
-				out = append(out, rep)
-			}
+			problems = append(problems, fmt.Sprintf("%s: can't list: %v", prefix, err))
+			continue
 		}
-		if !aws.ToBool(l.IsTruncated) {
-			break
+		keys = append(keys, found...)
+	}
+	sort.Strings(keys)
+	keys = slices.Compact(keys)
+	reps := make([]*Report, len(keys))
+	probs := make([]string, len(keys))
+	forEach(len(keys), func(i int) {
+		key := keys[i]
+		g, err := r.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+		switch {
+		case err != nil && direct[key] && (awsx.IsNotFound(err) || awsx.IsAccessDenied(err)):
+			// Without list rights S3 says access denied for a missing key too.
+			probs[i] = fmt.Sprintf("%s: no report to read (not reported yet, or not readable)", key)
+			return
+		case err != nil:
+			probs[i] = fmt.Sprintf("%s: can't read: %v", key, err)
+			return
 		}
-		token = l.NextContinuationToken
+		var rep Report
+		err = json.NewDecoder(g.Body).Decode(&rep)
+		_ = g.Body.Close()
+		switch {
+		case err != nil:
+			probs[i] = fmt.Sprintf("%s: not a report: %v", key, err)
+		case Key(rep.Account, rep.ID) != key:
+			probs[i] = fmt.Sprintf("%s: says it is account %s, id %s", key, rep.Account, rep.ID)
+		default:
+			reps[i] = &rep
+		}
+	})
+	var out []Report
+	for i := range keys {
+		if reps[i] != nil {
+			out = append(out, *reps[i])
+		}
+		if probs[i] != "" {
+			problems = append(problems, probs[i])
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Account != out[j].Account {
@@ -390,6 +430,33 @@ func Read(ctx context.Context, r Reader, bucket string) ([]Report, []string, err
 		return out[i].ID < out[j].ID
 	})
 	return out, problems, nil
+}
+
+// listReports lists the report keys under prefix: <account>/<id>.json, not the setups' usage
+// files (deeper keys) or the groups.
+func listReports(ctx context.Context, r Reader, bucket, prefix string) ([]string, error) {
+	var keys []string
+	var token *string
+	for {
+		in := &s3.ListObjectsV2Input{Bucket: aws.String(bucket), ContinuationToken: token}
+		if prefix != "" {
+			in.Prefix = aws.String(prefix)
+		}
+		l, err := r.ListObjectsV2(ctx, in)
+		if err != nil {
+			return nil, fmt.Errorf("listing s3://%s/%s: %w", bucket, prefix, err)
+		}
+		for _, o := range l.Contents {
+			key := aws.ToString(o.Key)
+			if strings.HasSuffix(key, ".json") && strings.Count(key, "/") == 1 && !strings.HasPrefix(key, GroupsPrefix) {
+				keys = append(keys, key)
+			}
+		}
+		if !aws.ToBool(l.IsTruncated) {
+			return keys, nil
+		}
+		token = l.NextContinuationToken
+	}
 }
 
 // Filter keeps the reports of setups in one of accounts and with one of ids; an empty list keeps

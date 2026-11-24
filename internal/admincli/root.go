@@ -40,6 +40,9 @@ type App struct {
 	// fleetPinned are the columns fleet report's text tables leave out because a filter fixes
 	// them to one value (ACCOUNT and NAME with one --account, ID with one --id, PRODUCT with --product).
 	fleetPinned []string
+	// GroupsFile is where fleet group use saves groups; "" means
+	// ~/.config/bedrock-admin/fleet-groups.json.
+	GroupsFile string
 	// Login signs in for the login command; nil means the real sign-in.
 	Login *sso.Login
 	// Identity returns the caller ARN of a profile for whoami; nil means STS.
