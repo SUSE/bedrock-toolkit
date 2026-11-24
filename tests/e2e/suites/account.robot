@@ -1,7 +1,7 @@
 *** Settings ***
 Documentation       The account setup (Steps 1.1-1.8 but web search): apply, plan, drift, bedrock-admin block,
 ...                 doctor, models, export, central reporting (fleet init, apply, the daily Lambda report,
-...                 fleet report, by month), a second setup in the same account (setups lists both), a setup sharing
+...                 fleet report, by month, fleet groups: a reader and a setup admin), a second setup in the same account (setups lists both), a setup sharing
 ...                 another's cost export, and uninstall. The run's setup has
 ...                 its own id (e2e<hex>) and is removed at the end, with its bucket.
 Resource            ../resources/common.resource
@@ -189,6 +189,78 @@ Fleet Report Shows The Setup
     Should Be Equal As Integers    ${m}[months][0][setups]    1
     Should Be True    ${m}[months][0][partial]
 
+Fleet Group Add Creates The Access Point
+    [Documentation]    A group of the run's setup only, read by a role of its own. Another setup of the
+    ...    account (a copy of the report under another id) stays outside the group.
+    ${other}=    Put Other Report    ${RUN}x
+    Set Suite Variable    ${OTHER_KEY}    ${other}
+    ${reader}=    Create Fleet Role    reader
+    ${r}=    Admin    fleet    group    add    ${RUN}    --member    ${ACCOUNT}/${ID}    --reader    ${reader}
+    ...    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes    config=none    output=result
+    Should Contain    ${r.stdout}${r.stderr}    bedrock-admin fleet group use arn:aws:s3:${REGION}:${ACCOUNT}:accesspoint/bedrock-${RUN}
+    ${g}=    Admin    fleet    group    show    ${RUN}    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --json    config=none
+    Should Be Equal    ${g}[members]    ${{ [$ACCOUNT + "/" + $ID] }}
+    Set Suite Variable    ${GROUP_AP}    ${g}[access_point]
+    ${again}=    Admin    fleet    group    add    ${RUN}    --member    ${ACCOUNT}/${ID}
+    ...    --bucket    ${N}[report_bucket]    --region    ${REGION}    --dry-run    config=none
+    Should Contain    ${again}    No changes
+    ${init}=    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --accounts    ${ACCOUNT}    --dry-run    config=none
+    Should Contain    ${init}    No changes
+    ${byg}=    Admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --by    group
+    ...    --json    config=none
+    ${row}=    Evaluate    [x for x in $byg["groups"] if x["group"] == $RUN][0]
+    Should Be Equal As Integers    ${row}[setups]    1
+
+The Group's Reader Reads Only The Group
+    Allow Group Reader    ${GROUP_AP}
+    ${use}=    Admin As    reader    fleet    group    use    ${GROUP_AP}
+    Should Contain    ${use}    Saved group ${RUN}
+    ${f}=    Admin As    reader    fleet    report    --json
+    ${keys}=    Evaluate    sorted(r["account"] + "/" + r["id"] for r in $f["reports"])
+    Should Be Equal    ${keys}    ${{ [$ACCOUNT + "/" + $ID] }}
+    ${p}=    Admin As    reader    fleet    report    --by    product    --json
+    Should Contain    ${p}[setups]    ${ACCOUNT}/${ID}
+    ${l}=    Admin As    reader    fleet    group    list    --json
+    Should Be True    ${l}[saved][0][readable]
+
+The Group's Reader Is Denied Outside The Group
+    Read Through Access Point Should Be Denied    reader    ${GROUP_AP}    ${OTHER_KEY}
+    ${r}=    Admin As    reader    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --group    ${RUN}x    rc=any    output=result
+    Should Not Be Equal As Integers    ${r.rc}    0
+    ${w}=    Admin As    reader    fleet    group    add    ${RUN}    --member    ${ACCOUNT}
+    ...    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes    rc=any    output=result
+    Should Not Be Equal As Integers    ${w.rc}    0
+
+A Setup Admin Reads Their Own Account
+    [Documentation]    A role that may read only the account's prefix: fleet report --bucket falls back
+    ...    to the account's setups. In a one-account run its own IAM grants it, so this covers the CLI's
+    ...    fallback, not the bucket policy's cross-account statement.
+    Create Fleet Role    setup-admin
+    Allow Setup Admin
+    ${r}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --json    output=result
+    Should Contain    ${r.stderr}    Showing the setups of account ${ACCOUNT} only
+    ${f}=    Evaluate    json.loads($r.stdout)    json
+    ${accounts}=    Evaluate    {r["account"] for r in $f["reports"]}
+    Should Be Equal    ${accounts}    ${{ {$ACCOUNT} }}
+    ${u}=    Admin As    setup-admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --by    user    --id    ${ID}    --json
+    ${others}=    Evaluate    [x for x in $u["users"] if x["account"] != $ACCOUNT]
+    Should Be Empty    ${others}
+
+Fleet Group Remove Deletes The Access Point
+    Admin    fleet    group    remove    ${RUN}    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes
+    ...    config=none
+    ${l}=    Admin    fleet    group    list    --bucket    ${N}[report_bucket]    --region    ${REGION}    --json
+    ...    config=none
+    ${names}=    Evaluate    [g["name"] for g in $l.get("groups", [])]
+    Should Not Contain    ${names}    ${RUN}
+    ${gone}=    Admin As    reader    fleet    group    list    --json
+    Should Not Be True    ${gone}[saved][0][readable]
+
 Export Keeps The Report Settings
     ${yaml}=    Admin    export    --id    ${ID}    --region    ${REGION}    --product    ${PRODUCT}    config=none
     Should Contain    ${yaml}    ${N}[report_bucket]
@@ -369,6 +441,7 @@ Tear Down If Set Up
     IF    ${exists}    Tear Down Run
     ${keep}=    Keep Setup
     IF    not ${keep}    Delete Report Bucket
+    IF    not ${keep}    Delete Fleet Roles
 
 Report Lists Its Users
     [Arguments]    ${report}

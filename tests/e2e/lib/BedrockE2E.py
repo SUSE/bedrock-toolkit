@@ -938,6 +938,7 @@ class BedrockE2E:
         b = self.names(id_)["report_bucket"]
         if not self.report_bucket_exists(id_):
             return
+        self._delete_access_points(b)
         s3 = self._session("admin").client("s3", region_name=self._settings()["REGION"])
         for page in s3.get_paginator("list_object_versions").paginate(Bucket=b):
             objs = [{"Key": v["Key"], "VersionId": v["VersionId"]}
@@ -946,6 +947,137 @@ class BedrockE2E:
                 s3.delete_objects(Bucket=b, Delete={"Objects": objs})
         s3.delete_bucket(Bucket=b)
         logger.info(f"deleted s3://{b}", also_console=True)
+
+    # ---------------------------------------------------------------- fleet groups
+
+    def _fleet_role(self, kind):
+        return f"bedrock-e2e-{kind}-{self.run_id}"
+
+    def create_fleet_role(self, kind):
+        """Creates the role bedrock-e2e-<kind>-<run>, which the admin profile may assume, with no
+        rights yet: a group's reader (kind reader) or a setup's admin (kind setup-admin). Returns its ARN."""
+        arn = self._session("admin").client("sts").get_caller_identity()["Arn"]
+        m = re.match(r"^arn:aws:sts::\d{12}:assumed-role/([^/]+)/", arn)
+        principal = self._iam().get_role(RoleName=m.group(1))["Role"]["Arn"] if m else arn
+        trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": principal},
+                                                         "Action": "sts:AssumeRole"}]}
+        name = self._fleet_role(kind)
+        try:
+            r = self._iam().create_role(RoleName=name, AssumeRolePolicyDocument=json.dumps(trust),
+                                        Description="bedrock-toolkit e2e: fleet " + kind)
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "EntityAlreadyExists":
+                raise
+            r = self._iam().get_role(RoleName=name)
+        self._trust_set_at[name] = time.time()
+        return r["Role"]["Arn"]
+
+    def allow_group_reader(self, access_point):
+        """The reader's own IAM policy: read through the group's access point, as fleet group add prints."""
+        self._put_fleet_policy("reader", [
+            {"Effect": "Allow", "Action": "s3:GetObject", "Resource": f"{access_point}/object/*"},
+            {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": access_point}])
+
+    def allow_setup_admin(self):
+        """The setup admin's own IAM policy: read and list the account's prefix of the report bucket."""
+        b = self.names()["report_bucket"]
+        self._put_fleet_policy("setup-admin", [
+            {"Effect": "Allow", "Action": "s3:GetObject", "Resource": f"arn:aws:s3:::{b}/{self.account}/*"},
+            {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": f"arn:aws:s3:::{b}",
+             "Condition": {"StringLike": {"s3:prefix": f"{self.account}/*"}}},
+            {"Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": f"arn:aws:s3:::{b}"}])
+
+    def _put_fleet_policy(self, kind, statements):
+        name = self._fleet_role(kind)
+        self._iam().put_role_policy(RoleName=name, PolicyName="fleet-read",
+                                    PolicyDocument=json.dumps({"Version": "2012-10-17", "Statement": statements}))
+        self._trust_set_at[name] = time.time()
+
+    def _fleet_session(self, kind):
+        name = self._fleet_role(kind)
+        # IAM changes take a while to apply everywhere; give them about 20 seconds.
+        time.sleep(max(0, self._trust_set_at.pop(name, 0) + 20 - time.time()))
+        arn = f"arn:aws:iam::{self.account}:role/{name}"
+        sts = self._session("admin").client("sts")
+        for attempt in range(24):
+            try:
+                return sts.assume_role(RoleArn=arn, RoleSessionName=f"e2e-{kind}", DurationSeconds=3600)["Credentials"]
+            except ClientError as e:
+                if attempt == 23 or e.response["Error"]["Code"] != "AccessDenied":
+                    raise Failure(f"can't assume {arn}: {e}")
+                time.sleep(5)
+
+    def admin_as(self, kind, *args, rc=0, output="stdout"):
+        """Runs bedrock-admin (without -f) as the fleet role of kind, with its own empty home, so
+        fleet group use saves to the role's own file."""
+        cr = self._fleet_session(kind)
+        env = self._env()
+        for k in [k for k in env if k.startswith("AWS_")]:
+            del env[k]
+        home = self.work / f"home-{kind}"
+        home.mkdir(exist_ok=True)
+        empty = str(self.work / "empty")
+        Path(empty).touch()
+        env.update({"AWS_ACCESS_KEY_ID": cr["AccessKeyId"], "AWS_SECRET_ACCESS_KEY": cr["SecretAccessKey"],
+                    "AWS_SESSION_TOKEN": cr["SessionToken"], "AWS_REGION": self._settings()["REGION"],
+                    "AWS_CONFIG_FILE": empty, "AWS_SHARED_CREDENTIALS_FILE": empty, "HOME": str(home)})
+        env.pop("BEDROCK_ADMIN_CONFIG", None)
+        env.pop("XDG_CONFIG_HOME", None)
+        label = f"bedrock-admin ({kind}) " + " ".join(str(a) for a in args)
+        r = self._exec([str(BIN / "bedrock-admin")] + [str(a) for a in args], env, "", label)
+        self._check_rc(r, rc, label)
+        if output == "result":
+            return r
+        if "--json" in args:
+            try:
+                return json.loads(r.stdout)
+            except ValueError as e:
+                raise Failure(f"not JSON: {e}\n{r.stdout}")
+        return r.stdout
+
+    def read_through_access_point_should_be_denied(self, kind, access_point, key):
+        """The fleet role of kind can't read key through the access point (outside its group)."""
+        cr = self._fleet_session(kind)
+        s3 = boto3.client("s3", region_name=access_point.split(":")[3], aws_access_key_id=cr["AccessKeyId"],
+                          aws_secret_access_key=cr["SecretAccessKey"], aws_session_token=cr["SessionToken"])
+        try:
+            s3.get_object(Bucket=access_point, Key=key)
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "AccessDenied":
+                return
+            raise Failure(f"{key} through {access_point}: {e.response['Error']['Code']}, expected AccessDenied")
+        raise Failure(f"{kind} read {key} through {access_point}")
+
+    def put_other_report(self, other_id):
+        """Copies the run's central report as setup other_id of the same account: a setup outside the
+        group. Returns its key."""
+        r = self.central_report()
+        r["id"] = other_id
+        key = f"{self.account}/{other_id}.json"
+        s3 = self._session("admin").client("s3", region_name=self._settings()["REGION"])
+        s3.put_object(Bucket=self.names()["report_bucket"], Key=key, Body=json.dumps(r).encode(),
+                      ContentType="application/json")
+        return key
+
+    def delete_fleet_roles(self):
+        for kind in ("reader", "setup-admin"):
+            name = self._fleet_role(kind)
+            try:
+                for p in self._iam().list_role_policies(RoleName=name)["PolicyNames"]:
+                    self._iam().delete_role_policy(RoleName=name, PolicyName=p)
+                self._iam().delete_role(RoleName=name)
+                logger.info(f"deleted role {name}", also_console=True)
+            except ClientError as e:
+                if e.response["Error"]["Code"] != "NoSuchEntity":
+                    raise
+
+    def _delete_access_points(self, bucket):
+        """Deletes the access points of the bucket (fleet groups') left by a failed run."""
+        c = self._session("admin").client("s3control", region_name=self._settings()["REGION"])
+        for page in c.get_paginator("list_access_points").paginate(AccountId=self.account, Bucket=bucket):
+            for ap in page.get("AccessPointList", []):
+                c.delete_access_point(AccountId=self.account, Name=ap["Name"])
+                logger.info(f"deleted access point {ap['Name']}", also_console=True)
 
     def lambda_snapshot_should_exist(self, result):
         """The snapshot in the Lambda result was saved where the Lambda's settings say."""
