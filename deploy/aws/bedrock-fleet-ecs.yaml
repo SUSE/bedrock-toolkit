@@ -15,8 +15,25 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      The app's https URL. Leave it empty on the first deploy, then update the stack with the
-      Endpoint output (or your own domain) and register BaseUrl/callback with your IdP.
+      The app's https URL. Leave it empty with DomainName (it becomes https://DomainName). Without
+      either, deploy once, then update the stack with the Endpoint output and register
+      BaseUrl/callback with your IdP.
+  DomainName:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional custom domain, for example fleet.example.com, so the URL is known on the first
+      deploy. Needs CertificateArn.
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: With DomainName, an ACM certificate for it in this region
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional Route 53 hosted zone of DomainName, for an alias record to the load balancer.
+      Without it, point DomainName at the DnsTarget output yourself.
   OidcIssuer:
     Type: String
     Description: The OIDC issuer URL, for example https://login.example.com/realms/acme
@@ -47,14 +64,36 @@ Parameters:
   DatabaseInstanceClass:
     Type: String
     Default: db.t4g.micro
+  DatabaseAuth:
+    Type: String
+    Default: password
+    AllowedValues: [password, iam]
+    Description: >-
+      How the app signs in to the database: a password from Secrets Manager, or IAM tokens (the
+      stack then runs bedrock-fleet db setup-iam once in a task to create the fleet_app user).
   MaxTasks:
     Type: Number
     Default: 2
     MinValue: 1
 
+Rules:
+  DomainNeedsCertificate:
+    RuleCondition: !Not [!Equals [!Ref DomainName, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref CertificateArn, ""]]
+        AssertDescription: DomainName needs CertificateArn, an ACM certificate for it in this region
+  ZoneNeedsDomain:
+    RuleCondition: !Not [!Equals [!Ref HostedZoneId, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref DomainName, ""]]
+        AssertDescription: HostedZoneId needs DomainName
+
 Conditions:
   HasBaseUrl: !Not [!Equals [!Ref BaseUrl, ""]]
   HasClientSecret: !Not [!Equals [!Ref OidcClientSecretArn, ""]]
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
+  UseIAM: !Equals [!Ref DatabaseAuth, iam]
 
 Resources:
   # Least privilege: read the bucket, and receive and delete its events. No writes.
@@ -88,6 +127,16 @@ Resources:
               - Effect: Allow
                 Action: sqs:ListQueues
                 Resource: "*"
+        - !If
+          - UseIAM
+          - PolicyName: connect-to-database
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: rds-db:connect
+                  Resource: !Sub arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${Database.DbiResourceId}/fleet_app
+          - !Ref AWS::NoValue
 
   ExecutionRole:
     Type: AWS::IAM::Role
@@ -185,6 +234,138 @@ Resources:
       BackupRetentionPeriod: 7
       DeletionProtection: true
       AutoMinorVersionUpgrade: true
+      EnableIAMDatabaseAuthentication: !If [UseIAM, true, false]
+
+  # IAM authentication: run "bedrock-fleet db setup-iam" once, as the master user, in a task in
+  # the tasks' subnets, before the service starts. It creates the tables and the fleet_app user.
+  SetupCluster:
+    Type: AWS::ECS::Cluster
+    Condition: UseIAM
+
+  SetupLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: UseIAM
+    Properties:
+      RetentionInDays: 30
+
+  SetupTask:
+    Type: AWS::ECS::TaskDefinition
+    Condition: UseIAM
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: setup
+          Image: !Ref Image
+          Command: [db, setup-iam, --user, fleet_app]
+          Environment:
+            - Name: BEDROCK_FLEET_DATABASE_URL
+              Value: !Sub postgres://fleet@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
+          Secrets:
+            - {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref SetupLogs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: setup
+
+  SetupFunctionRole:
+    Type: AWS::IAM::Role
+    Condition: UseIAM
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: run-setup-task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Ref SetupTask
+                Condition:
+                  ArnEquals: {ecs:cluster: !GetAtt SetupCluster.Arn}
+              - Effect: Allow
+                Action: ecs:DescribeTasks
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${SetupCluster}/*
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt ExecutionRole.Arn
+                Condition:
+                  StringEquals: {iam:PassedToService: ecs-tasks.amazonaws.com}
+              - Effect: Allow
+                Action: ec2:DescribeSubnets
+                Resource: "*"
+
+  SetupFunction:
+    Type: AWS::Lambda::Function
+    Condition: UseIAM
+    Properties:
+      Description: bedrock-fleet, runs db setup-iam in a task and waits for it
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 900
+      Role: !GetAtt SetupFunctionRole.Arn
+      Code:
+        ZipFile: |
+          import time
+          import boto3
+          import cfnresponse
+
+          ecs = boto3.client("ecs")
+          ec2 = boto3.client("ec2")
+
+          def handler(event, context):
+              p = event["ResourceProperties"]
+              try:
+                  if event["RequestType"] != "Delete":
+                      run(p, context)
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, {"User": p["User"]}, p["User"])
+              except Exception as e:
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, event.get("PhysicalResourceId", p["User"]), reason=str(e)[:900])
+
+          def run(p, context):
+              subnets = p["Subnets"]
+              # Like Express Mode: a public IP in public subnets, to pull the image.
+              public = any(s.get("MapPublicIpOnLaunch") for s in ec2.describe_subnets(SubnetIds=subnets)["Subnets"])
+              out = ecs.run_task(cluster=p["Cluster"], taskDefinition=p["TaskDefinition"], launchType="FARGATE", count=1,
+                                 networkConfiguration={"awsvpcConfiguration": {"subnets": subnets, "securityGroups": [p["SecurityGroup"]],
+                                                                               "assignPublicIp": "ENABLED" if public else "DISABLED"}})
+              if out.get("failures"):
+                  raise Exception("can't start the setup task: %s" % out["failures"])
+              arn = out["tasks"][0]["taskArn"]
+              while True:
+                  time.sleep(10)
+                  task = ecs.describe_tasks(cluster=p["Cluster"], tasks=[arn])["tasks"][0]
+                  if task["lastStatus"] == "STOPPED":
+                      break
+                  if context.get_remaining_time_in_millis() < 30000:
+                      raise Exception("the setup task %s is still running" % arn)
+              code = task["containers"][0].get("exitCode")
+              if code != 0:
+                  raise Exception("db setup-iam failed (exit code %s, %s): see the log group %s" % (code, task.get("stoppedReason", ""), p["LogGroup"]))
+
+  DatabaseSetup:
+    Type: Custom::BedrockFleetDatabaseSetup
+    Condition: UseIAM
+    Properties:
+      ServiceToken: !GetAtt SetupFunction.Arn
+      User: fleet_app
+      Cluster: !Ref SetupCluster
+      TaskDefinition: !Ref SetupTask
+      Subnets: !Ref ServiceSubnetIds
+      SecurityGroup: !Ref TaskSecurityGroup
+      LogGroup: !Ref SetupLogs
 
   Service:
     Type: AWS::ECS::ExpressGatewayService
@@ -208,28 +389,148 @@ Resources:
         Command: [serve]
         Environment:
           # Until BaseUrl is set, sign-in fails at the IdP; the app and its ingest still run.
-          - {Name: BEDROCK_FLEET_BASE_URL, Value: !If [HasBaseUrl, !Ref BaseUrl, "https://set-base-url.invalid"]}
+          - Name: BEDROCK_FLEET_BASE_URL
+            Value: !If [HasBaseUrl, !Ref BaseUrl, !If [HasDomain, !Sub "https://${DomainName}", "https://set-base-url.invalid"]]
           - {Name: BEDROCK_FLEET_BUCKET, Value: !Ref Bucket}
           - {Name: BEDROCK_FLEET_REGION, Value: !Ref AWS::Region}
+          # With IAM, the user comes from DatabaseSetup, so the service starts after it.
           - Name: BEDROCK_FLEET_DATABASE_URL
-            Value: !Sub postgres://fleet@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
+            Value: !Sub
+              - postgres://${User}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
+              - User: !If [UseIAM, !GetAtt DatabaseSetup.User, fleet]
+          - !If [UseIAM, {Name: BEDROCK_FLEET_DATABASE_IAM_AUTH, Value: "true"}, !Ref AWS::NoValue]
           - {Name: BEDROCK_FLEET_OIDC_ISSUER, Value: !Ref OidcIssuer}
           - {Name: BEDROCK_FLEET_OIDC_CLIENT_ID, Value: !Ref OidcClientId}
           - {Name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, Value: !Ref OidcGroupsClaim}
           - {Name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, Value: !Ref GlobalIdPGroups}
           - {Name: BEDROCK_FLEET_ACCOUNT_NAMES, Value: !Ref AccountNames}
-        Secrets: !If
-          - HasClientSecret
-          - - {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}
-            - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
-            - {Name: BEDROCK_FLEET_OIDC_CLIENT_SECRET, ValueFrom: !Ref OidcClientSecretArn}
-          - - {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}
-            - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
+        Secrets:
+          - !If [UseIAM, !Ref AWS::NoValue, {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}]
+          - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
+          - !If [HasClientSecret, {Name: BEDROCK_FLEET_OIDC_CLIENT_SECRET, ValueFrom: !Ref OidcClientSecretArn}, !Ref AWS::NoValue]
+
+  # A custom domain: its certificate on Express Mode's HTTPS listener, and its name as a host of
+  # the service's listener rule (Express Mode owns the rule; a custom resource adds the host).
+  DomainCertificate:
+    Type: AWS::ElasticLoadBalancingV2::ListenerCertificate
+    Condition: HasDomain
+    Properties:
+      ListenerArn: !GetAtt Service.ECSManagedResourceArns.IngressPath.ListenerArn
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+
+  DomainFunctionRole:
+    Type: AWS::IAM::Role
+    Condition: HasDomain
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: add-host
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: elasticloadbalancing:ModifyRule
+                Resource: !GetAtt Service.ECSManagedResourceArns.IngressPath.ListenerRuleArn
+              - Effect: Allow
+                Action: [elasticloadbalancing:DescribeRules, elasticloadbalancing:DescribeLoadBalancers]
+                Resource: "*"
+
+  DomainFunction:
+    Type: AWS::Lambda::Function
+    Condition: HasDomain
+    Properties:
+      Description: bedrock-fleet, adds the custom domain to the Express Mode listener rule
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 60
+      Role: !GetAtt DomainFunctionRole.Arn
+      Code:
+        ZipFile: |
+          import boto3
+          import cfnresponse
+
+          elb = boto3.client("elbv2")
+
+          def handler(event, context):
+              p = event["ResourceProperties"]
+              old = event.get("OldResourceProperties", {})
+              data = {}
+              try:
+                  if event["RequestType"] == "Delete":
+                      edit(p["RuleArn"], remove=p["DomainName"])
+                  else:
+                      if old and (old["DomainName"] != p["DomainName"] or old["RuleArn"] != p["RuleArn"]):
+                          edit(old["RuleArn"], remove=old["DomainName"])
+                      edit(p["RuleArn"], add=p["DomainName"])
+                      lb = elb.describe_load_balancers(LoadBalancerArns=[p["LoadBalancerArn"]])["LoadBalancers"][0]
+                      data = {"DNSName": lb["DNSName"], "CanonicalHostedZoneID": lb["CanonicalHostedZoneId"]}
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, data, p["DomainName"])
+              except Exception as e:
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, event.get("PhysicalResourceId", p["DomainName"]), reason=str(e)[:900])
+
+          def edit(rule, add=None, remove=None):
+              try:
+                  r = elb.describe_rules(RuleArns=[rule])["Rules"][0]
+              except elb.exceptions.RuleNotFoundException:
+                  if remove:
+                      return
+                  raise
+              conds, changed = [], False
+              for c in r["Conditions"]:
+                  c = dict(c)
+                  if any(k.endswith("Config") for k in c):
+                      c.pop("Values", None)  # ModifyRule takes the values or the config, not both
+                  if c["Field"] == "host-header":
+                      values = c["HostHeaderConfig"]["Values"]
+                      keep = [v for v in values if not remove or v.lower() != remove.lower()]
+                      if add and add.lower() not in [v.lower() for v in keep]:
+                          keep.append(add)
+                      changed = keep != values
+                      c["HostHeaderConfig"] = {"Values": keep}
+                  conds.append(c)
+              # A rule without a host condition already matches every name.
+              if changed:
+                  elb.modify_rule(RuleArn=rule, Conditions=conds)
+
+  DomainHost:
+    Type: Custom::BedrockFleetDomain
+    Condition: HasDomain
+    DependsOn: DomainCertificate
+    Properties:
+      ServiceToken: !GetAtt DomainFunction.Arn
+      DomainName: !Ref DomainName
+      RuleArn: !GetAtt Service.ECSManagedResourceArns.IngressPath.ListenerRuleArn
+      LoadBalancerArn: !GetAtt Service.ECSManagedResourceArns.IngressPath.LoadBalancerArn
+      # Run again on each deploy, in case Express Mode rewrote the rule.
+      Image: !Ref Image
+
+  DomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt DomainHost.DNSName
+        HostedZoneId: !GetAtt DomainHost.CanonicalHostedZoneID
 
 Outputs:
   Endpoint:
     Description: The app's URL. Set BaseUrl to it (or to your domain) and register <BaseUrl>/callback with your IdP.
     Value: !GetAtt Service.Endpoint
+  DnsTarget:
+    Condition: HasDomain
+    Description: Point DomainName at this name (an alias or CNAME), unless HostedZoneId did it
+    Value: !GetAtt DomainHost.DNSName
   TaskRoleArn:
     Description: The app's identity; it may only read the bucket and receive its events
     Value: !GetAtt TaskRole.Arn

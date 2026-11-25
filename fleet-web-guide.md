@@ -120,10 +120,21 @@ $ aws cloudformation deploy --stack-name bedrock-fleet --template-file deploy/aw
 $ aws cloudformation describe-stacks --stack-name bedrock-fleet --query 'Stacks[0].Outputs'
 ```
 
-The service's URL is known only once it exists: deploy again with `BaseUrl=https://<Endpoint>` (or
-your own domain), and register `<BaseUrl>/callback` with your IdP. For a confidential client, put
-its secret in Secrets Manager and pass `OidcClientSecretArn`. `AccountNames` sets the account
-names. The database has deletion protection and is snapshotted when the stack deletes it.
+Without a domain, the service's URL is known only once it exists: deploy again with
+`BaseUrl=https://<Endpoint>`, and register `<BaseUrl>/callback` with your IdP. With your own
+domain, the URL is known up front: add `DomainName=fleet.example.com` and `CertificateArn=` an ACM
+certificate for it in the region, and register `https://fleet.example.com/callback`. The stack adds
+the certificate to the Express Mode listener and the name to the service's listener rule, and, with
+`HostedZoneId`, an alias record in that Route 53 zone; otherwise point the name at the `DnsTarget`
+output. Express Mode owns that rule; the stack adds the name again on each deploy, but an Express
+Mode change made outside the stack can drop it.
+
+For a confidential client, put its secret in Secrets Manager and pass `OidcClientSecretArn`.
+`AccountNames` sets the account names. `DatabaseAuth=iam` signs the app in to the database with
+IAM tokens instead of a password: the stack turns on IAM authentication, runs `bedrock-fleet db
+setup-iam` once in a task (its log group is in the stack), and gives the task role
+`rds-db:connect` on the `fleet_app` user only. The database has deletion protection and is
+snapshotted when the stack deletes it.
 
 ### On Kubernetes: Helm
 
@@ -141,7 +152,9 @@ $ helm install fleet deploy/helm/bedrock-fleet \
 ```
 
 On EKS, give the service account the policy with IRSA (`serviceAccount.annotations`) or EKS Pod
-Identity. Account names go in `config.accountNames` (quote the IDs in a values file).
+Identity. Account names go in `config.accountNames` (quote the IDs in a values file). For
+[IAM database authentication](#iam-database-authentication), set `config.databaseIAMAuth=true` and
+a `database-url` without a password.
 `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
 [`values.yaml`](deploy/helm/bedrock-fleet/values.yaml) for the rest.
 

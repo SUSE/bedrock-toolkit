@@ -815,7 +815,13 @@ admin makes a group of its account.
   running tasks) and the least-privilege task role (App Runner is closed to new customers from
   2026-04-30); `helm/bedrock-fleet`, with probes, an Ingress, an IRSA-ready service account,
   secrets from an existing Secret and an optional throwaway PostgreSQL. Express Mode assigns the
-  URL, so the first deploy runs with a placeholder base URL until the stack is updated with it.
+  URL, so the first deploy runs with a placeholder base URL until the stack is updated with it,
+  unless a custom domain is given: then the stack adds its ACM certificate to the Express Mode
+  listener (`AWS::ElasticLoadBalancingV2::ListenerCertificate`), a custom resource adds the name to
+  the host condition of the Express-managed listener rule (rather than a rule of its own, which
+  Express Mode's deployments wouldn't move between target groups), and an optional Route 53 alias
+  points at the load balancer. `DatabaseAuth=iam` runs `db setup-iam` in a one-off Fargate task
+  from a custom resource before the service starts.
 - **Database IAM authentication** (`BEDROCK_FLEET_DATABASE_IAM_AUTH`): on RDS or Aurora the app
   makes a 15-minute IAM token for each new connection (pgx `BeforeConnect`, signed in the
   database's region with the app's credentials), so no password is stored. `bedrock-fleet db
