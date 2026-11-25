@@ -173,7 +173,19 @@ func (d DayReport) Write(w io.Writer, s Sections) {
 	if untracked {
 		head = append(head, "UNTRACKED")
 	}
-	rows := [][]string{append(head, "TOTAL")}
+	head = append(head, "TOTAL")
+	cmp := s.CompareDays
+	var cum float64
+	var cmpCum []float64
+	if cmp != nil {
+		head = append(head, "CUMULATIVE", cmp.Month)
+		c := 0.0
+		for _, r := range cmp.Days {
+			c += total(r)
+			cmpCum = append(cmpCum, round2(c))
+		}
+	}
+	rows := [][]string{head}
 	bars := []string{""}
 	for _, r := range d.Days {
 		date := r.Date
@@ -187,7 +199,16 @@ func (d DayReport) Write(w io.Writer, s Sections) {
 		if untracked {
 			cols = append(cols, fmt.Sprintf("%.2f", r.UntrackedUSD))
 		}
-		rows = append(rows, append(cols, fmt.Sprintf("%.2f", total(r))))
+		cols = append(cols, fmt.Sprintf("%.2f", total(r)))
+		if cmp != nil {
+			cum += total(r)
+			was := "-"
+			if i := dayIndex(r.Date); i < len(cmpCum) {
+				was = fmt.Sprintf("%.2f", cmpCum[i])
+			}
+			cols = append(cols, fmt.Sprintf("%.2f", round2(cum)), was)
+		}
+		rows = append(rows, cols)
 		bars = append(bars, Bar(total(r), top, 20))
 	}
 	cols := []string{"Total"}
@@ -200,7 +221,15 @@ func (d DayReport) Write(w io.Writer, s Sections) {
 		cols = append(cols, fmt.Sprintf("%.2f", d.UntrackedUSD))
 		t += d.UntrackedUSD
 	}
-	rows = append(rows, append(cols, fmt.Sprintf("%.2f", round2(t))))
+	cols = append(cols, fmt.Sprintf("%.2f", round2(t)))
+	if cmp != nil {
+		last := "-"
+		if len(cmpCum) > 0 {
+			last = fmt.Sprintf("%.2f", cmpCum[len(cmpCum)-1])
+		}
+		cols = append(cols, "", last)
+	}
+	rows = append(rows, cols)
 	bars = append(bars, "")
 	fmt.Fprintln(w)
 	WriteTable(w, rows, bars)
@@ -212,6 +241,9 @@ func (d DayReport) Write(w io.Writer, s Sections) {
 	}
 	if partial {
 		fmt.Fprintln(w, "*: still growing; billing lags up to ~16 h")
+	}
+	if cmp != nil {
+		fmt.Fprintf(w, "CUMULATIVE: this month so far; %s: that month's cumulative spend on the same day of the month.\n", cmp.Month)
 	}
 	if len(d.ProductFilter) > 0 {
 		fmt.Fprintln(w, "Untracked spend has no product; run without --product to see it.")
@@ -257,4 +289,13 @@ func WriteTable(w io.Writer, rows [][]string, bars []string) {
 		}
 		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
 	}
+}
+
+// dayIndex is the 0-based day of the month of a YYYY-MM-DD date.
+func dayIndex(date string) int {
+	t, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return 0
+	}
+	return t.Day() - 1
 }

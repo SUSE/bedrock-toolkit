@@ -77,3 +77,15 @@ func TestBar(t *testing.T) {
 		}
 	}
 }
+
+func TestDailyCompare(t *testing.T) {
+	d := DayReport{Month: "2026-10", Through: "2026-10-02", Days: []DayRow{{Date: "2026-10-01", TrackedUSD: 1}, {Date: "2026-10-02", TrackedUSD: 2}}}
+	was := DayReport{Month: "2026-09", Days: []DayRow{{Date: "2026-09-01", TrackedUSD: 4}, {Date: "2026-09-02", TrackedUSD: 1}, {Date: "2026-09-03", TrackedUSD: 5}}}
+	var out bytes.Buffer
+	d.Write(&out, Sections{Tracked: true, CompareDays: &was})
+	for _, s := range []string{"CUMULATIVE", "2026-09", "3.00", "5.00", "10.00"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("missing %q in\n%s", s, out.String())
+		}
+	}
+}

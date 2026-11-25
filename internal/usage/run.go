@@ -18,6 +18,8 @@ type DailyRun struct {
 	// PutFleet writes the fleet usage to the central bucket; nil with central reporting off.
 	PutFleet func(ctx context.Context, month string, v FleetUsage) error
 	Now      time.Time
+	// Lines, if set, gets each month's lines after the files are written.
+	Lines func(month string, lines []Line)
 }
 
 // DailyMonths are the months a daily run at now writes.
@@ -52,6 +54,9 @@ func (d DailyRun) Run(ctx context.Context, log func(string, ...any)) error {
 			written++
 		}
 		log("%s: %d export files, %d lines, %d usage files", month, files, len(lines), written)
+		if d.Lines != nil {
+			d.Lines(month, lines)
+		}
 		if d.PutFleet != nil {
 			if err := d.PutFleet(ctx, month, BuildFleetUsage(d.Account, d.ID, month, lines, d.Users, d.Now)); err != nil {
 				errs = append(errs, fmt.Errorf("writing the fleet usage of %s: %w", month, err))

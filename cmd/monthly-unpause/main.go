@@ -99,15 +99,22 @@ func daily(ctx context.Context) error {
 		Source:   &usage.S3Source{S3: s3c, Bucket: bucket, Prefix: prefix},
 		PutUsage: func(ctx context.Context, key string, v any) error { return putJSON(ctx, s3c, bucket, key, v) }}
 	var central *s3.Client
+	var regions map[string][]string
 	if setup != nil {
 		central = centralClient(cfg, setup.BucketRegion)
+		month := run.Now.UTC().Format("2006-01")
+		run.Lines = func(m string, lines []usage.Line) {
+			if m == month {
+				regions = usage.UserRegions(setupID, lines, us)
+			}
+		}
 		run.PutFleet = func(ctx context.Context, month string, v usage.FleetUsage) error {
 			return putJSON(ctx, central, setup.Bucket, fleet.UsageKey(m.Account, setupID, month), v)
 		}
 	}
 	err = run.Run(ctx, func(f string, a ...any) { log.Printf(f, a...) })
 	if setup != nil {
-		err = errors.Join(err, report(ctx, m, cfg, central, *setup))
+		err = errors.Join(err, report(ctx, m, cfg, central, *setup, regions))
 	}
 	return err
 }
@@ -119,11 +126,14 @@ func centralClient(cfg aws.Config, region string) *s3.Client {
 	})
 }
 
-func report(ctx context.Context, m *pause.Manager, cfg aws.Config, s3c *s3.Client, s fleet.Setup) error {
+// report sends the setup's report; regions is each user's regions called from this month (by
+// lower-case email), from the cost export.
+func report(ctx context.Context, m *pause.Manager, cfg aws.Config, s3c *s3.Client, s fleet.Setup, regions map[string][]string) error {
 	us, err := fleet.Collect(ctx, m, iam.NewFromConfig(cfg))
 	if err != nil {
 		return err
 	}
+	fleet.SetRegions(us, regions)
 	r := fleet.Build(s, m.Account, fleet.StatusActive, fleet.SourceLambda, us, time.Now())
 	if err := fleet.Send(ctx, s3c, s.Bucket, r); err != nil {
 		return err

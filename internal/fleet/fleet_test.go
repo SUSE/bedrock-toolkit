@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +53,16 @@ func TestBuild(t *testing.T) {
 		t.Fatalf("report without include_emails has an email: %s", b)
 	}
 	s.IncludeEmails = true
-	r = Build(s, "123456789012", StatusActive, SourceLambda, users(), now)
-	if len(r.People) != 4 || r.People[1] != (Person{Email: "b@x.com", Kind: KindIAMUser, Paused: true}) || !*r.IncludeEmails {
+	us := users()
+	us[1].LimitUSD = 6
+	SetRegions(us, map[string][]string{"b@x.com": {"eu-central-1", "us-west-2"}})
+	r = Build(s, "123456789012", StatusActive, SourceLambda, us, now)
+	want := Person{Email: "b@x.com", Kind: KindIAMUser, Paused: true, SpendUSD: 5, LimitUSD: 6, Regions: []string{"eu-central-1", "us-west-2"}}
+	if len(r.People) != 4 || !reflect.DeepEqual(r.People[1], want) || !*r.IncludeEmails || r.People[0].Regions != nil {
 		t.Fatalf("%+v", r.People)
+	}
+	if r.Users.NearLimit != 1 {
+		t.Fatalf("near limit: %+v", r.Users)
 	}
 }
 

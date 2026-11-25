@@ -43,6 +43,24 @@ type User struct {
 	State    pause.State `json:"state"`
 	LimitUSD float64     `json:"limit_usd"`
 	SpendUSD float64     `json:"spend_usd"`
+	// Regions is where the user called models from this month (billing), the most spend first;
+	// only the daily Lambda knows it.
+	Regions []string `json:"regions,omitempty"`
+}
+
+// SetRegions sets each user's Regions from regions, keyed by lower-case email.
+func SetRegions(us []User, regions map[string][]string) {
+	for i := range us {
+		us[i].Regions = regions[strings.ToLower(us[i].Email)]
+	}
+}
+
+// NearLimitPercent is the share of the limit from which a user is near it.
+const NearLimitPercent = 80
+
+// NearLimit reports whether the user spent at least NearLimitPercent of their limit.
+func (u User) NearLimit() bool {
+	return u.LimitUSD > 0 && u.SpendUSD >= u.LimitUSD*NearLimitPercent/100
 }
 
 // SetUp reports whether the user's personal role has been used: bedrock setup uses it, so a used
@@ -141,6 +159,9 @@ type Counts struct {
 	SetUp     int `json:"set_up"`
 	Paused    int `json:"paused"`
 	IAMUsers  int `json:"iam_users"`
+	// NearLimit is the users who spent at least NearLimitPercent of their limit; missing in reports
+	// from versions before it was added.
+	NearLimit int `json:"near_limit,omitempty"`
 }
 
 // Count sums users up.
@@ -155,6 +176,9 @@ func Count(us []User) Counts {
 		}
 		if u.Kind == KindIAMUser {
 			c.IAMUsers++
+		}
+		if u.NearLimit() {
+			c.NearLimit++
 		}
 	}
 	return c
@@ -223,6 +247,11 @@ type Person struct {
 	Product string `json:"product,omitempty"`
 	SetUp   bool   `json:"set_up"`
 	Paused  bool   `json:"paused"`
+	// SpendUSD and LimitUSD are this month's budget spend and limit; Regions as in User. Missing in
+	// reports from versions before they were added.
+	SpendUSD float64  `json:"spend_usd,omitempty"`
+	LimitUSD float64  `json:"limit_usd,omitempty"`
+	Regions  []string `json:"regions,omitempty"`
 }
 
 // Report is what a setup sends to the central bucket.
@@ -306,7 +335,8 @@ func Build(s Setup, account, status, source string, us []User, now time.Time) Re
 			if p == "" {
 				p = s.Product
 			}
-			r.People = append(r.People, Person{Email: u.Email, Kind: u.Kind, Product: p, SetUp: u.SetUp(), Paused: u.Paused()})
+			r.People = append(r.People, Person{Email: u.Email, Kind: u.Kind, Product: p, SetUp: u.SetUp(), Paused: u.Paused(),
+				SpendUSD: cents(u.SpendUSD), LimitUSD: u.LimitUSD, Regions: u.Regions})
 		}
 	}
 	r.SpendUSD = cents(r.SpendUSD)

@@ -63,6 +63,7 @@ func (r MonthReport) Filter(ps Products) MonthReport {
 	}
 	r.Users, r.TrackedUSD = users, round2(r.TrackedUSD)
 	r.Products = byProduct(users)
+	r.Regions, r.Models = byKey(users, func(u UserRow) []Amount { return u.Regions }), byKey(users, func(u UserRow) []Amount { return u.Models })
 	r.Untracked, r.UntrackedUSD, r.OtherIDsUSD = []Caller{}, 0, 0
 	r.ActiveUsers = activeUsers(users)
 	return r

@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -47,8 +48,8 @@ func TestFleetUsage(t *testing.T) {
 		{Email: "c@x.test", Role: "bedrock-user-p-c"},
 	}
 	lines := []Line{
-		{Principal: sts("bedrock-user-p-a", "a@x.test"), Owner: "a@x.test", Cost: 2, Start: at(1, 3)},
-		{Principal: sts("bedrock-user-p-b", "b@x.test"), Owner: "b@x.test", Cost: 1, Start: at(2, 3)},
+		{Principal: sts("bedrock-user-p-a", "a@x.test"), Owner: "a@x.test", Cost: 2, Start: at(1, 3), Region: "us-west-2", Model: sonnet},
+		{Principal: sts("bedrock-user-p-b", "b@x.test"), Owner: "b@x.test", Cost: 1, Start: at(2, 3), Model: haiku},
 		{Principal: sts("bedrock-user-p-c", "c@x.test"), Owner: "c@x.test", Cost: 0.004, Start: at(2, 3)},
 		{Principal: "arn:aws:iam::111122223333:user/ci", Cost: 6, Start: at(2, 5)},
 	}
@@ -63,11 +64,37 @@ func TestFleetUsage(t *testing.T) {
 	if web.Onboarded != 2 || web.ActiveUsers != 2 || web.TrackedUSD != 3 {
 		t.Errorf("web %+v", web)
 	}
+	// b's export row has no region: it counts as unknown.
+	if want := []FleetSlice{{"us-west-2", 1, 2}, {UnknownRegion, 1, 1}}; !reflect.DeepEqual(web.Regions, want) {
+		t.Errorf("web regions %+v", web.Regions)
+	}
+	if want := []FleetSlice{{sonnet, 1, 2}, {haiku, 1, 1}}; !reflect.DeepEqual(web.Models, want) {
+		t.Errorf("web models %+v", web.Models)
+	}
+	if none.Regions != nil || none.Models != nil {
+		t.Errorf("none splits %+v", none)
+	}
 	d2 := f.Days[1]
-	if d2.ActiveUsers != 1 || d2.TrackedUSD != 1 || len(d2.Products) != 2 || d2.Products[1] != (FleetProduct{Product: "web", ActiveUsers: 1, TrackedUSD: 1}) {
+	want := FleetProduct{Product: "web", ActiveUsers: 1, TrackedUSD: 1,
+		Regions: []FleetSlice{{UnknownRegion, 1, 1}}, Models: []FleetSlice{{haiku, 1, 1}}}
+	if d2.ActiveUsers != 1 || d2.TrackedUSD != 1 || len(d2.Products) != 2 || !reflect.DeepEqual(d2.Products[1], want) {
 		t.Errorf("day 2 %+v", d2)
 	}
 	if len(f.Days[2].Products) != 0 {
 		t.Errorf("day 3 %+v", f.Days[2])
+	}
+}
+
+func TestUserRegions(t *testing.T) {
+	us := []User{{Email: "A@x.test", Role: "bedrock-user-p-a"}, {Email: "b@x.test", Role: "bedrock-user-p-b"}}
+	lines := []Line{
+		{Principal: sts("bedrock-user-p-a", "A@x.test"), Owner: "A@x.test", Cost: 1, Region: "eu-central-1"},
+		{Principal: sts("bedrock-user-p-a", "A@x.test"), Owner: "A@x.test", Cost: 3, Region: "us-west-2"},
+		{Principal: sts("bedrock-user-p-a", "A@x.test"), Owner: "A@x.test", Cost: 0.001, Region: "ap-south-1"},
+		{Principal: sts("bedrock-user-p-b", "b@x.test"), Owner: "b@x.test", Cost: 0.002},
+	}
+	got := UserRegions("p", lines, us)
+	if want := map[string][]string{"a@x.test": {"us-west-2", "eu-central-1"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%v", got)
 	}
 }

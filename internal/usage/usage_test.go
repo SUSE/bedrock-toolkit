@@ -7,6 +7,8 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +193,46 @@ func TestReadFixture(t *testing.T) {
 	}
 	if lines[6].Owner != "" {
 		t.Fatalf("no owner tag: %+v", lines[6])
+	}
+	// No product_region_code column in the fixture: product['region'] instead.
+	if l.Region != "us-east-1" {
+		t.Fatalf("region %q", l.Region)
+	}
+}
+
+// regionRow is a fixture row of an export with product_region_code.
+type regionRow struct {
+	fixtureRow
+	RegionCode string `parquet:"product_region_code,optional"`
+}
+
+func TestReadRegionCode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data", "BILLING_PERIOD=2026-10")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := row(sts("bedrock-user-usage-a", "usage-a@example.test"), "usage-a@example.test", 1, "2026-10-01 09", sonnet)
+	b := a
+	b.Product = map[string]string{"product_name": sonnet}
+	rows := []regionRow{{a, "eu-central-1"}, {a, ""}, {b, ""}}
+	var buf bytes.Buffer
+	w := parquet.NewGenericWriter[regionRow](&buf)
+	if _, err := w.Write(rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "part-0.parquet"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lines := readAll(t, DirSource{Dir: filepath.Dir(filepath.Dir(dir))}, "2026-10")
+	got := []string{}
+	for _, l := range lines {
+		got = append(got, RegionOf(l))
+	}
+	if want := []string{"eu-central-1", "us-east-1", UnknownRegion}; !slices.Equal(got, want) {
+		t.Fatalf("%v", got)
 	}
 }
 
@@ -479,5 +521,58 @@ func TestByProduct(t *testing.T) {
 	if len(m.Products) != 3 || m.Products[2].Who != "web" || m.Products[2].ByMonth["2026-09"] != 1 || m.Products[2].TotalUSD != 4 ||
 		!strings.Contains(out.String(), "PRODUCTS") {
 		t.Fatalf("%+v\n%s", m.Products, out.String())
+	}
+}
+
+func TestByRegionAndModel(t *testing.T) {
+	us := []User{
+		{Email: "a@x.test", Product: "web", LimitUSD: 10},
+		{Email: "b@x.test", Product: "data", LimitUSD: 20},
+	}
+	lines := []Line{
+		{Principal: sts("bedrock-user-p-a", "a@x.test"), Owner: "a@x.test", Cost: 1, Region: "us-west-2", Model: sonnet},
+		{Principal: sts("bedrock-user-p-a", "a@x.test"), Owner: "a@x.test", Cost: 2, Region: "eu-central-1", Model: haiku},
+		{Principal: sts("bedrock-user-p-b", "b@x.test"), Owner: "b@x.test", Cost: 4, Model: sonnet},
+	}
+	now := time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC)
+	r := Summarize("2026-10", "p", lines, us, now)
+	if want := []KeyRow{{UnknownRegion, 1, 4}, {"eu-central-1", 1, 2}, {"us-west-2", 1, 1}}; !reflect.DeepEqual(r.Regions, want) {
+		t.Errorf("regions %+v", r.Regions)
+	}
+	if want := []KeyRow{{sonnet, 2, 5}, {haiku, 1, 2}}; !reflect.DeepEqual(r.Models, want) {
+		t.Errorf("models %+v", r.Models)
+	}
+	// --product recomputes the splits from the users kept.
+	web := r.Filter([]string{"web"})
+	if want := []KeyRow{{"eu-central-1", 1, 2}, {"us-west-2", 1, 1}}; !reflect.DeepEqual(web.Regions, want) {
+		t.Errorf("web regions %+v", web.Regions)
+	}
+
+	prev := Summarize("2026-09", "p", lines[:1], us, now)
+	var out bytes.Buffer
+	r.Write(&out, Sections{Tracked: true, By: "region", Compare: &prev})
+	for _, s := range []string{"CALLED FROM REGION", "2026-09", "CHANGE", "us-west-2", "eu-central-1", "new", "+600.0%", "Called from region"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("missing %q in\n%s", s, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "a@x.test") {
+		t.Errorf("--by region lists users:\n%s", out.String())
+	}
+	out.Reset()
+	Combine([]MonthReport{prev, r}).Write(&out, Sections{Tracked: true, By: "model"})
+	if !strings.Contains(out.String(), "MODELS") || !strings.Contains(out.String(), haiku) {
+		t.Errorf("months by model:\n%s", out.String())
+	}
+}
+
+func TestChangeText(t *testing.T) {
+	for _, c := range []struct {
+		now, was float64
+		want     string
+	}{{12, 10, "+20.0%"}, {9, 10, "-10.0%"}, {3, 0, "new"}, {0, 0, "-"}, {0, 4, "-100.0%"}} {
+		if got := ChangeText(c.now, c.was); got != c.want {
+			t.Errorf("%v/%v: %q", c.now, c.was, got)
+		}
 	}
 }

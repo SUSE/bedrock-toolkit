@@ -27,6 +27,10 @@ type Line struct {
 	Cost      float64
 	Start     time.Time
 	Model     string // product['product_name'], else line_item_usage_type, else the product code
+	// Region is the region the call was made from, as billed: product_region_code, else
+	// product['region']; "" when the export has neither. With cross-region inference the model may
+	// run elsewhere; only CloudTrail tells where.
+	Region string
 }
 
 // WebSearchLabel names AgentCore rows: bedrock-admin uses AgentCore only for the web search gateway.
@@ -40,6 +44,7 @@ const (
 	colCode      = "line_item_product_code"
 	colTags      = "tags"
 	colProduct   = "product"
+	colRegion    = "product_region_code"
 	ownerTag     = "iamPrincipal/owner"
 )
 
@@ -208,6 +213,7 @@ func ReadFile(r io.ReaderAt, size int64, fn func(Line)) error {
 	code, hasCode := schema.Lookup(colCode)
 	tagK, tagV, hasTags := mapLeaves(schema, colTags)
 	prodK, prodV, hasProduct := mapLeaves(schema, colProduct)
+	region, hasRegion := schema.Lookup(colRegion)
 	startConv := timeConverter(start)
 
 	for _, rg := range f.RowGroups() {
@@ -238,7 +244,12 @@ func ReadFile(r io.ReaderAt, size int64, fn func(Line)) error {
 		if err != nil {
 			return err
 		}
-		var ut, pc, tk, tv, pk, pv [][]parquet.Value
+		var ut, pc, tk, tv, pk, pv, rc [][]parquet.Value
+		if hasRegion {
+			if rc, err = read(region); err != nil {
+				return err
+			}
+		}
 		if hasUsageType {
 			if ut, err = read(usageType); err != nil {
 				return err
@@ -274,8 +285,14 @@ func ReadFile(r io.ReaderAt, size int64, fn func(Line)) error {
 			if hasTags {
 				l.Owner = lookup(tk[i], tv[i], tagK, tagV, ownerTag)
 			}
+			if hasRegion {
+				l.Region = str(rc[i][0], region)
+			}
 			if hasProduct {
 				l.Model = lookup(pk[i], pv[i], prodK, prodV, "product_name")
+				if l.Region == "" {
+					l.Region = lookup(pk[i], pv[i], prodK, prodV, "region")
+				}
 			}
 			if l.Model == "" && hasUsageType {
 				l.Model = str(ut[i][0], usageType)

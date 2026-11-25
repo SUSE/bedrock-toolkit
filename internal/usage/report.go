@@ -37,6 +37,10 @@ type UserRow struct {
 	ForecastUSD *float64 `json:"forecast_usd"`
 	Pause       string   `json:"pause"`
 	PauseText   string   `json:"pause_text"`
+	// Regions and Models split SpentUSD by the region the user called from and by model, the most
+	// first.
+	Regions []Amount `json:"regions,omitempty"`
+	Models  []Amount `json:"models,omitempty"`
 }
 
 // Caller is one untracked caller.
@@ -49,14 +53,17 @@ type Caller struct {
 
 // MonthReport is usage for one month.
 type MonthReport struct {
-	Month      string       `json:"month"`
-	Current    bool         `json:"current"`
-	Through    string       `json:"through,omitempty"`
-	Note       string       `json:"note,omitempty"`
-	Files      int          `json:"files"`
-	Users      []UserRow    `json:"users"`
-	Products   []ProductRow `json:"products"`
-	TrackedUSD float64      `json:"tracked_usd"`
+	Month    string       `json:"month"`
+	Current  bool         `json:"current"`
+	Through  string       `json:"through,omitempty"`
+	Note     string       `json:"note,omitempty"`
+	Files    int          `json:"files"`
+	Users    []UserRow    `json:"users"`
+	Products []ProductRow `json:"products"`
+	// Regions and Models sum the users' tracked spend per region called from and per model.
+	Regions    []KeyRow `json:"regions"`
+	Models     []KeyRow `json:"models"`
+	TrackedUSD float64  `json:"tracked_usd"`
 	// ActiveUsers is the number of users who spent at least MinUSD.
 	ActiveUsers int `json:"active_users"`
 	// ProductFilter is --product: only these products' users, and no untracked spend.
@@ -155,6 +162,7 @@ func Summarize(month, id string, lines []Line, users []User, now time.Time) Mont
 		r.Through = now.UTC().Format("2006-01-02")
 	}
 	spent := map[string]float64{}
+	regions, models := map[string]map[string]float64{}, map[string]map[string]float64{}
 	type key struct{ who, via string }
 	callers := map[key]*Caller{}
 	last := map[key]time.Time{}
@@ -162,7 +170,10 @@ func Summarize(month, id string, lines []Line, users []User, now time.Time) Mont
 		u, kind := set.classify(l, id)
 		switch kind {
 		case kindTracked:
-			spent[strings.ToLower(u.Email)] += l.Cost
+			k := strings.ToLower(u.Email)
+			spent[k] += l.Cost
+			addTo(regions, k, RegionOf(l), l.Cost)
+			addTo(models, k, ModelOf(l), l.Cost)
 			r.TrackedUSD += l.Cost
 			continue
 		case kindOtherID:
@@ -188,7 +199,8 @@ func Summarize(month, id string, lines []Line, users []User, now time.Time) Mont
 	}
 	for _, u := range users {
 		s := spent[strings.ToLower(u.Email)]
-		row := UserRow{Email: u.Email, Product: u.Product, LimitUSD: u.LimitUSD, TriggerUSD: u.TriggerUSD, SpentUSD: round2(s)}
+		row := UserRow{Email: u.Email, Product: u.Product, LimitUSD: u.LimitUSD, TriggerUSD: u.TriggerUSD, SpentUSD: round2(s),
+			Regions: amounts(regions[strings.ToLower(u.Email)]), Models: amounts(models[strings.ToLower(u.Email)])}
 		if u.LimitUSD > 0 {
 			row.UsedPercent = math.Round(s / u.LimitUSD * 100)
 		}
@@ -206,6 +218,7 @@ func Summarize(month, id string, lines []Line, users []User, now time.Time) Mont
 	}
 	sort.Slice(r.Users, func(i, j int) bool { return r.Users[i].Email < r.Users[j].Email })
 	r.Products = byProduct(r.Users)
+	r.Regions, r.Models = byKey(r.Users, func(u UserRow) []Amount { return u.Regions }), byKey(r.Users, func(u UserRow) []Amount { return u.Models })
 	r.ActiveUsers = activeUsers(r.Users)
 	for k, c := range callers {
 		c.USD = round2(c.USD)
@@ -303,9 +316,46 @@ func byProduct(users []UserRow) []ProductRow {
 	return out
 }
 
-// Sections selects what Write prints: tracked spend (per user, or per product with ByProduct) and
-// untracked spend.
-type Sections struct{ Tracked, Untracked, ByProduct bool }
+// Sections selects what Write prints: tracked spend (per user, or per product with ByProduct, or per
+// region or model with By) and untracked spend. Compare adds another month's spend and the change to
+// the product, region and model tables; CompareDays adds its cumulative spend to the day table.
+type Sections struct {
+	Tracked, Untracked, ByProduct bool
+	By                            string
+	Compare                       *MonthReport
+	CompareDays                   *DayReport
+}
+
+// keyed is the table of a breakdown by product, region or model, with the compare month's rows.
+func (s Sections) keyed(r MonthReport) (title string, rows, cmp []KeyRow, ok bool) {
+	pick := func(m MonthReport) []KeyRow {
+		switch {
+		case s.By == "region":
+			return m.Regions
+		case s.By == "model":
+			return m.Models
+		}
+		out := []KeyRow{}
+		for _, p := range m.Products {
+			out = append(out, KeyRow{Key: p.Product, ActiveUsers: p.ActiveUsers, SpentUSD: p.SpentUSD})
+		}
+		return out
+	}
+	switch {
+	case s.By == "region":
+		title = "CALLED FROM REGION"
+	case s.By == "model":
+		title = "MODELS"
+	case s.ByProduct && s.Compare != nil:
+		title = "PRODUCTS"
+	default:
+		return "", nil, nil, false
+	}
+	if s.Compare != nil {
+		cmp = pick(*s.Compare)
+	}
+	return title, pick(r), cmp, true
+}
 
 // Write prints the report as text.
 func (r MonthReport) Write(w io.Writer, s Sections) {
@@ -318,11 +368,20 @@ func (r MonthReport) Write(w io.Writer, s Sections) {
 	if len(r.ProductFilter) > 0 {
 		fmt.Fprintf(w, "Product %s\n", strings.Join(r.ProductFilter, ", "))
 	}
-	if s.Tracked && s.ByProduct {
+	title, rows, cmpRows, keyed := s.keyed(r)
+	switch {
+	case s.Tracked && keyed:
+		fmt.Fprintln(w)
+		r.writeKeys(w, title, rows, s.Compare, cmpRows)
+		fmt.Fprintln(w, "ACTIVE: users who spent at least $0.01 there this month.")
+		if s.By == "region" {
+			fmt.Fprintln(w, "Called from region: where the user's tools sent the call (billing). With cross-region inference the model may run in another region; only CloudTrail shows where.")
+		}
+	case s.Tracked && s.ByProduct:
 		fmt.Fprintln(w)
 		r.writeProducts(w)
 	}
-	if s.Tracked && !s.ByProduct {
+	if s.Tracked && !s.ByProduct && !keyed {
 		fmt.Fprintln(w)
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		if r.Current {
@@ -427,6 +486,8 @@ type MultiReport struct {
 	Months         []string           `json:"months"`
 	Users          []Series           `json:"users"`
 	Products       []Series           `json:"products"`
+	Regions        []Series           `json:"regions"`
+	Models         []Series           `json:"models"`
 	Untracked      []Series           `json:"untracked"`
 	TrackedTotals  map[string]float64 `json:"tracked_totals"`
 	UntrackedTotal map[string]float64 `json:"untracked_totals"`
@@ -435,10 +496,25 @@ type MultiReport struct {
 
 // Combine builds the multi-month table from monthly reports (oldest first).
 func Combine(reports []MonthReport) MultiReport {
-	m := MultiReport{Users: []Series{}, Products: []Series{}, Untracked: []Series{}, TrackedTotals: map[string]float64{}, UntrackedTotal: map[string]float64{}}
+	m := MultiReport{Users: []Series{}, Products: []Series{}, Regions: []Series{}, Models: []Series{}, Untracked: []Series{}, TrackedTotals: map[string]float64{}, UntrackedTotal: map[string]float64{}}
 	users, products := map[string]*Series{}, map[string]*Series{}
+	regions, models := map[string]*Series{}, map[string]*Series{}
 	callers := map[[2]string]*Series{}
+	keyed := func(to map[string]*Series, month string, rows []KeyRow) {
+		for _, k := range rows {
+			s := to[k.Key]
+			if s == nil {
+				s = &Series{Who: k.Key, ByMonth: map[string]float64{}, ActiveByMonth: map[string]int{}}
+				to[k.Key] = s
+			}
+			s.ByMonth[month] = k.SpentUSD
+			s.ActiveByMonth[month] = k.ActiveUsers
+			s.TotalUSD = round2(s.TotalUSD + k.SpentUSD)
+		}
+	}
 	for _, r := range reports {
+		keyed(regions, r.Month, r.Regions)
+		keyed(models, r.Month, r.Models)
 		m.Months = append(m.Months, r.Month)
 		m.ProductFilter = r.ProductFilter
 		m.TrackedTotals[r.Month] = r.TrackedUSD
@@ -483,6 +559,22 @@ func Combine(reports []MonthReport) MultiReport {
 	for _, s := range callers {
 		m.Untracked = append(m.Untracked, *s)
 	}
+	for _, s := range regions {
+		m.Regions = append(m.Regions, *s)
+	}
+	for _, s := range models {
+		m.Models = append(m.Models, *s)
+	}
+	byTotal := func(ss []Series) {
+		sort.Slice(ss, func(i, j int) bool {
+			if ss[i].TotalUSD != ss[j].TotalUSD {
+				return ss[i].TotalUSD > ss[j].TotalUSD
+			}
+			return ss[i].Who < ss[j].Who
+		})
+	}
+	byTotal(m.Regions)
+	byTotal(m.Models)
 	sort.Slice(m.Products, func(i, j int) bool { return m.Products[i].Who < m.Products[j].Who })
 	sort.Slice(m.Users, func(i, j int) bool { return m.Users[i].Who < m.Users[j].Who })
 	sort.Slice(m.Untracked, func(i, j int) bool {
@@ -553,6 +645,12 @@ func (m MultiReport) Write(w io.Writer, s Sections) {
 		fmt.Fprintf(w, "Product %s\n", strings.Join(m.ProductFilter, ", "))
 	}
 	switch {
+	case s.Tracked && s.By == "region":
+		section("CALLED FROM REGION", m.Regions, m.TrackedTotals, "Tracked total")
+		fmt.Fprintln(w, "(n): users who spent at least $0.01 there that month")
+	case s.Tracked && s.By == "model":
+		section("MODELS", m.Models, m.TrackedTotals, "Tracked total")
+		fmt.Fprintln(w, "(n): users who spent at least $0.01 on it that month")
 	case s.Tracked && s.ByProduct:
 		section("PRODUCTS", m.Products, m.TrackedTotals, "Tracked total")
 		fmt.Fprintln(w, "(n): users who spent at least $0.01 that month")

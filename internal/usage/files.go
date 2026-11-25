@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"sort"
@@ -105,11 +106,55 @@ type FleetDay struct {
 }
 
 // FleetProduct is one product's users and spend, in a month or a day (Onboarded only in a month).
+// Regions and Models split them by the region called from and by model; they are missing in files
+// from versions before they were added. A user counts in every region and model they spent at least
+// MinUSD in. Each user has one product, so the splits add up across products.
 type FleetProduct struct {
-	Product     string  `json:"product"`
+	Product     string       `json:"product"`
+	ActiveUsers int          `json:"active_users"`
+	Onboarded   int          `json:"onboarded,omitempty"`
+	TrackedUSD  float64      `json:"tracked_usd"`
+	Regions     []FleetSlice `json:"regions,omitempty"`
+	Models      []FleetSlice `json:"models,omitempty"`
+}
+
+// FleetSlice is the users and spend of one region or model.
+type FleetSlice struct {
+	Key         string  `json:"key"`
 	ActiveUsers int     `json:"active_users"`
-	Onboarded   int     `json:"onboarded,omitempty"`
 	TrackedUSD  float64 `json:"tracked_usd"`
+}
+
+// cell is a user's spend in one day, region and model.
+type cell struct{ day, region, model string }
+
+// slices sums the users' spend per key (region or model), the most spend first; a user is active in
+// a key with at least MinUSD there.
+func fleetSlices(users map[string]map[string]float64) []FleetSlice {
+	by := map[string]*FleetSlice{}
+	for _, keys := range users {
+		for k, v := range keys {
+			s := by[k]
+			if s == nil {
+				s = &FleetSlice{Key: k}
+				by[k] = s
+			}
+			s.TrackedUSD += v
+			if v >= MinUSD {
+				s.ActiveUsers++
+			}
+		}
+	}
+	out := make([]FleetSlice, 0, len(by))
+	for _, k := range slices.Sorted(maps.Keys(by)) {
+		s := *by[k]
+		if s.TrackedUSD = round2(s.TrackedUSD); s.TrackedUSD == 0 {
+			continue
+		}
+		out = append(out, s)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TrackedUSD > out[j].TrackedUSD })
+	return out
 }
 
 // BuildFleetUsage sums lines per day and product for the central report. Active means at least MinUSD
@@ -119,6 +164,42 @@ func BuildFleetUsage(account, id, month string, lines []Line, users []User, now 
 	f := FleetUsage{Schema: FleetUsageSchema, Account: account, ID: id, Month: month, Days: []FleetDay{}, Products: []FleetProduct{}}
 	if !s.Latest.IsZero() {
 		f.AsOf = s.Latest.UTC().Format(time.RFC3339)
+	}
+	// Each user's spend per day, region and model, for the splits.
+	set := newUserSet(users)
+	cells := map[string]map[cell]float64{}
+	for _, l := range lines {
+		u, kind := set.classify(l, id)
+		if kind != kindTracked {
+			continue
+		}
+		k := strings.ToLower(u.Email)
+		if cells[k] == nil {
+			cells[k] = map[cell]float64{}
+		}
+		cells[k][cell{l.Start.UTC().Format("2006-01-02"), RegionOf(l), ModelOf(l)}] += l.Cost
+	}
+	// split sums the product's users' spend per region and per model, on day (or the month for "").
+	split := func(product, day string) (regions, models []FleetSlice) {
+		rs, ms := map[string]map[string]float64{}, map[string]map[string]float64{}
+		for _, u := range users {
+			if cmp.Or(u.Product, NoProduct) != product {
+				continue
+			}
+			k := strings.ToLower(u.Email)
+			for c, v := range cells[k] {
+				if day != "" && c.day != day {
+					continue
+				}
+				addTo(rs, k, c.region, v)
+				addTo(ms, k, c.model, v)
+			}
+		}
+		regions, models = fleetSlices(rs), fleetSlices(ms)
+		if len(regions) == 0 {
+			return nil, nil
+		}
+		return regions, models
 	}
 	products := map[string]*FleetProduct{}
 	for _, u := range users {
@@ -144,6 +225,7 @@ func BuildFleetUsage(account, id, month string, lines []Line, users []User, now 
 	for _, p := range slices.Sorted(maps.Keys(products)) {
 		fp := *products[p]
 		fp.TrackedUSD = round2(fp.TrackedUSD)
+		fp.Regions, fp.Models = split(p, "")
 		f.Products = append(f.Products, fp)
 	}
 	for _, date := range Dates(month, now) {
@@ -171,10 +253,32 @@ func BuildFleetUsage(account, id, month string, lines []Line, users []User, now 
 		for _, p := range slices.Sorted(maps.Keys(day)) {
 			fp := *day[p]
 			fp.TrackedUSD = round2(fp.TrackedUSD)
+			fp.Regions, fp.Models = split(p, date)
 			d.Products = append(d.Products, fp)
 		}
 		d.TrackedUSD = round2(d.TrackedUSD)
 		f.Days = append(f.Days, d)
 	}
 	return f
+}
+
+// UserRegions is each user's regions called from in lines (by lower-case email), the most spend
+// first; only regions with at least MinUSD.
+func UserRegions(id string, lines []Line, users []User) map[string][]string {
+	set := newUserSet(users)
+	by := map[string]map[string]float64{}
+	for _, l := range lines {
+		if u, kind := set.classify(l, id); kind == kindTracked {
+			addTo(by, strings.ToLower(u.Email), RegionOf(l), l.Cost)
+		}
+	}
+	out := map[string][]string{}
+	for k, m := range by {
+		for _, a := range amounts(m) {
+			if a.USD >= MinUSD {
+				out[k] = append(out[k], a.Key)
+			}
+		}
+	}
+	return out
 }
