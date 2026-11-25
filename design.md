@@ -1021,7 +1021,7 @@ and a real AWS account:
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
-| `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more |
+| `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
 
 The e2e suites are run by hand with `tests/e2e/run.sh`, not in CI. Each run applies its own setup
 (`id: e2e<run id>`) and uninstalls it at the end, so it can't touch real setups or users in the same

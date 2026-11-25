@@ -2,6 +2,7 @@
 Documentation       Everything that waits for AWS billing, in phases that hand over through
 ...                 results/billing/<run>.json (see tests/e2e/README.md):
 ...                 phase1 any time; phase2 12+ h later; phase3 24+ h after phase 1; manual after phase 2.
+...                 region1 and region2 (24+ h later) are a separate, cheaper pair with a setup of their own.
 ...                 Too early, or billing not caught up yet: skipped with "retry after <time>"; 48 h after
 ...                 phase 1 with no result: failed. A full run costs about $4 in model calls.
 ...
@@ -115,6 +116,41 @@ Phase 3: Reported
     Tear Down Run
     Delete Billing State
 
+Region 1: Cross-region Calls
+    [Documentation]    One user calls the same cross-region inference profile from REGION and from a
+    ...    second region of its geography (about $0.15).
+    [Tags]    region1
+    Start AWS Run
+    Add User    a    limit_usd=5
+    Apply
+    Start Billing Phase1    kind=region
+    Let Admin Assume    a
+    ${model}=    Cheapest Model
+    ${far}=    Other Region
+    ${home_usd}=    Spend    user:a    0.05    model=${model}
+    ${far_usd}=    Spend    user:a    0.10    model=${model}    region=${far}
+    Save Billing State    model=${model}    far_region=${far}    spent={"${REGION}": ${home_usd}, "${far}": ${far_usd}}
+    Mark Phase Done    region1
+
+Region 2: Billed To The Called-from Region
+    [Documentation]    The cost export bills each call to the region it was sent to (product_region_code),
+    ...    wherever cross-region inference ran it: usage --by region shows exactly the two regions called.
+    [Tags]    region2
+    Load Run    24    kind=region
+    ${st}=    Billing State
+    ${u}=    Admin    usage    --by    region    --json    rc=any
+    ${got}=    Evaluate    {r["key"]: r["spent_usd"] for r in $u["regions"]}
+    ${seen}=    Evaluate    all($got.get(k, 0) > 0 for k in $st["spent"])
+    Billing Caught Up Or Skip    ${seen}    the cost export has spend in ${st}[spent] (so far ${got})
+    Log    called from ${st}[spent], billed ${got}    console=True
+    Should Be Equal    ${{ sorted($got) }}    ${{ sorted($st["spent"]) }}    billed regions
+    FOR    ${region}    IN    @{st}[spent]
+        ${want}=    Set Variable    ${st}[spent][${region}]
+        Should Be Close    ${got}[${region}]    ${want}    ${{ max(0.05, 0.25 * float($want)) }}
+    END
+    Tear Down Run
+    Delete Billing State
+
 Manual: Budget Email Arrived
     [Tags]    manual
     Load Run    12
@@ -125,7 +161,7 @@ Manual: Budget Email Arrived
 
 *** Keywords ***
 Load Run
-    [Arguments]    ${hours}
+    [Arguments]    ${hours}    ${kind}=spend
     Start Run
-    Load Billing State
+    Load Billing State    ${kind}
     Require Hours Since Phase1    ${hours}

@@ -53,7 +53,7 @@ leaves it in place to look at after a failure. A run stops at its start when app
 | `iam-user` | admin | A user with an IAM user's access key instead of SSO: apply tags the IAM user `owner`, `product` and `bedrock-admin:id`, attaches the Step 1.9 policy and adds it to the pause action; `bedrock setup --source-profile` reads the email from the tag and writes a working profile; direct calls with the key denied, even when the key has its own Bedrock Allow (`AmazonBedrockFullAccess`); a pause denies the key and the personal role, despite that Allow, and unpause lifts it; removing `iam_user` releases the IAM user. The run creates and deletes its own IAM user. |
 | `usage` | admin | `usage` on fixture cost export files and a snapshot uploaded to the setup's bucket: totals, tracked and untracked spend, a past month from its snapshot, `--months`, and one person. The Lambda's daily run writes each user's usage file from the fixture, a personal role reads its own file but not another's and gets "not found" for its own missing file, and offboarding deletes the user's files. |
 | `web-search` | admin; SSO optional | Opt-in. Turning `web_search` on creates the setup's gateway `bedrock-web-search-<id>` and its role, and gives a personal role the gateway rights; the role can search, the pause denies it and unpause restores it. With SSO: `bedrock doctor`'s web search check, and the MCP server `bedrock claude` prints, run through `uvx mcp-proxy-for-aws`, and for a profile in another region, the same gateway with its region. Turning it off removes the rights, the gateway and its role. Needs REGION `us-east-1`, `eu-west-1` or `ap-northeast-1`; a run costs a few cents. |
-| `billing` | admin | Everything that waits for AWS billing, in phases (below). |
+| `billing` | admin | Everything that waits for AWS billing, in phases (below), and the "called from region" of cross-region inference in the cost export. |
 
 ## Safety
 
@@ -79,10 +79,14 @@ suite runs in phases that hand over through `results/billing/<run id>.json`:
 ./run.sh billing --include phase3    # 24+ h after phase 1: a and d paused again; usage matches
                                      # the spend; untracked caller listed; cleanup
 ./run.sh billing --include manual    # after phase 2, with NOTIFY_EMAIL: asks whether the email arrived
+./run.sh billing --include region1   # any time, a setup of its own: one user calls a cross-region
+                                     # profile from REGION and a second region (~$0.15)
+./run.sh billing --include region2   # 24+ h later: usage --by region bills each call to the region it
+                                     # was sent to, and only those two; cleanup
 ```
 
 Too early, or billing not caught up yet: the tests are skipped with "retry after <time>". 48 h after
-phase 1 with no result, they fail. Later phases pick the newest unfinished run, and
+phase 1 with no result, they fail. Later phases pick the newest unfinished run of their pair (phases 1-3, or region1 and region2), and
 `--variable RUN_ID:<id>` picks another.
 
 Test users spend through their own personal role. A test-only trust statement lets the admin

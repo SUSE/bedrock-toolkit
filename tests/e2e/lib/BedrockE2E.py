@@ -1283,8 +1283,9 @@ class BedrockE2E:
     def user_aws_config_text(self):
         return self.user_aws_config.read_text()
 
-    def _call(self, profile, model, max_tokens, prompt):
-        """One Converse call. profile is admin, sso, untracked, or a profile in the run's AWS config."""
+    def _call(self, profile, model, max_tokens, prompt, region=None):
+        """One Converse call, to REGION or region. profile is admin, sso, untracked, or a profile in
+        the run's AWS config."""
         model = model or self._settings()["MODELS"][0]
         old = os.environ.get("AWS_CONFIG_FILE")
         try:
@@ -1295,7 +1296,7 @@ class BedrockE2E:
                 sess = boto3.Session(profile_name=profile)
             else:
                 sess = self._session(profile)
-            rt = sess.client("bedrock-runtime", region_name=self.s["REGION"])
+            rt = sess.client("bedrock-runtime", region_name=region or self.s["REGION"])
             r = rt.converse(modelId=model, messages=[{"role": "user", "content": [{"text": prompt}]}],
                             inferenceConfig={"maxTokens": int(max_tokens)})
             u = r["usage"]
@@ -1356,6 +1357,19 @@ class BedrockE2E:
         s = self._settings()
         return next((m for m in baseline_models(s["REGION"]) if m not in s["MODELS"]), "")
 
+    def cheapest_model(self):
+        """The Haiku entry of MODELS (the cheapest), else the first."""
+        models = self._settings()["MODELS"]
+        return next((m for m in models if "haiku" in m), models[0])
+
+    def other_region(self):
+        """A region other than REGION that serves the same geographic inference profiles."""
+        region = self._settings()["REGION"]
+        pick = {"us": ("us-east-1", "us-west-2"), "eu": ("eu-west-1", "eu-central-1")}
+        if _geo(region) not in pick:
+            raise SkipExecution(f"the cross-region check needs a us-* or eu-* REGION, not {region}")
+        return next(r for r in pick[_geo(region)] if r != region)
+
     def unlisted_model(self):
         """A Claude Haiku 4.5 inference profile for REGION, or "" when MODELS or the baseline lists it."""
         geo = self.s["MODELS"][0].split(".", 1)[0]
@@ -1366,19 +1380,19 @@ class BedrockE2E:
         r = self._call(profile, model, 1, "Reply with OK.")
         return not r["ok"] and "AccessDenied" in r["code"]
 
-    def spend(self, profile, usd, model=None):
-        """Makes calls as profile until about usd is spent (estimated from token counts).
-        Returns the estimated spend."""
+    def spend(self, profile, usd, model=None, region=None):
+        """Makes calls as profile, to REGION or region, until about usd is spent (estimated from
+        token counts). Returns the estimated spend."""
         target, spent, n = float(usd), 0.0, 0
         prompt = "Write a long, detailed essay on the history of bridges. Do not stop early."
         while spent < target:
-            r = self._call(profile, model, 4096, prompt)
+            r = self._call(profile, model, 4096, prompt, region)
             if not r["ok"]:
                 raise Failure(f"spending as {profile}: {r['code']}: {r['message']} (spent ${spent:.2f})")
             spent, n = spent + r["cost"], n + 1
             if n % 5 == 0:
                 _console(f"    spent ${spent:.2f} of ${target:.2f} as {profile}")
-        logger.info(f"spent ${spent:.4f} in {n} calls as {profile}", also_console=True)
+        logger.info(f"spent ${spent:.4f} in {n} calls as {profile} in {region or self.s['REGION']}", also_console=True)
         return round(spent, 4)
 
     def identity(self, profile):
@@ -1555,23 +1569,26 @@ class BedrockE2E:
         path.write_text(json.dumps(st, indent=2) + "\n")
         return str(path)
 
-    def start_billing_phase1(self):
-        st = {"run_id": self.run_id, "phase1_at": dt.datetime.now(dt.timezone.utc).isoformat(), "phases": []}
+    def start_billing_phase1(self, kind="spend"):
+        """kind: spend for phases 1-3, region for the cross-region pair; each loads only its own."""
+        st = {"run_id": self.run_id, "kind": kind, "phase1_at": dt.datetime.now(dt.timezone.utc).isoformat(), "phases": []}
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         self._state_path(self.run_id).write_text(json.dumps(st))
         return self.save_billing_state()
 
-    def load_billing_state(self):
-        """Loads the run given by RUN_ID, else the newest unfinished one, and makes it this run."""
+    def load_billing_state(self, kind="spend"):
+        """Loads the run given by RUN_ID, else the newest unfinished one of kind, and makes it this run."""
         rid = self._settings()["RUN_ID"]
         if rid:
             path = self._state_path(rid)
             if not path.exists():
                 raise Failure(f"no billing state {path}")
         else:
-            runs = [p for p in STATE_DIR.glob("*.json") if "phase3" not in json.loads(p.read_text()).get("phases", [])]
+            runs = [p for p in STATE_DIR.glob("*.json")
+                    if "phase3" not in (st := json.loads(p.read_text())).get("phases", []) and st.get("kind", "spend") == kind]
             if not runs:
-                raise SkipExecution("no unfinished billing run: run ./run.sh billing --include phase1 first")
+                first = "region1" if kind == "region" else "phase1"
+                raise SkipExecution(f"no unfinished billing run: run ./run.sh billing --include {first} first")
             path = max(runs, key=lambda p: json.loads(p.read_text())["phase1_at"])
         st = json.loads(path.read_text())
         self.run_id, self.cfg, self.sso_email = st["run_id"], st["config"], st.get("sso_email", "")
