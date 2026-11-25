@@ -10,15 +10,20 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	rdsauth "github.com/aws/aws-sdk-go-v2/feature/rds/auth"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
@@ -39,6 +44,9 @@ const usageText = `Usage: bedrock-fleet [command]
 Commands:
   serve     serve the app (the default); configured by BEDROCK_FLEET_* variables
   policy    print the least-privilege IAM policy of the app's identity
+  db setup-iam [--user fleet_app]
+            as the database's admin, create the tables and the user the app signs in as with
+            RDS IAM authentication (BEDROCK_FLEET_DATABASE_IAM_AUTH)
   version   print the version
 
 See fleet-web-guide.md for the settings.
@@ -67,6 +75,8 @@ func run(ctx context.Context, args []string, out io.Writer, getenv func(string) 
 		return serve(ctx, getenv)
 	case "policy":
 		return printPolicy(args, out)
+	case "db":
+		return setupDB(ctx, args, out, getenv)
 	case "version":
 		_, err := fmt.Fprintln(out, version)
 		return err
@@ -78,7 +88,7 @@ func run(ctx context.Context, args []string, out io.Writer, getenv func(string) 
 }
 
 // policyDoc is the app identity's IAM policy: read the bucket, and with events, consume its queue.
-func policyDoc(bucket, region, account string, events bool) map[string]any {
+func policyDoc(bucket, region, account string, events bool, dbResource, dbUser string) map[string]any {
 	stmts := []map[string]any{
 		{"Sid": "ListReportBucket", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::" + bucket},
 		{"Sid": "ReadReports", "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::" + bucket + "/*"},
@@ -91,6 +101,10 @@ func policyDoc(bucket, region, account string, events bool) map[string]any {
 			// ListQueues can't be limited to a queue; it finds the queue that fleet init --events tagged.
 			map[string]any{"Sid": "FindReportEventsQueue", "Effect": "Allow", "Action": "sqs:ListQueues", "Resource": "*"})
 	}
+	if dbResource != "" {
+		stmts = append(stmts, map[string]any{"Sid": "ConnectToDatabase", "Effect": "Allow", "Action": "rds-db:connect",
+			"Resource": fmt.Sprintf("arn:aws:rds-db:%s:%s:dbuser:%s/%s", region, account, dbResource, dbUser)})
+	}
 	return map[string]any{"Version": "2012-10-17", "Statement": stmts}
 }
 
@@ -100,8 +114,13 @@ func printPolicy(args []string, out io.Writer) error {
 	region := fs.String("region", "", "the bucket's region (required with --events)")
 	account := fs.String("account", "", "the bucket's account (required with --events)")
 	events := fs.Bool("events", true, "allow the bucket's event queue (fleet init --events)")
+	dbResource := fs.String("db-resource-id", "", "with IAM database authentication: the database's resource ID (db-… or cluster-…)")
+	dbUser := fs.String("db-user", "fleet_app", "with --db-resource-id: the database user")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *dbResource != "" && (*region == "" || *account == "") {
+		return errors.New("policy: --region and --account are required with --db-resource-id")
 	}
 	if *bucket == "" {
 		return errors.New("policy: --bucket is required")
@@ -111,7 +130,65 @@ func printPolicy(args []string, out io.Writer) error {
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
-	return enc.Encode(policyDoc(*bucket, *region, *account, *events))
+	return enc.Encode(policyDoc(*bucket, *region, *account, *events, *dbResource, *dbUser))
+}
+
+var rdsHostRE = regexp.MustCompile(`\.([a-z]{2}(?:-[a-z]+)+-\d)\.rds\.amazonaws\.com$`)
+
+// iamToken makes RDS IAM authentication tokens, signed with the app's credentials, in the
+// database's region (from its RDS host name, else the app's).
+func iamToken(awsCfg aws.Config) store.PasswordFunc {
+	return func(ctx context.Context, host string, port uint16, user string) (string, error) {
+		region := awsCfg.Region
+		if m := rdsHostRE.FindStringSubmatch(host); m != nil {
+			region = m[1]
+		}
+		return rdsauth.BuildAuthToken(ctx, net.JoinHostPort(host, strconv.Itoa(int(port))), region, user, awsCfg.Credentials)
+	}
+}
+
+// setupDB runs db setup-iam: as the database's admin user (BEDROCK_FLEET_DATABASE_URL and
+// BEDROCK_FLEET_DATABASE_PASSWORD), make the tables and the IAM user the app signs in as.
+func setupDB(ctx context.Context, args []string, out io.Writer, getenv func(string) string) error {
+	if len(args) == 0 || args[0] != "setup-iam" {
+		return errors.New("usage: bedrock-fleet db setup-iam [--user fleet_app]")
+	}
+	fs := flag.NewFlagSet("db setup-iam", flag.ContinueOnError)
+	user := fs.String("user", "fleet_app", "the database user the app signs in as with IAM")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	raw := getenv("BEDROCK_FLEET_DATABASE_URL")
+	pw := getenv("BEDROCK_FLEET_DATABASE_PASSWORD")
+	if f := getenv("BEDROCK_FLEET_DATABASE_PASSWORD_FILE"); pw == "" && f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		pw = strings.TrimSpace(string(b))
+	}
+	if !strings.HasPrefix(raw, "postgres://") && !strings.HasPrefix(raw, "postgresql://") {
+		return errors.New("db setup-iam: set BEDROCK_FLEET_DATABASE_URL to the database, as its admin user (postgres://ADMIN@HOST:5432/DB?sslmode=require)")
+	}
+	raw, err := store.WithPassword(raw, pw)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(raw)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := st.Migrate(ctx); err != nil {
+		return fmt.Errorf("creating the tables: %w", err)
+	}
+	if err := st.SetupIAMUser(ctx, *user); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Database user %s signs in with IAM and owns the app's tables. Give the app rds-db:connect on it (bedrock-fleet policy --db-resource-id).\n", *user)
+	return err
 }
 
 func serve(ctx context.Context, getenv func(string) string) error {
@@ -121,27 +198,30 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	dbURL := cfg.DatabaseURL
-	if cfg.DatabasePassword != "" {
-		if dbURL, err = store.WithPassword(dbURL, cfg.DatabasePassword); err != nil {
-			return err
-		}
-	}
-	st, err := store.Open(dbURL)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-	if err := migrate(ctx, st, log); err != nil {
-		return err
-	}
-
 	awsCfg, err := awsx.Load(ctx, "", cfg.Region)
 	if err != nil {
 		return fmt.Errorf("loading AWS credentials: %w", err)
 	}
 	if awsCfg.Region == "" {
 		return errors.New("no AWS region: set BEDROCK_FLEET_REGION to the bucket's region")
+	}
+	var st *store.Store
+	if cfg.DatabaseIAMAuth {
+		st, err = store.OpenPostgres(cfg.DatabaseURL, iamToken(awsCfg))
+		log.Info("database: IAM authentication")
+	} else {
+		dbURL := cfg.DatabaseURL
+		if dbURL, err = store.WithPassword(dbURL, cfg.DatabasePassword); err != nil {
+			return err
+		}
+		st, err = store.Open(dbURL)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+	if err := migrate(ctx, st, log); err != nil {
+		return err
 	}
 	s3c := s3.NewFromConfig(awsCfg, awsx.QuietS3)
 	sqsc := sqs.NewFromConfig(awsCfg, func(o *sqs.Options) {

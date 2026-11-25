@@ -27,7 +27,10 @@ type Config struct {
 	// Region is the bucket's region (default: asked from S3).
 	Region string `yaml:"region"`
 	// DatabaseURL is postgres://… or sqlite:<path>; DatabasePassword, if set, replaces its password.
-	DatabaseURL      string `yaml:"database_url"`
+	DatabaseURL string `yaml:"database_url"`
+	// DatabaseIAMAuth signs in to PostgreSQL on RDS or Aurora with short-lived IAM tokens instead
+	// of a password: the URL names the user and needs TLS.
+	DatabaseIAMAuth  bool   `yaml:"database_iam_auth"`
 	DatabasePassword string `yaml:"-"`
 	// QueueURL is the SQS queue of the bucket's events; when empty and DiscoverQueue is true, the
 	// queue fleet init --events tagged is used if there is one.
@@ -112,6 +115,13 @@ func Load(getenv func(string) string) (Config, error) {
 	secret(&c.DatabaseURL, "DATABASE_URL")
 	secret(&c.DatabasePassword, "DATABASE_PASSWORD")
 	str(&c.QueueURL, "QUEUE_URL")
+	if v := getenv(prefix + "DATABASE_IAM_AUTH"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%sDATABASE_IAM_AUTH: %w", prefix, err))
+		}
+		c.DatabaseIAMAuth = b
+	}
 	if v := getenv(prefix + "DISCOVER_QUEUE"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -201,6 +211,11 @@ func (c Config) Check() error {
 			errs = append(errs, fmt.Errorf("account_names: %q=%q: want a 12-digit account ID and a name", id, name))
 		}
 	}
+	if c.DatabaseIAMAuth {
+		if err := checkIAMURL(c.DatabaseURL, c.DatabasePassword); err != nil {
+			errs = append(errs, fmt.Errorf("%sDATABASE_IAM_AUTH: %w", prefix, err))
+		}
+	}
 	if c.GroupRefresh < time.Minute {
 		errs = append(errs, fmt.Errorf("%sGROUP_REFRESH: at least 1m", prefix))
 	}
@@ -216,6 +231,26 @@ func (c Config) Check() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkIAMURL checks a database URL for IAM authentication: postgres, a user, no password, TLS.
+func checkIAMURL(raw, password string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return errors.New("only for a postgres:// URL (PostgreSQL on RDS or Aurora)")
+	}
+	if _, has := u.User.Password(); has || password != "" {
+		return errors.New("the database password comes from IAM: remove it from the URL and DATABASE_PASSWORD")
+	}
+	if u.User.Username() == "" {
+		return errors.New("name the database user in the URL: postgres://fleet_app@host:5432/fleet?sslmode=verify-full")
+	}
+	switch u.Query().Get("sslmode") {
+	case "require", "verify-ca", "verify-full":
+	default:
+		return errors.New("RDS needs TLS for IAM authentication: add sslmode=require (or verify-full) to the URL")
+	}
+	return nil
 }
 
 var accountRE = regexp.MustCompile(`^\d{12}$`)

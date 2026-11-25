@@ -29,6 +29,37 @@ func TestPolicy(t *testing.T) {
 	if err := run(context.Background(), []string{"policy", "--bucket", "b"}, &out, nil); err == nil {
 		t.Error("events without region and account")
 	}
+	out.Reset()
+	if err := run(context.Background(), []string{"policy", "--bucket", "b", "--region", "us-west-2", "--account", "111122223333", "--db-resource-id", "db-ABC"}, &out, nil); err != nil ||
+		!strings.Contains(out.String(), `"arn:aws:rds-db:us-west-2:111122223333:dbuser:db-ABC/fleet_app"`) {
+		t.Errorf("IAM database: %v\n%s", err, out.String())
+	}
+}
+
+func TestDBSetupIAMNeedsPostgres(t *testing.T) {
+	env := map[string]string{"BEDROCK_FLEET_DATABASE_URL": "sqlite:x.db"}
+	if err := run(context.Background(), []string{"db", "setup-iam"}, &bytes.Buffer{}, func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), "postgres://") {
+		t.Errorf("sqlite: %v", err)
+	}
+	if err := run(context.Background(), []string{"db"}, &bytes.Buffer{}, func(string) string { return "" }); err == nil {
+		t.Error("db without a subcommand")
+	}
+}
+
+func TestIAMTokenRegion(t *testing.T) {
+	for host, want := range map[string]string{
+		"fleet.abc123.eu-central-1.rds.amazonaws.com":       "eu-central-1",
+		"fleet.cluster-abc.us-gov-west-1.rds.amazonaws.com": "us-gov-west-1",
+		"db.example.com": "",
+	} {
+		got := ""
+		if m := rdsHostRE.FindStringSubmatch(host); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", host, got, want)
+		}
+	}
 }
 
 func TestQueueRegion(t *testing.T) {

@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver
-	_ "modernc.org/sqlite"             // registers the sqlite driver
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite" // registers the sqlite driver
 )
 
 // Kinds of object.
@@ -67,14 +69,7 @@ type Store struct {
 func Open(rawURL string) (*Store, error) {
 	switch {
 	case strings.HasPrefix(rawURL, "postgres://"), strings.HasPrefix(rawURL, "postgresql://"):
-		db, err := sql.Open("pgx", rawURL)
-		if err != nil {
-			return nil, err
-		}
-		db.SetMaxOpenConns(10)
-		db.SetMaxIdleConns(5)
-		db.SetConnMaxLifetime(30 * time.Minute)
-		return &Store{db: db, dialect: postgres}, nil
+		return OpenPostgres(rawURL, nil)
 	case strings.HasPrefix(rawURL, "sqlite:"):
 		path := strings.TrimPrefix(strings.TrimPrefix(rawURL, "sqlite:"), "//")
 		if path == "" {
@@ -93,6 +88,35 @@ func Open(rawURL string) (*Store, error) {
 		return &Store{db: db, dialect: sqlite}, nil
 	}
 	return nil, errors.New("database URL: use postgres://user@host/db or sqlite:<path>")
+}
+
+// PasswordFunc returns the password of a new connection: for RDS IAM authentication, a token that
+// is valid for 15 minutes. It is asked only when a connection opens.
+type PasswordFunc func(ctx context.Context, host string, port uint16, user string) (string, error)
+
+// OpenPostgres connects to a postgres:// URL; password, if not nil, gives each new connection's
+// password.
+func OpenPostgres(rawURL string, password PasswordFunc) (*Store, error) {
+	cc, err := pgx.ParseConfig(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("database URL: %w", err)
+	}
+	var opts []stdlib.OptionOpenDB
+	if password != nil {
+		opts = append(opts, stdlib.OptionBeforeConnect(func(ctx context.Context, c *pgx.ConnConfig) error {
+			pw, err := password(ctx, c.Host, c.Port, c.User)
+			if err != nil {
+				return fmt.Errorf("database password: %w", err)
+			}
+			c.Password = pw
+			return nil
+		}))
+	}
+	db := stdlib.OpenDB(*cc, opts...)
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	return &Store{db: db, dialect: postgres}, nil
 }
 
 // WithPassword sets the password of a postgres:// URL, for a password kept apart (an RDS-managed
@@ -368,4 +392,54 @@ func (l *pgLease) Release() {
 	defer cancel()
 	_, _ = l.conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, leaderLock)
 	_ = l.conn.Close()
+}
+
+// iamUserRE is a PostgreSQL role name that needs no quoting.
+var iamUserRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+// SetupIAMUser makes user a login role that signs in with RDS IAM authentication (rds_iam), and
+// gives it the app's tables: CONNECT on the database, USAGE and CREATE on schema public, and the
+// ownership of the public tables the current (master) user owns, so that the app can migrate them.
+// The current user becomes a member of user (with SET), as handing tables over needs. It can
+// run again. Only for PostgreSQL on RDS or Aurora.
+func (s *Store) SetupIAMUser(ctx context.Context, user string) error {
+	if s.dialect != postgres {
+		return errors.New("IAM database authentication is only for PostgreSQL on RDS or Aurora")
+	}
+	if !iamUserRE.MatchString(user) {
+		return fmt.Errorf("database user %q: use lower-case letters, digits and _", user)
+	}
+	stmts := []string{
+		`DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rds_iam') THEN
+    RAISE EXCEPTION 'no rds_iam role: this is not PostgreSQL on RDS or Aurora';
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '` + user + `') THEN
+    CREATE ROLE ` + user + ` LOGIN;
+  END IF;
+END $$`,
+		`GRANT rds_iam TO ` + user,
+		`DO $$ BEGIN
+  -- PostgreSQL 16 lets the creator administer the role, but not SET ROLE to it, which ALTER
+  -- TABLE ... OWNER needs.
+  IF current_setting('server_version_num')::int >= 160000 THEN
+    EXECUTE format('GRANT %I TO %I WITH SET TRUE', '` + user + `', current_user);
+  ELSIF NOT pg_has_role(current_user, '` + user + `', 'MEMBER') THEN
+    EXECUTE format('GRANT %I TO %I', '` + user + `', current_user);
+  END IF;
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), '` + user + `');
+END $$`,
+		`GRANT USAGE, CREATE ON SCHEMA public TO ` + user,
+		`DO $$ DECLARE t text; BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user LOOP
+    EXECUTE format('ALTER TABLE public.%I OWNER TO %I', t, '` + user + `');
+  END LOOP;
+END $$`,
+	}
+	for _, q := range stmts {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("set up the IAM database user: %w", err)
+		}
+	}
+	return nil
 }

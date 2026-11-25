@@ -145,6 +145,24 @@ Identity. Account names go in `config.accountNames` (quote the IDs in a values f
 `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
 [`values.yaml`](deploy/helm/bedrock-fleet/values.yaml) for the rest.
 
+### IAM database authentication
+
+On RDS or Aurora PostgreSQL, the app can sign in with 15-minute tokens made from its AWS identity,
+so no database password is stored anywhere it runs. Turn on IAM authentication on the database,
+then, once, as the database's admin user:
+
+```text
+$ BEDROCK_FLEET_DATABASE_URL='postgres://postgres@fleet.abc123.us-west-2.rds.amazonaws.com:5432/fleet?sslmode=require' \
+  BEDROCK_FLEET_DATABASE_PASSWORD_FILE=admin-password bedrock-fleet db setup-iam
+```
+
+This creates the tables and the `fleet_app` user (`--user` to change it), grants it `rds_iam`, and
+gives it the tables. Add `rds-db:connect` on that user to the app's identity
+(`bedrock-fleet policy … --db-resource-id db-ABCDEFGHIJKL`, the database's resource ID), then run the
+app with `BEDROCK_FLEET_DATABASE_IAM_AUTH=true`, the user in the URL, no password, and TLS:
+`postgres://fleet_app@fleet.abc123.us-west-2.rds.amazonaws.com:5432/fleet?sslmode=require`. A token
+is made for each new connection. Password URLs keep working everywhere else.
+
 ## Settings
 
 Environment variables, or a YAML file named by `BEDROCK_FLEET_CONFIG` (the keys in brackets);
@@ -157,6 +175,7 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_REGION` (`region`) | required | The bucket's region |
 | `BEDROCK_FLEET_DATABASE_URL` (`database_url`) | required | `postgres://USER@HOST:5432/DB?sslmode=require` or `sqlite:PATH` |
 | `BEDROCK_FLEET_DATABASE_PASSWORD`, `_FILE` | | Added to a postgres URL without one |
+| `BEDROCK_FLEET_DATABASE_IAM_AUTH` (`database_iam_auth`) | `false` | Sign in to RDS or Aurora PostgreSQL with IAM tokens, no password (see [IAM database authentication](#iam-database-authentication)) |
 | `BEDROCK_FLEET_OIDC_ISSUER` (`oidc.issuer`) | required | The IdP's issuer URL |
 | `BEDROCK_FLEET_OIDC_CLIENT_ID` (`oidc.client_id`) | required | |
 | `BEDROCK_FLEET_OIDC_CLIENT_SECRET`, `_FILE` | | Empty for a public client |

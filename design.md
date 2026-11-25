@@ -816,6 +816,13 @@ admin makes a group of its account.
   2026-04-30); `helm/bedrock-fleet`, with probes, an Ingress, an IRSA-ready service account,
   secrets from an existing Secret and an optional throwaway PostgreSQL. Express Mode assigns the
   URL, so the first deploy runs with a placeholder base URL until the stack is updated with it.
+- **Database IAM authentication** (`BEDROCK_FLEET_DATABASE_IAM_AUTH`): on RDS or Aurora the app
+  makes a 15-minute IAM token for each new connection (pgx `BeforeConnect`, signed in the
+  database's region with the app's credentials), so no password is stored. `bedrock-fleet db
+  setup-iam`, run once as the admin user, creates the tables and a login role with `rds_iam`, and
+  gives it the tables (on PostgreSQL 16+ the admin first takes `SET` on the role it created, since
+  `CREATEROLE` no longer implies it). The app's identity gets `rds-db:connect` on that one user.
+  Password URLs stay for SQLite, local PostgreSQL and Helm.
 
 ## 9. Usage and untracked spend
 

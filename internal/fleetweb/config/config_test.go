@@ -86,3 +86,27 @@ func TestAccountNames(t *testing.T) {
 		t.Errorf("bad env: %v", err)
 	}
 }
+
+func TestDatabaseIAMAuth(t *testing.T) {
+	base := map[string]string{"BEDROCK_FLEET_BUCKET": "b", "BEDROCK_FLEET_BASE_URL": "http://localhost:8080",
+		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_IDP_GROUPS": "a", "BEDROCK_FLEET_LISTEN": "127.0.0.1:8080",
+		"BEDROCK_FLEET_DATABASE_IAM_AUTH": "true"}
+	for url, want := range map[string]string{
+		"postgres://fleet_app@db.example.com:5432/fleet?sslmode=verify-full": "",
+		"sqlite:x.db": "postgres://",
+		"postgres://fleet_app:pw@db.example.com/fleet?sslmode=require": "password",
+		"postgres://db.example.com/fleet?sslmode=require":              "user",
+		"postgres://fleet_app@db.example.com/fleet":                    "sslmode",
+	} {
+		base["BEDROCK_FLEET_DATABASE_URL"] = url
+		_, err := Load(env(base))
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", url, err, want)
+		}
+	}
+	base["BEDROCK_FLEET_DATABASE_URL"] = "postgres://fleet_app@db.example.com/fleet?sslmode=require"
+	base["BEDROCK_FLEET_DATABASE_PASSWORD"] = "pw"
+	if _, err := Load(env(base)); err == nil {
+		t.Error("IAM auth with a password: no error")
+	}
+}

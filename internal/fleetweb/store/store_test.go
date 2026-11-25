@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -184,5 +187,67 @@ func TestRebind(t *testing.T) {
 	s := &Store{dialect: postgres}
 	if got := s.q("a = ? AND b = ?"); got != "a = $1 AND b = $2" {
 		t.Fatal(got)
+	}
+}
+
+func TestSetupIAMUser(t *testing.T) {
+	ctx := context.Background()
+	lite, err := Open("sqlite::memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lite.Close() }()
+	if err := lite.SetupIAMUser(ctx, "fleet_app"); err == nil {
+		t.Error("sqlite: no error")
+	}
+	pg := os.Getenv("BEDROCK_FLEET_TEST_POSTGRES_URL")
+	if pg == "" {
+		t.Skip("BEDROCK_FLEET_TEST_POSTGRES_URL is not set")
+	}
+	admin := openTest(t)
+	if err := admin.SetupIAMUser(ctx, "Fleet-App; DROP"); err == nil || !strings.Contains(err.Error(), "lower-case") {
+		t.Errorf("bad name: %v", err)
+	}
+	// Stand in for RDS's rds_iam role, then set up twice.
+	for _, q := range []string{`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rds_iam') THEN CREATE ROLE rds_iam; END IF; END $$`,
+		`DROP OWNED BY fleet_iam_test`, `DROP ROLE IF EXISTS fleet_iam_test`} {
+		if _, err := admin.db.ExecContext(ctx, q); err != nil && !strings.Contains(err.Error(), "does not exist") {
+			t.Fatal(q, err)
+		}
+	}
+	for range 2 {
+		if err := admin.SetupIAMUser(ctx, "fleet_iam_test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, q := range []string{`DO $$ DECLARE t text; BEGIN FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner = 'fleet_iam_test' LOOP EXECUTE format('ALTER TABLE public.%I OWNER TO %I', t, current_user); END LOOP; END $$`,
+			`DROP OWNED BY fleet_iam_test`, `DROP ROLE fleet_iam_test`} {
+			_, _ = admin.db.ExecContext(ctx, q)
+		}
+	})
+	// Locally the role gets a password; on RDS the token stands in for it.
+	if _, err := admin.db.ExecContext(ctx, `ALTER ROLE fleet_iam_test PASSWORD 'iam-token'`); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(pg)
+	u.User = url.User("fleet_iam_test")
+	var asked string
+	app, err := OpenPostgres(u.String(), func(_ context.Context, host string, port uint16, user string) (string, error) {
+		asked = fmt.Sprintf("%s:%d %s", host, port, user)
+		return "iam-token", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.Close() }()
+	if err := app.Migrate(ctx); err != nil {
+		t.Fatalf("migrate as the IAM user: %v", err)
+	}
+	if err := app.Audit(ctx, AuditEvent{At: time.Now(), Event: "sign-in", Subject: "u"}); err != nil {
+		t.Fatalf("write as the IAM user: %v", err)
+	}
+	if !strings.HasSuffix(asked, " fleet_iam_test") || !strings.Contains(asked, ":"+u.Port()) {
+		t.Errorf("password asked for %q", asked)
 	}
 }
