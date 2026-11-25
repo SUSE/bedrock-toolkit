@@ -203,3 +203,14 @@ func TestReportEventsQueuePolicy(t *testing.T) {
 		t.Error(p)
 	}
 }
+
+func TestSameJSONRedrive(t *testing.T) {
+	want := `{"deadLetterTargetArn":"arn:aws:sqs:us-west-2:111122223333:q-dlq","maxReceiveCount":"5"}`
+	if !sameJSON(`{"maxReceiveCount":5,"deadLetterTargetArn":"arn:aws:sqs:us-west-2:111122223333:q-dlq"}`, want) {
+		t.Error("SQS's number form differs")
+	}
+	if sameJSON(`{"deadLetterTargetArn":"arn:aws:sqs:us-west-2:111122223333:q-dlq","maxReceiveCount":3}`, want) ||
+		sameJSON(`{"deadLetterTargetArn":"arn:aws:sqs:us-west-2:111122223333:q-dlq"}`, want) || sameJSON("", want) {
+		t.Error("a different policy is the same")
+	}
+}

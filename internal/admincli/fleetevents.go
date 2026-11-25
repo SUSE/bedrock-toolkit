@@ -110,14 +110,20 @@ func drift(q *queueState, want map[string]string) ([]string, map[string]string) 
 	return why, set
 }
 
+// sameJSON compares two JSON objects' fields as text: SQS takes maxReceiveCount as "5" and
+// returns it as 5.
 func sameJSON(a, b string) bool {
-	var x, y any
-	if json.Unmarshal([]byte(a), &x) != nil || json.Unmarshal([]byte(b), &y) != nil {
+	var x, y map[string]any
+	if json.Unmarshal([]byte(a), &x) != nil || json.Unmarshal([]byte(b), &y) != nil || len(x) != len(y) {
 		return false
 	}
-	xa, _ := json.Marshal(x)
-	ya, _ := json.Marshal(y)
-	return string(xa) == string(ya)
+	for k, v := range x {
+		w, ok := y[k]
+		if !ok || fmt.Sprint(v) != fmt.Sprint(w) {
+			return false
+		}
+	}
+	return true
 }
 
 func ourNotification(cfg *s3.GetBucketNotificationConfigurationOutput) (stypes.QueueConfiguration, bool) {
