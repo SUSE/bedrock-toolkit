@@ -481,4 +481,9 @@ func TestFleetShowArg(t *testing.T) {
 	if code == 0 || !strings.Contains(errs, "want <account>/<id>") {
 		t.Errorf("%d %s", code, errs)
 	}
+	// The flags are checked before any AWS call; show has no --months.
+	code, _, errs = run(t, "fleet", "show", "111122223333/team-a", "--month", "2999-01")
+	if code == 0 || !strings.Contains(errs, "--month 2999-01 is in the future") {
+		t.Errorf("%d %s", code, errs)
+	}
 }

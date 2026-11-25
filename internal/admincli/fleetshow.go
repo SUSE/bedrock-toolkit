@@ -35,7 +35,8 @@ configuration and users are always the latest report's.`,
 			if !ok || account == "" || id == "" {
 				return fmt.Errorf("%q: want <account>/<id>, such as 111122223333/team-a", args[0])
 			}
-			q := fleetQuery{By: "setup", Month: month, Compare: compare}
+			// Checked like --by day: one month, which --month may pick.
+			q := fleetQuery{By: "day", Month: month, Compare: compare, Months: 1}
 			if err := checkFleetUsageFlags(q, now); err != nil {
 				return err
 			}
