@@ -62,7 +62,7 @@
       series.push({
         name: "Forecast", type: cum ? "line" : "bar", data: fd, showSymbol: false, barMaxWidth: 14, stack: cum ? undefined : null,
         lineStyle: { type: "dashed", width: 2, color: c[0] }, itemStyle: { color: "transparent", borderColor: c[0], borderType: "dashed", borderWidth: 1 },
-        endLabel: cum ? { show: true, formatter: function () { return "forecast " + usd(f.to); }, color: c[0], fontWeight: 600, offset: [-90, -12] } : undefined,
+        endLabel: cum ? { show: true, formatter: function () { return "forecast " + usd(f.to); }, color: c[0], fontWeight: 600, textBorderWidth: 0, offset: [-90, -12] } : undefined,
       });
     }
     return merge(base(), {
@@ -105,7 +105,7 @@
       return {
         name: m.model, type: "line", smooth: metric === "rank" ? 0.3 : false, symbolSize: 7, connectNulls: false,
         stack: metric === "share" ? "s" : undefined, areaStyle: metric === "share" ? { opacity: 0.35 } : undefined,
-        endLabel: metric === "rank" ? { show: true, formatter: "{a}", fontSize: 11 } : undefined,
+        endLabel: metric === "rank" ? { show: true, formatter: "{a}", fontSize: 11, color: css("--text"), textBorderWidth: 0 } : undefined,
         data: m.periods.map(function (p) {
           if (!p.rank) return null;
           max = Math.max(max, p.rank);
@@ -114,9 +114,9 @@
       };
     });
     var opt = merge(base(), {
-      grid: { right: metric === "rank" ? 110 : 16, bottom: metric === "rank" ? 12 : 48 },
+      grid: { right: metric === "rank" ? 110 : 16, top: 20, bottom: metric === "rank" ? 24 : 48 },
       legend: { show: metric !== "rank", type: "scroll" },
-      xAxis: { type: "category", data: labels, boundaryGap: false },
+      xAxis: { type: "category", data: labels, boundaryGap: false, offset: metric === "rank" ? 14 : 0 },
       yAxis: metric === "rank"
         ? { type: "value", inverse: true, min: 1, max: max, interval: 1, axisLabel: { formatter: "#{value}" } }
         : metric === "share" ? { type: "value", max: 100, axisLabel: { formatter: "{value}%" } } : money({ type: "value" }),

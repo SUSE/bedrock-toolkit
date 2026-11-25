@@ -153,13 +153,18 @@ dt{color:var(--muted)}dd{margin:0;min-width:0}
 
 @media (max-width:1200px){.k5{grid-template-columns:repeat(3,minmax(0,1fr))}.c3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:960px){
-  .app{grid-template-columns:1fr}
+  .app{grid-template-columns:minmax(0,1fr)}
   aside{position:static;height:auto;padding:10px 14px}
   aside nav{display:flex;flex-wrap:wrap;gap:4px}aside nav small{display:none}
   .logo{margin-bottom:10px}
   .c2,.c3,.c12,.k4{grid-template-columns:1fr}.k5{grid-template-columns:repeat(2,minmax(0,1fr))}
   main{padding:0 14px 32px}.top{margin:0 -14px 16px;padding:0 14px}
   .who .user{display:none}
+}
+@media (max-width:640px){
+  .top{height:auto;flex-wrap:wrap;padding:8px 14px;row-gap:6px}.who{flex-wrap:wrap;gap:6px}
+  .k5{grid-template-columns:minmax(0,1fr)}
+  .chead{flex-wrap:wrap;gap:8px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .section{margin-bottom:16px}.barcell{width:22%;min-width:90px;vertical-align:middle}.barcell .meter{margin:0}
