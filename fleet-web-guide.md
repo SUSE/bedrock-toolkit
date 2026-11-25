@@ -68,26 +68,24 @@ and optionally to sign in to RDS), it needs only the database and your identity 
 
 ### The image
 
-Each release is published as `ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3` (also `:v1.2` and
-`:latest`), and every commit to `main` as `:main` and `:sha-<commit>`. Pin a release. The image is
-distroless, without a shell, and runs as uid 65532. It carries build provenance and an SBOM:
+Each release is published on GitHub's registry as
+`ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3` (also `:v1.2` and `:latest`), and every commit
+to `main` as `:main` and `:sha-<commit>`. It is public, so ECS and Kubernetes pull it without
+registry credentials. The image is distroless, without a shell, and runs as uid 65532. It carries
+build provenance and an SBOM.
+
+Pin it by digest, so a moved tag never changes what runs. The digest is on the release's package
+page, or:
 
 ```text
-$ docker buildx imagetools inspect ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3 --format '{{json .Provenance}}'
+$ docker buildx imagetools inspect ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3 --format '{{.Manifest.Digest}}'
+sha256:<digest>
 ```
 
-Where the app can't reach `ghcr.io` (private subnets without a NAT gateway, air-gapped clusters),
-copy the image, with both platforms, to a registry it can reach, such as ECR with its VPC
-endpoints, and use that name:
-
-```text
-$ aws ecr create-repository --repository-name bedrock-fleet
-$ aws ecr get-login-password | docker login --username AWS --password-stdin 111122223333.dkr.ecr.us-west-2.amazonaws.com
-$ docker buildx imagetools create --tag 111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.2.3 \
-    ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3
-```
-
-To build it yourself: `make image` (the tag `bedrock-fleet`).
+Then use `ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest>`. Where the app runs
+needs egress to `ghcr.io`; on AWS, see [ECS Express Mode](#on-aws-ecs-express-mode). Any registry
+the platform can pull from works too, if you copy the image there. To build it yourself:
+`make image` (the tag `bedrock-fleet`).
 
 ### On your machine, to try it
 
@@ -126,7 +124,7 @@ docker run -p 8080:8080 \
   -e BEDROCK_FLEET_SESSION_SECRET_FILE=/run/secrets/session-secret \
   -e BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
   -v "$PWD/secrets:/run/secrets:ro" \
-  ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3
+  ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest>
 ```
 
 With SQLite, mount a volume and use `sqlite:/data/fleet.db`; run one instance only. For the AWS
@@ -137,13 +135,15 @@ credentials, see [AWS credentials, wherever it runs](#aws-credentials-wherever-i
 [`deploy/aws/bedrock-fleet-ecs.yaml`](deploy/aws/bedrock-fleet-ecs.yaml) runs the app on Fargate
 behind an HTTPS load balancer with ECS Express Mode, with RDS PostgreSQL in private subnets. The
 database password and the session key are generated into Secrets Manager. The task role may only
-read the bucket and receive its events. The service needs a public IP or a NAT gateway to pull the
-image from `ghcr.io`; otherwise [copy it to ECR](#the-image). In the bucket's account and region:
+read the bucket and receive its events. The tasks pull the image from `ghcr.io`, which has no VPC
+endpoint: give the stack public `ServiceSubnetIds` (the tasks, and the one-off `db setup-iam` task,
+then get a public IP) or private subnets with a NAT gateway. They need that egress for your
+identity provider too, unless it's inside the VPC. In the bucket's account and region:
 
 ```text
 $ aws cloudformation deploy --stack-name bedrock-fleet --template-file deploy/aws/bedrock-fleet-ecs.yaml \
     --capabilities CAPABILITY_IAM --parameter-overrides \
-    Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3 \
+    Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest> \
     Bucket=bedrock-reports-111122223333 OidcIssuer=https://login.example.com OidcClientId=bedrock-fleet \
     GlobalIdPGroups=fleet-admins VpcId=vpc-0abc ServiceSubnetIds=subnet-0a,subnet-0b \
     DatabaseSubnetIds=subnet-0c,subnet-0d
@@ -173,7 +173,7 @@ Create a Secret with `database-url`, `session-secret` and, for a confidential cl
 
 ```text
 $ helm install fleet deploy/helm/bedrock-fleet \
-    --set image.tag=v1.2.3 \
+    --set image.tag=v1.2.3,image.digest=sha256:<digest> \
     --set existingSecret=bedrock-fleet \
     --set config.baseURL=https://fleet.example.com,config.bucket=bedrock-reports-111122223333,config.region=us-west-2 \
     --set config.oidc.issuer=https://login.example.com,config.oidc.clientID=bedrock-fleet \
@@ -181,8 +181,7 @@ $ helm install fleet deploy/helm/bedrock-fleet \
     --set ingress.enabled=true,ingress.host=fleet.example.com
 ```
 
-The chart uses the published image; set `image.repository` to [your copy](#the-image) otherwise.
-For the AWS credentials on EKS and on other clusters, see
+The chart uses the [published image](#the-image). For the AWS credentials on EKS and on other clusters, see
 [AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs). Account names go in `config.accountNames` (quote the IDs in a values file). For
 [IAM database authentication](#iam-database-authentication), set `config.databaseIAMAuth=true` and
 a `database-url` without a password.

@@ -7,7 +7,7 @@ Description: >-
 Parameters:
   Image:
     Type: String
-    Description: The bedrock-fleet image, for example ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3, or a copy in ECR (111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.2.3) when the service subnets have no internet access
+    Description: The bedrock-fleet image, pinned by digest, for example ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest> (any public registry works)
   Bucket:
     Type: String
     Description: The report bucket (fleet init made it)
@@ -57,7 +57,7 @@ Parameters:
     Type: AWS::EC2::VPC::Id
   ServiceSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: Subnets of the tasks. Express Mode puts the load balancer in public subnets of this VPC.
+    Description: Subnets of the tasks, which pull the image from ghcr.io - public subnets (the tasks get a public IP) or private subnets with a NAT gateway. Express Mode puts the load balancer in public subnets of this VPC.
   DatabaseSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
     Description: At least two private subnets, in different zones, for the database
@@ -337,7 +337,7 @@ Resources:
           def run(p, context):
               subnets = p["Subnets"]
               # Like Express Mode: a public IP in public subnets (a default route to an internet
-              # gateway), to pull the image. Private subnets need a NAT gateway or VPC endpoints.
+              # gateway), to pull the image from ghcr.io. Private subnets need a NAT gateway.
               public = any(is_public(s) for s in ec2.describe_subnets(SubnetIds=subnets)["Subnets"])
               out = ecs.run_task(cluster=p["Cluster"], taskDefinition=p["TaskDefinition"], launchType="FARGATE", count=1,
                                  networkConfiguration={"awsvpcConfiguration": {"subnets": subnets, "securityGroups": [p["SecurityGroup"]],

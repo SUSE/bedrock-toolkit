@@ -37,7 +37,9 @@ jobs:
             type=semver,pattern=v{{version}}
             type=semver,pattern=v{{major}}.{{minor}}
           flavor: latest=auto
+          # source links the package to this repository on GitHub (also in the index annotations).
           labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.title=bedrock-fleet
             org.opencontainers.image.description=The fleet web app of bedrock-toolkit: Amazon Bedrock usage and spend for global and group admins
             org.opencontainers.image.licenses=Apache-2.0

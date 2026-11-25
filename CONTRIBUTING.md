@@ -106,9 +106,10 @@ check workflow there.
 To release, push a `v*` tag. `.github/workflows/release.yml` runs GoReleaser
 (`.goreleaser.yaml`), which builds both CLIs and attaches the archives and checksums to the GitHub
 release, and `.github/workflows/image.yml` pushes the web app's image to
-`ghcr.io/suse/bedrock-toolkit/bedrock-fleet` with the same tag. After the first push, a maintainer
-makes the package public once (the package's settings, Change visibility); GHCR creates it
-private.
+`ghcr.io/suse/bedrock-toolkit/bedrock-fleet` with the same tag. GHCR creates the package private: after the first push, a
+maintainer makes it public once (the package's settings, Change visibility). Otherwise ECS and
+Kubernetes need registry credentials to pull it (`repositoryCredentials`, an image pull secret),
+which the guide, chart and stack don't set up.
 
 > Account IDs, names, emails, bucket names and resource IDs in this repository are placeholders
 > (for example account `111122223333` and `achen@example.com`). Replace them with your own values.

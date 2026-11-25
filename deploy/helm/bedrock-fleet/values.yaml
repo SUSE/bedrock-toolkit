@@ -3,10 +3,10 @@
 replicaCount: 2
 
 image:
-  # The published image (linux/amd64 and linux/arm64). Without internet access, copy it to your own
-  # registry (for example ECR) and set that here (see fleet-web-guide.md).
+  # The published image (linux/amd64 and linux/arm64).
   repository: ghcr.io/suse/bedrock-toolkit/bedrock-fleet
-  tag: ""            # default: the chart's appVersion (latest); pin a release, for example v1.2.3
+  tag: ""            # default: the chart's appVersion (latest); set a release, for example v1.2.3
+  digest: ""         # recommended: pin it, for example sha256:<digest> (see fleet-web-guide.md)
   pullPolicy: IfNotPresent
 
 # The app's settings, as BEDROCK_FLEET_* environment variables (see fleet-web-guide.md).

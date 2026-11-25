@@ -818,8 +818,10 @@ admin makes a group of its account.
   `:v1.2`, `:latest`) with only `GITHUB_TOKEN` and `packages: write`, OCI labels (source, licence)
   and BuildKit's SLSA provenance and SBOM in the registry. The Dockerfile cross-compiles on the
   build platform, so neither platform builds under emulation (the cgo-free SQLite driver would take
-  long there). It is the default in the guide, the chart and the stack's example; a private network
-  copies it to its own registry (ECR) with both platforms.
+  long there). It is the only documented registry (the guide, the chart and the stack's example),
+  pinned by digest. The package is public, so ECS and Kubernetes pull it without registry
+  credentials; Fargate tasks need egress to ghcr.io (a public IP or a NAT gateway: there is no VPC
+  endpoint for it, unlike ECR).
 - **Runs anywhere**: AWS is used only to read the bucket and its queue and, as an option, to sign in
   to RDS, with the SDK's default credentials. Short-lived credentials on every platform: the ECS
   task role, EKS Pod Identity or IRSA, the EC2 instance profile, a web identity from a projected
