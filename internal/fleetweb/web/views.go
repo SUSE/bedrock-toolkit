@@ -300,7 +300,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		res.Notes = append(res.Notes, fmt.Sprintf("%d setups; cost export as of %s.", setups, t.UTC().Format("Jan 2 15:04 MST")))
 	}
 	if q.By == "product" {
-		ps := fleet.UsageByProduct(us, q.Product)
+		ps := fleet.UsageByProduct(us, fleet.Pick{Product: q.Product})
 		top := 0.0
 		for _, p := range ps {
 			top = max(top, p.TrackedUSD)
@@ -321,7 +321,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		res.Tables = []table{t}
 		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.")
 	} else {
-		ds := fleet.UsageByDay(us, q.Month, q.Product, now)
+		ds := fleet.UsageByDay(us, q.Month, fleet.Pick{Product: q.Product}, now)
 		top, partial := 0.0, false
 		for _, d := range ds {
 			top = max(top, d.TrackedUSD)
@@ -364,7 +364,7 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 	if err := checkProduct(q.Product, known, months[0]+" to "+months[len(months)-1]); err != nil {
 		return result{}, err
 	}
-	ms := fleet.UsageByMonth(byMonth, months, q.Product, now)
+	ms := fleet.UsageByMonth(byMonth, months, fleet.Pick{Product: q.Product}, now)
 	res := result{Title: "Fleet usage per month", CSVHeader: []string{"MONTH", "SETUPS", "ACTIVE", "ONBOARDED", "SPEND (USD)", "PARTIAL"}}
 	if q.Product != "" {
 		res.Title += ", product " + q.Product

@@ -46,7 +46,7 @@ func ProductNames(r Report) []string {
 // AddCounts sums two counts.
 func AddCounts(a, b Counts) Counts {
 	return Counts{Onboarded: a.Onboarded + b.Onboarded, SetUp: a.SetUp + b.SetUp, Paused: a.Paused + b.Paused,
-		IAMUsers: a.IAMUsers + b.IAMUsers}
+		IAMUsers: a.IAMUsers + b.IAMUsers, NearLimit: a.NearLimit + b.NearLimit}
 }
 
 // Active is a setup's active (at least $0.01 this month) and onboarded users from its daily usage

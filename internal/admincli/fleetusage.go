@@ -73,9 +73,9 @@ func writeFleetUsage(a *App, by, product, month string, reports []fleet.Report, 
 		}
 	}
 	if by == "product" {
-		out.Products = fleet.UsageByProduct(us, product)
+		out.Products = fleet.UsageByProduct(us, fleet.Pick{Product: product})
 	} else {
-		out.Days = fleet.UsageByDay(us, month, product, now)
+		out.Days = fleet.UsageByDay(us, month, fleet.Pick{Product: product}, now)
 	}
 	if a.JSON {
 		return cli.WriteJSON(a.Out, out)
@@ -170,7 +170,7 @@ func writeFleetMonths(a *App, product string, months []string, reports []fleet.R
 				strings.Join(slices.Sorted(maps.Keys(known)), ", "))
 		}
 	}
-	out := FleetMonthsJSON{Product: product, Months: fleet.UsageByMonth(byMonth, months, product, now)}
+	out := FleetMonthsJSON{Product: product, Months: fleet.UsageByMonth(byMonth, months, fleet.Pick{Product: product}, now)}
 	if a.JSON {
 		return cli.WriteJSON(a.Out, out)
 	}

@@ -39,19 +39,19 @@ func TestUsageAggregates(t *testing.T) {
 			[]usage.FleetProduct{{Product: "rancher", ActiveUsers: 1, Onboarded: 4, TrackedUSD: 5}},
 			usage.FleetDay{Date: "2026-05-01", ActiveUsers: 1, TrackedUSD: 5, Products: []usage.FleetProduct{{Product: "rancher", ActiveUsers: 1, TrackedUSD: 5}}}),
 	}
-	p := UsageByProduct(us, "")
+	p := UsageByProduct(us, Pick{})
 	if len(p) != 2 || p[0] != (ProductUsage{"rancher", 2, 3, 7, 15}) || p[1].Product != "suma" {
 		t.Fatalf("%+v", p)
 	}
-	if p = UsageByProduct(us, "suma"); len(p) != 1 || p[0].Setups != 1 {
+	if p = UsageByProduct(us, Pick{Product: "suma"}); len(p) != 1 || p[0].Setups != 1 {
 		t.Fatalf("%+v", p)
 	}
 	now := time.Date(2026, 5, 14, 9, 0, 0, 0, time.UTC)
-	d := UsageByDay(us, "2026-05", "", now)
+	d := UsageByDay(us, "2026-05", Pick{}, now)
 	if len(d) != 14 || d[0] != (DayUsage{"2026-05-01", 3, 9, false}) || d[10].Partial || !d[11].Partial || d[11].Date != "2026-05-12" {
 		t.Fatalf("partial from the oldest export's day: %+v", d)
 	}
-	if d = UsageByDay(us, "2026-05", "rancher", now); d[0].TrackedUSD != 8 || d[0].ActiveUsers != 2 || d[12].TrackedUSD != 7 {
+	if d = UsageByDay(us, "2026-05", Pick{Product: "rancher"}, now); d[0].TrackedUSD != 8 || d[0].ActiveUsers != 2 || d[12].TrackedUSD != 7 {
 		t.Fatalf("%+v", d)
 	}
 	if got := UsageProducts(us); len(got) != 2 || got[0] != "rancher" {
@@ -74,12 +74,12 @@ func TestUsageByMonth(t *testing.T) {
 		},
 	}
 	now := time.Date(2026, 5, 14, 9, 0, 0, 0, time.UTC)
-	m := UsageByMonth(byMonth, LastMonths("2026-05", 3), "", now)
+	m := UsageByMonth(byMonth, LastMonths("2026-05", 3), Pick{}, now)
 	if len(m) != 3 || m[0] != (MonthUsage{Month: "2026-03"}) || m[1] != (MonthUsage{"2026-04", 1, 1, 2, 3.5, false}) ||
 		m[2] != (MonthUsage{"2026-05", 2, 4, 8, 16, true}) {
 		t.Fatalf("%+v", m)
 	}
-	if m = UsageByMonth(byMonth, []string{"2026-04", "2026-05"}, "suma", now); m[0] != (MonthUsage{Month: "2026-04"}) ||
+	if m = UsageByMonth(byMonth, []string{"2026-04", "2026-05"}, Pick{Product: "suma"}, now); m[0] != (MonthUsage{Month: "2026-04"}) ||
 		m[1] != (MonthUsage{"2026-05", 2, 2, 5, 6, true}) {
 		t.Fatalf("product: %+v", m)
 	}

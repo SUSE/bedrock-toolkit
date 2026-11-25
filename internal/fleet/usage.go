@@ -118,12 +118,14 @@ type DayUsage struct {
 	Partial     bool    `json:"partial"`
 }
 
-// UsageByProduct sums the setups' month per product, most spend first; product keeps only that one.
-func UsageByProduct(us map[string]*usage.FleetUsage, product string) []ProductUsage {
+// UsageByProduct sums the setups' month per product, most spend first, of the usage pick keeps.
+// With a call region, a product's onboarded users are all of them, wherever they call from.
+func UsageByProduct(us map[string]*usage.FleetUsage, pick Pick) []ProductUsage {
 	by := map[string]*ProductUsage{}
 	for _, u := range us {
 		for _, p := range u.Products {
-			if product != "" && p.Product != product {
+			active, usd, ok := pick.take(p)
+			if !ok {
 				continue
 			}
 			t := by[p.Product]
@@ -132,9 +134,9 @@ func UsageByProduct(us map[string]*usage.FleetUsage, product string) []ProductUs
 				by[p.Product] = t
 			}
 			t.Setups++
-			t.ActiveUsers += p.ActiveUsers
+			t.ActiveUsers += active
 			t.Onboarded += p.Onboarded
-			t.TrackedUSD += p.TrackedUSD
+			t.TrackedUSD += usd
 		}
 	}
 	out := make([]ProductUsage, 0, len(by))
@@ -151,9 +153,9 @@ func UsageByProduct(us map[string]*usage.FleetUsage, product string) []ProductUs
 	return out
 }
 
-// UsageByDay sums the setups per day of month, through today; product counts only that product.
-// Days from the oldest setup's export time on are partial in the current month.
-func UsageByDay(us map[string]*usage.FleetUsage, month, product string, now time.Time) []DayUsage {
+// UsageByDay sums the setups per day of month, through today, of the usage pick keeps. Days from
+// the oldest setup's export time on are partial in the current month.
+func UsageByDay(us map[string]*usage.FleetUsage, month string, pick Pick, now time.Time) []DayUsage {
 	by := map[string]*DayUsage{}
 	var oldest time.Time
 	for _, u := range us {
@@ -166,15 +168,15 @@ func UsageByDay(us map[string]*usage.FleetUsage, month, product string, now time
 				t = &DayUsage{Date: d.Date}
 				by[d.Date] = t
 			}
-			if product == "" {
+			if pick == (Pick{}) {
 				t.ActiveUsers += d.ActiveUsers
 				t.TrackedUSD += d.TrackedUSD
 				continue
 			}
 			for _, p := range d.Products {
-				if p.Product == product {
-					t.ActiveUsers += p.ActiveUsers
-					t.TrackedUSD += p.TrackedUSD
+				if active, usd, ok := pick.take(p); ok {
+					t.ActiveUsers += active
+					t.TrackedUSD += usd
 				}
 			}
 		}
@@ -226,19 +228,19 @@ type MonthUsage struct {
 	Partial bool `json:"partial"`
 }
 
-// UsageByMonth sums each month's setups (byMonth: month to ReadUsage's result), in months' order;
-// product counts only that product. A month without data has zeros.
-func UsageByMonth(byMonth map[string]map[string]*usage.FleetUsage, months []string, product string, now time.Time) []MonthUsage {
+// UsageByMonth sums each month's setups (byMonth: month to ReadUsage's result), in months' order,
+// of the usage pick keeps. A month without data has zeros.
+func UsageByMonth(byMonth map[string]map[string]*usage.FleetUsage, months []string, pick Pick, now time.Time) []MonthUsage {
 	out := make([]MonthUsage, 0, len(months))
 	for _, m := range months {
 		mu := MonthUsage{Month: m, Partial: m == now.UTC().Format("2006-01")}
-		for _, p := range UsageByProduct(byMonth[m], product) {
+		for _, p := range UsageByProduct(byMonth[m], pick) {
 			mu.ActiveUsers += p.ActiveUsers
 			mu.Onboarded += p.Onboarded
 			mu.TrackedUSD += p.TrackedUSD
 		}
 		for _, u := range byMonth[m] {
-			if product == "" || slices.ContainsFunc(u.Products, func(p usage.FleetProduct) bool { return p.Product == product }) {
+			if pick == (Pick{}) || slices.ContainsFunc(u.Products, func(p usage.FleetProduct) bool { _, _, ok := pick.take(p); return ok }) {
 				mu.Setups++
 			}
 		}
