@@ -62,7 +62,11 @@
       series.push({
         name: "Forecast", type: cum ? "line" : "bar", data: fd, showSymbol: false, barMaxWidth: 14, stack: cum ? undefined : null,
         lineStyle: { type: "dashed", width: 2, color: c[0] }, itemStyle: { color: "transparent", borderColor: c[0], borderType: "dashed", borderWidth: 1 },
-        endLabel: cum ? { show: true, formatter: function () { return "forecast " + usd(f.to); }, color: c[0], fontWeight: 600, textBorderWidth: 0, offset: [-90, -12] } : undefined,
+        // A mark on the last point, not endLabel: the series starts with nulls, which put endLabel at NaN.
+        markPoint: cum ? { symbol: "circle", symbolSize: 6, itemStyle: { color: c[0] }, silent: true, animation: false,
+          data: [{ coord: [f.to_day - 1, fd[f.to_day - 1]] }],
+          label: { show: true, position: "top", align: "right", offset: [0, -2], color: c[0], fontWeight: 600,
+            formatter: function () { return "forecast " + usd(f.to); } } } : undefined,
       });
     }
     return merge(base(), {
