@@ -1,0 +1,16 @@
+{{define "access.html"}}{{template "head" .}}{{$a := .Access}}
+<div class="titlebar"><div><h1>Access</h1><div class="sub">Who may see what. Change it with <code>bedrock-admin fleet group</code> and the app's role mapping; the app is read-only.</div></div></div>
+<div class="grid c12">
+<div class="card"><div class="chead"><div><h3>Global admins</h3><div class="hint">IdP groups that see every setup</div></div></div>
+{{range $a.GlobalIdP}}<code>{{.}}</code>{{else}}<p class="empty">No IdP group is mapped to global.</p>{{end}}</div>
+<div class="card"><div class="chead"><div><h3>Group admins</h3><div class="hint">Each fleet group's IdP groups (web app) and IAM readers (CLI, through its access point)</div></div></div>
+<div class="scroll"><table><thead><tr><th>Group</th><th>Members</th><th>IdP groups</th><th>IAM readers</th></tr></thead><tbody>
+{{range $a.Groups}}<tr><td><a href="/?group={{.Name}}">{{.Name}}</a></td><td>{{range .Members}}<code>{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td>{{range .IdPGroups}}<code>{{.}}</code>{{else}}<span class="hint">none: no web access</span>{{end}}</td><td>{{range .Readers}}<code>{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="4" class="empty">No groups yet: <code>bedrock-admin fleet group create</code></td></tr>{{end}}
+</tbody></table></div></div>
+</div>
+<div class="card"><div class="chead"><div><h3>Recent sign-ins</h3><div class="hint">The last 50; all of them under <a href="/audit">Sign-ins</a></div></div></div>
+<div class="scroll"><table><thead><tr><th>Time (UTC)</th><th>Event</th><th>Email</th><th>Roles</th></tr></thead><tbody>
+{{range $a.SignIns}}<tr><td>{{.At.UTC.Format "2006-01-02 15:04:05"}}</td><td><span class="tag{{if eq .Event "sign-in"}} good{{else if eq .Event "denied"}} bad{{end}}">{{.Event}}</span></td><td>{{.Email}}</td><td>{{.Roles}}</td></tr>{{else}}<tr><td colspan="4" class="empty">No sign-ins yet.</td></tr>{{end}}
+</tbody></table></div></div>
+{{template "foot" .}}{{end}}

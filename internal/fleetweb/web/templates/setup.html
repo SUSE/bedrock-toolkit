@@ -1,0 +1,67 @@
+{{define "setup.html"}}{{template "head" .}}{{$p := .Setup}}{{$r := $p.Detail.Report}}{{$st := $p.Detail.Stats}}{{$cmp := $p.Detail.Compare}}
+<div class="titlebar">
+<div><h1>{{$r.ID}} <span class="tag {{$p.Status.Class}}">{{$p.Status.Text}}</span></h1>
+<div class="sub">Account {{$r.Account}} · {{$r.Region}}{{if $p.Groups}} · group {{joinComma $p.Groups}}{{end}} · last report {{$r.ReportedAt.UTC.Format "Jan 2 15:04 UTC"}}</div></div>
+<form class="filters" method="get" data-autosubmit>
+<label>Month<select name="month">{{range $p.MonthOptions}}<option value="{{.}}"{{if eq . $p.Detail.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>
+<label>Compare to<select name="compare"><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $p.MonthOptions}}{{if ne . $p.Detail.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
+<button class="btn ghost apply" type="submit">Apply</button>
+<a class="btn" href="/api/setups/{{$r.Account}}/{{$r.ID}}?month={{$p.Detail.Month}}{{if $cmp}}&amp;compare={{$cmp}}{{end}}" download="{{$r.Account}}-{{$r.ID}}-{{$p.Detail.Month}}.json">⤓ Export report</a>
+</form>
+</div>
+<nav class="tabs" aria-label="Sections"><a href="#overview" aria-current="true">Overview</a><a href="#users">Users ({{len $p.Users}})</a><a href="#config">Configuration</a></nav>
+
+<section id="overview">
+<div class="grid k4">
+<div class="card kpi"><div class="lbl">Spend to date</div>
+{{if $st.HasUsage}}<div class="val">${{dollars $st.TrackedUSD}}</div>{{with change $st.ChangePercent true}}<div class="delta {{.Class}}">{{.Text}} vs same day {{short $cmp}}</div>{{end}}
+{{else}}<div class="val">—</div><div class="hint">No daily usage file for {{short $p.Detail.Month}}.</div>{{end}}
+<div class="hint">Budget spend in report: ${{money $r.SpendUSD}} ({{$r.Month}})</div></div>
+<div class="card kpi"><div class="lbl">End-of-month forecast</div>
+{{if $st.ForecastUSD}}<div class="val">${{dollars (deref $st.ForecastUSD)}}</div>
+{{if $r.Defaults.LimitUSD}}{{$cap := mulf $r.Defaults.LimitUSD $r.Users.Onboarded}}{{if gt $cap 0.0}}{{$share := pctOf (deref $st.ForecastUSD) $cap}}
+<svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (min100 $share)}}" height="6"/></svg>
+<div class="hint">{{pct $share}} of the sum of user limits (${{dollars $cap}})</div>{{end}}{{end}}
+{{else}}<div class="val">—</div><div class="hint">Needs a complete day of usage in the current month.</div>{{end}}</div>
+<div class="card kpi"><div class="lbl">Active / onboarded</div><div class="val">{{$p.Active}} <small>/ {{$r.Users.Onboarded}}</small></div>
+<div class="hint">{{add $r.Users.Onboarded (mul -1 $r.Users.SetUp)}} invited, not set up</div></div>
+<div class="card kpi"><div class="lbl">Near limit / paused</div><div class="val">{{$r.Users.NearLimit}} <small>/ {{$r.Users.Paused}}</small></div>
+<div class="hint">alerts at {{range $i, $a := $r.Defaults.AlertAtPercent}}{{if $i}}, {{end}}{{$a}}%{{else}}none{{end}}, pause at {{$r.Defaults.PauseAtPercent}}%</div></div>
+</div>
+
+<script type="application/json" id="setup-data">{{json $p.Charts}}</script>
+<div class="grid c2">
+<div class="card chart" data-chart="daily" data-src="setup-data">
+<div class="chead"><div><h3>Daily spend</h3><div class="hint">{{short $p.Detail.Month}}{{if $cmp}} vs {{short $cmp}} · bars: {{short $p.Detail.Month}}, line: {{short $cmp}}{{end}}{{if $p.Charts.Forecast}} · outlined: forecast{{end}}</div></div>
+<div class="tools"><span class="seg" data-mode><button type="button" data-v="daily" aria-pressed="true">Daily</button><button type="button" data-v="cumulative" aria-pressed="false">Cumulative</button></span>{{template "charttable"}}</div></div>
+<div class="plot" role="img" aria-label="Daily spend of the setup"></div>
+<div class="fallback scroll"><table><thead><tr><th>Day</th>{{range $p.Charts.Series}}<th class="num">{{.Name}}</th>{{end}}</tr></thead><tbody>
+{{range $i, $day := days $p.Charts.Series}}<tr><td>{{$day}}</td>{{range $p.Charts.Series}}<td class="num">{{with at .Daily $i}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
+</tbody></table></div>
+</div>
+<div class="card">
+<div class="chead"><div><h3>Where users call from</h3><div class="hint">Billing region · spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div></div>
+{{range $i, $x := $p.Regions}}{{template "hb" (dict "Row" $x "Class" (color $i) "Right" (or (and $cmp "change") "users"))}}{{else}}<p class="empty">No calls with a known region this month.</p>{{end}}
+{{if $p.NoRegion}}<p class="hint">{{$p.NoRegion}} users with no calls this month{{if eq $r.Source "apply"}}, or a report from apply,{{end}} have no region yet.</p>{{end}}
+<h3 class="sp">By model</h3>
+{{range $p.Models}}{{template "hb" (dict "Row" . "Class" "" "Right" "share")}}{{else}}<p class="empty">No model usage this month.</p>{{end}}
+</div>
+</div>
+</section>
+
+<div class="grid c12">
+<section id="config" class="card"><div class="chead"><h3>Configuration</h3><span class="hint">from the last report</span></div>
+<dl>{{range $p.Config}}<dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{end}}{{range .Codes}}<code>{{.}}</code>{{end}}</dd>{{end}}</dl></section>
+<section id="users" class="card"><div class="chead"><div><h3>Users</h3><div class="hint">By spend in {{short $p.Detail.Month}}</div></div>
+<div class="tools"><input class="search" type="search" placeholder="Search email…" aria-label="Search users" data-search="users"></div></div>
+{{if $p.Detail.NotListed}}<p class="hint">{{$p.Detail.NotListed}}</p>{{end}}
+<div class="scroll"><table id="users-table" data-table data-page="20"><thead><tr><th class="sortable">User</th><th class="sortable">Product</th><th class="sortable">Regions</th><th class="sortable">Status</th><th class="num sortable">Spend</th><th class="num sortable">% of limit</th><th class="num sortable">Forecast</th></tr></thead><tbody>
+{{range $p.Users}}<tr><td>{{.Email}}</td><td>{{noProduct .Product}}</td><td>{{if .Regions}}{{joinComma .Regions}}{{else}}<span class="hint">no calls yet</span>{{end}}</td>
+<td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.SpendUSD}}">${{money .SpendUSD}}</td>
+<td class="num" data-v="{{with .LimitPercent}}{{.}}{{end}}">{{with .LimitPercent}}{{pct .}}{{else}}—{{end}}</td>
+<td class="num" data-v="{{with .ForecastUSD}}{{.}}{{end}}">{{with .ForecastUSD}}${{money .}}{{else}}—{{end}}</td></tr>
+{{else}}<tr><td colspan="7" class="empty">No users listed.</td></tr>{{end}}
+</tbody></table></div>
+</section>
+</div>
+{{template "foot" .}}{{end}}

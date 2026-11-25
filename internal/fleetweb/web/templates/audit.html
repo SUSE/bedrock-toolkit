@@ -1,8 +1,11 @@
 {{define "audit.html"}}{{template "head" .}}
-<h1>Sign-ins</h1>
-<div class="scroll"><table>
-<thead><tr><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Email</th><th scope="col">Subject</th><th scope="col">Roles</th><th scope="col">From</th><th scope="col">Detail</th></tr></thead>
-<tbody>{{range .Audit}}<tr><td>{{.At.UTC.Format "2006-01-02 15:04:05"}}</td><td>{{.Event}}</td><td>{{.Email}}</td><td>{{.Subject}}</td><td>{{.Roles}}</td><td>{{.Remote}}</td><td>{{.Detail}}</td></tr>{{else}}<tr><td colspan="7">No sign-ins yet.</td></tr>{{end}}</tbody>
+<div class="titlebar"><div><h1>Sign-ins</h1><div class="sub">The last 200 sign-in events</div></div></div>
+<div class="card">
+<div class="chead"><span></span><div class="tools"><input class="search" type="search" placeholder="Search email, event…" aria-label="Search sign-ins" data-search="audit-t"></div></div>
+<div class="scroll"><table id="audit-t" data-table data-page="50">
+<thead><tr><th class="sortable">Time (UTC)</th><th class="sortable">Event</th><th class="sortable">Email</th><th class="sortable">Subject</th><th class="sortable">Roles</th><th class="sortable">From</th><th>Detail</th></tr></thead>
+<tbody>{{range .Audit}}<tr><td>{{.At.UTC.Format "2006-01-02 15:04:05"}}</td><td><span class="tag{{if eq .Event "sign-in"}} good{{else if eq .Event "denied"}} bad{{end}}">{{.Event}}</span></td><td>{{.Email}}</td><td>{{.Subject}}</td><td>{{.Roles}}</td><td>{{.Remote}}</td><td>{{.Detail}}</td></tr>{{else}}<tr><td colspan="7" class="empty">No sign-ins yet.</td></tr>{{end}}</tbody>
 </table></div>
-<p class="note">The last 200 events. "From" is the client address; a forwarded address is as the proxy said.</p>
+<ul class="notes"><li>"From" is the client address; a forwarded address is as the proxy said.</li></ul>
+</div>
 {{template "foot" .}}{{end}}

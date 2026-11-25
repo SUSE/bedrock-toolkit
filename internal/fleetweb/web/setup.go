@@ -1,0 +1,210 @@
+package web
+
+import (
+	"cmp"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
+	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
+	"github.com/SUSE/bedrock-toolkit/internal/usage"
+)
+
+// userView is a user of the setup page.
+type userView struct {
+	fleet.UserRow
+	Status status `json:"status"`
+	// LimitPercent is the share of their limit spent; nil without a limit.
+	LimitPercent *float64 `json:"limit_percent,omitempty"`
+}
+
+// setting is a line of the setup's configuration.
+type setting struct {
+	Label string   `json:"label"`
+	Value string   `json:"value,omitempty"`
+	Codes []string `json:"codes,omitempty"`
+}
+
+// setupPage is the setup page and /api/setups/{account}/{id}.
+type setupPage struct {
+	Detail fleet.SetupDetail `json:"detail"`
+	Groups []string          `json:"groups,omitempty"`
+	Status status            `json:"status"`
+	Charts struct {
+		Series   []series      `json:"series"`
+		Forecast *forecastLine `json:"forecast,omitempty"`
+	} `json:"charts"`
+	Regions  []breakRow `json:"regions"`
+	Models   []breakRow `json:"models"`
+	Products []breakRow `json:"products"`
+	Users    []userView `json:"users"`
+	Config   []setting  `json:"config"`
+	// NoRegion is the onboarded users without a region this month: no calls yet, or a report from
+	// apply, which doesn't read the cost export.
+	NoRegion int `json:"no_region"`
+	// Active is the users who spent at least $0.01 in the month.
+	Active int `json:"active_users"`
+
+	MonthOptions []string `json:"-"`
+}
+
+func userStatus(u fleet.UserRow) status {
+	switch {
+	case u.Paused:
+		return status{"paused", "bad"}
+	case u.LimitUSD > 0 && u.SpendUSD >= u.LimitUSD*fleet.NearLimitPercent/100:
+		return status{"near limit", "warn"}
+	case !u.SetUp:
+		return status{"not set up", "muted"}
+	case u.SpendUSD > 0 || len(u.Regions) > 0:
+		return status{"active", "good"}
+	}
+	return status{"no calls yet", "muted"}
+}
+
+func percents(ps []int) string {
+	var s []string
+	for _, p := range ps {
+		s = append(s, fmt.Sprintf("%d%%", p))
+	}
+	return cmp.Or(strings.Join(s, ", "), "none")
+}
+
+func configOf(r fleet.Report) []setting {
+	models := setting{Label: "Models", Codes: r.Models}
+	if len(r.Models) == 0 {
+		models.Value = "any Claude model"
+	}
+	emails := "off: the report has counts only"
+	if r.IncludeEmails == nil {
+		emails = "unknown (older version)"
+	} else if *r.IncludeEmails {
+		emails = "on"
+	}
+	source := r.Source
+	switch r.Source {
+	case "lambda":
+		source = "daily report"
+	case "apply":
+		source = "apply"
+	}
+	limit := "none"
+	if r.Defaults.LimitUSD > 0 {
+		limit = fmt.Sprintf("$%s per user per month", money2(r.Defaults.LimitUSD))
+	}
+	return []setting{
+		{Label: "Setup ID", Codes: []string{r.ID}},
+		{Label: "Account", Value: r.Account},
+		{Label: "Region", Value: r.Region},
+		{Label: "Version", Value: r.Version},
+		{Label: "Default product", Value: cmp.Or(r.Product, fleet.NoProduct)},
+		models,
+		{Label: "Monthly limit", Value: limit},
+		{Label: "Alerts at", Value: percents(r.Defaults.AlertAtPercent)},
+		{Label: "Pause at", Value: fmt.Sprintf("%d%%", r.Defaults.PauseAtPercent)},
+		{Label: "Web search", Value: map[bool]string{true: "on", false: "off"}[r.WebSearch]},
+		{Label: "Include emails", Value: emails},
+		{Label: "Status", Value: r.Status},
+		{Label: "Last report", Value: r.ReportedAt.UTC().Format("2006-01-02 15:04 UTC") + " from " + source},
+	}
+}
+
+// findSetup is the setup account/id among those the admin may see.
+func findSetup(v *data.View, account, id string) (fleet.Report, bool) {
+	i := slices.IndexFunc(v.Reports, func(r fleet.Report) bool { return r.Account == account && r.ID == id })
+	if i < 0 {
+		return fleet.Report{}, false
+	}
+	return v.Reports[i], true
+}
+
+// buildSetup makes the page of setup r for the month and compare month of q.
+func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupPage {
+	k := fleet.Key(r.Account, r.ID)
+	compare := q.CompareTo()
+	cur, prev := v.Usage[q.Month][k], v.Usage[compare][k]
+	p := setupPage{Detail: fleet.Detail(r, cur, prev, q.Month, compare, now), Groups: groupsOf(v.Groups, r.Account, r.ID),
+		Status: setupStatus(r, now), Regions: []breakRow{}, Models: []breakRow{}, Products: []breakRow{}, Users: []userView{}}
+	one := func(u *usage.FleetUsage) map[string]*usage.FleetUsage {
+		if u == nil {
+			return nil
+		}
+		return map[string]*usage.FleetUsage{k: u}
+	}
+	main := monthSeries(one(cur), q.Month, fleet.Pick{}, now)
+	p.Charts.Series = append(p.Charts.Series, main)
+	if compare != "" {
+		p.Charts.Series = append(p.Charts.Series, monthSeries(one(prev), compare, fleet.Pick{}, now))
+	}
+	p.Charts.Forecast = forecastOf(main, q.Month, p.Detail.Stats.ForecastUSD, now)
+	through := fleet.Through(one(prev), fleet.CompareDay(q.Month, now))
+	p.Regions = breakRows(p.Detail.Regions, fleet.UsageByRegion(through, ""), compare != "")
+	p.Models = breakRows(p.Detail.Models, fleet.UsageByModel(through, ""), compare != "")
+	var ps, pp []fleet.SliceUsage
+	for _, x := range p.Detail.Products {
+		ps = append(ps, fleet.SliceUsage{Key: x.Product, ActiveUsers: x.ActiveUsers, TrackedUSD: x.TrackedUSD})
+	}
+	for _, x := range fleet.UsageByProduct(through, fleet.Pick{}) {
+		pp = append(pp, fleet.SliceUsage{Key: x.Product, TrackedUSD: x.TrackedUSD})
+	}
+	p.Products = breakRows(ps, pp, compare != "")
+	for _, u := range p.Detail.Users {
+		uv := userView{UserRow: u, Status: userStatus(u)}
+		if u.LimitUSD > 0 {
+			pct := float64(int(u.SpendUSD/u.LimitUSD*100 + 0.5))
+			uv.LimitPercent = &pct
+		}
+		if len(u.Regions) == 0 {
+			p.NoRegion++
+		}
+		p.Users = append(p.Users, uv)
+	}
+	slices.SortStableFunc(p.Users, func(a, b userView) int {
+		return cmp.Or(cmp.Compare(b.SpendUSD, a.SpendUSD), cmp.Compare(a.Email, b.Email))
+	})
+	if n, _, ok := fleet.Active(cur, q.Month); ok {
+		p.Active = n
+	}
+	p.Config = configOf(r)
+	return p
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	s.setupOut(w, r, false)
+}
+
+func (s *Server) setupAPI(w http.ResponseWriter, r *http.Request) {
+	s.setupOut(w, r, true)
+}
+
+func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
+	p, v, ok := s.sessionFor(w, r, api)
+	if !ok {
+		return
+	}
+	now := s.Now().UTC()
+	q, err := parseDash(r.URL.Query(), now)
+	account, id := r.PathValue("account"), r.PathValue("id")
+	rep, found := findSetup(v, account, id)
+	switch {
+	case err != nil:
+		s.fail(w, api, http.StatusBadRequest, err.Error())
+		return
+	case !found:
+		s.fail(w, api, http.StatusNotFound, fmt.Sprintf("No setup %s/%s among those you may see.", account, id))
+		return
+	}
+	sp := buildSetup(v, rep, q, now)
+	if api {
+		writeJSON(w, sp)
+		return
+	}
+	pg := s.page(p, v, query{By: "setup"}, now)
+	pg.Title, pg.Nav, pg.Setup, pg.Dash = rep.ID, "setup", &sp, &dashboard{Query: q}
+	sp.MonthOptions = monthOptions(now.UTC().Format("2006-01"))
+	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Setups", "/setups"}, {rep.ID, ""}}
+	s.render(w, http.StatusOK, "setup.html", pg)
+}

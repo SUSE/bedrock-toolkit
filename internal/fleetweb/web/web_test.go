@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -53,18 +56,24 @@ func snapshot() *data.Snapshot {
 			ReportedAt: now.Add(-time.Hour), Month: "2026-05", SpendUSD: spend, Users: fleet.Counts{Onboarded: 1, SetUp: 1},
 			IncludeEmails: &yes, People: []fleet.Person{{Email: email, Kind: "sso", Product: "rancher", SetUp: true}}}
 	}
-	us := func(account, id string, spend float64) *usage.FleetUsage {
-		return &usage.FleetUsage{Schema: 1, Account: account, ID: id, Month: "2026-05",
-			Days:     []usage.FleetDay{{Date: "2026-05-19", ActiveUsers: 1, TrackedUSD: spend}},
-			Products: []usage.FleetProduct{{Product: "rancher", ActiveUsers: 1, Onboarded: 1, TrackedUSD: spend}}}
+	us := func(account, id, month string, spend float64) *usage.FleetUsage {
+		p := usage.FleetProduct{Product: "rancher", ActiveUsers: 1, Onboarded: 1, TrackedUSD: spend,
+			Regions: []usage.FleetSlice{{Key: "us-east-1", ActiveUsers: 1, TrackedUSD: spend}},
+			Models:  []usage.FleetSlice{{Key: "claude-sonnet-4", ActiveUsers: 1, TrackedUSD: spend}}}
+		return &usage.FleetUsage{Schema: 1, Account: account, ID: id, Month: month, AsOf: now.Add(-2 * time.Hour).Format(time.RFC3339),
+			Days:     []usage.FleetDay{{Date: month + "-02", ActiveUsers: 1, TrackedUSD: spend, Products: []usage.FleetProduct{p}}},
+			Products: []usage.FleetProduct{p}}
 	}
 	return &data.Snapshot{Generation: 1, LoadedAt: now, Updated: now.Add(-time.Hour),
 		Reports: []fleet.Report{rep("111122223333", "a1", "achen@example.com", 10), rep("444455556666", "b1", "bsmith@example.com", 20)},
 		Groups: []fleet.Group{{Name: "team-a", Members: []string{"111122223333"}, IdPGroups: []string{"idp-team-a"}},
 			{Name: "team-b", Members: []string{"444455556666"}, IdPGroups: []string{"idp-team-b"}}},
-		Usage: map[string]map[string]*usage.FleetUsage{"2026-05": {
-			fleet.Key("111122223333", "a1"): us("111122223333", "a1", 10),
-			fleet.Key("444455556666", "b1"): us("444455556666", "b1", 20)}},
+		Usage: map[string]map[string]*usage.FleetUsage{
+			"2026-05": {
+				fleet.Key("111122223333", "a1"): us("111122223333", "a1", "2026-05", 10),
+				fleet.Key("444455556666", "b1"): us("444455556666", "b1", "2026-05", 20)},
+			"2026-04": {
+				fleet.Key("111122223333", "a1"): us("111122223333", "a1", "2026-04", 8)}},
 		Problems: []string{"reports/999988887777/x.json: bad"}}
 }
 
@@ -145,7 +154,7 @@ func TestSignedOutRedirects(t *testing.T) {
 func TestGlobalAdminSeesEverything(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
-	code, body, h := a.get(t, "/", c)
+	code, body, h := a.get(t, "/setups", c)
 	if code != 200 || !strings.Contains(body, "111122223333") || !strings.Contains(body, "444455556666") || !strings.Contains(body, "999988887777") {
 		t.Fatalf("got %d:\n%s", code, body)
 	}
@@ -160,7 +169,8 @@ func TestGlobalAdminSeesEverything(t *testing.T) {
 func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-team-a", "idp-other")
-	for _, path := range []string{"/", "/?format=csv", "/products", "/products?format=csv", "/days", "/months?format=csv", "/groups", "/groups?format=csv",
+	for _, path := range []string{"/", "/api/dashboard", "/?compare=2026-04", "/setups", "/setups?format=csv", "/setups/111122223333/a1",
+		"/api/setups/111122223333/a1", "/regions", "/models?format=csv", "/products", "/products?format=csv", "/days", "/months?format=csv", "/groups", "/groups?format=csv",
 		"/users?account=111122223333"} {
 		code, body, _ := a.get(t, path, c)
 		if code != 200 {
@@ -172,7 +182,7 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/users?account=111122223333,444455556666", "/?account=444455556666&format=csv"} {
+	for _, path := range []string{"/users?account=111122223333,444455556666", "/setups?account=444455556666&format=csv"} {
 		code, body, _ := a.get(t, path, c)
 		if code != 400 || !strings.Contains(body, "known accounts: 111122223333") || strings.Contains(body, "bsmith") || strings.Contains(body, "20.00") {
 			t.Errorf("%s: %d %s", path, code, body)
@@ -181,11 +191,20 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 	if code, body, _ := a.get(t, "/users?account=111122223333", c); code != 200 || !strings.Contains(body, "achen@example.com") {
 		t.Errorf("own users: %d %s", code, body)
 	}
-	if code, body, _ := a.get(t, "/?group=team-b", c); code != 400 || strings.Contains(body, "444455556666") {
-		t.Errorf("other group: %d %s", code, body)
+	for _, path := range []string{"/setups?group=team-b", "/?group=team-b", "/api/dashboard?group=team-b"} {
+		if code, body, _ := a.get(t, path, c); code != 400 || strings.Contains(body, "444455556666") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
 	}
-	if code, _, _ := a.get(t, "/audit", c); code != 403 {
-		t.Errorf("audit: %d", code)
+	for _, path := range []string{"/setups/444455556666/b1", "/api/setups/444455556666/b1"} {
+		if code, body, _ := a.get(t, path, c); code != 404 || strings.Contains(body, "bsmith") || strings.Contains(body, "20.00") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	for _, path := range []string{"/audit", "/access"} {
+		if code, _, _ := a.get(t, path, c); code != 403 {
+			t.Errorf("%s: %d", path, code)
+		}
 	}
 }
 
@@ -203,7 +222,7 @@ func TestAccessFollowsTheCurrentGroups(t *testing.T) {
 func TestCSV(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
-	code, body, h := a.get(t, "/?format=csv&sort=onboarded", c)
+	code, body, h := a.get(t, "/setups?format=csv&sort=onboarded", c)
 	if code != 200 || h.Get("Content-Type") != "text/csv; charset=utf-8" || !strings.HasPrefix(body, "ACCOUNT,ID,REGION") {
 		t.Fatalf("got %d %v\n%s", code, h, body)
 	}
@@ -223,7 +242,10 @@ func TestCSV(t *testing.T) {
 func TestBadFilters(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
-	for _, path := range []string{"/?sort=name", "/products?month=2026-13", "/products?month=2027-01", "/months?months=99", "/products?product=nope", "/?account=12"} {
+	for _, path := range []string{"/setups?sort=name", "/products?month=2026-13", "/products?month=2027-01", "/months?months=99", "/products?product=nope",
+		"/setups?account=12", "/?month=2026-13", "/?month=2027-01", "/?compare=2026-05", "/?call_region=nowhere",
+		"/?compare=2026-01&compare=2026-02&compare=2026-03&compare=2026-04&compare=2025-01&compare=2025-02&compare=2025-03&compare=2025-04&compare=2025-05&compare=2025-06&compare=2025-07&compare=2025-08&compare=2025-09",
+		"/api/dashboard?month=2026-13"} {
 		if code, _, _ := a.get(t, path, c); code != 400 {
 			t.Errorf("%s: %d", path, code)
 		}
@@ -279,5 +301,100 @@ func TestLogoutNeedsCSRF(t *testing.T) {
 	}
 	if code := post(url.Values{"csrf": {tok}}); code != http.StatusSeeOther {
 		t.Errorf("good token: %d", code)
+	}
+}
+
+func TestDashboardAndSetup(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	code, body, h := a.get(t, "/", c)
+	if code != 200 || !strings.Contains(body, `id="dash-data"`) || !strings.Contains(body, "/setups/444455556666/b1") || !strings.Contains(body, "$30") {
+		t.Fatalf("dashboard: %d\n%s", code, body)
+	}
+	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self';") || strings.Contains(csp, "unsafe") {
+		t.Errorf("csp: %s", csp)
+	}
+	code, body, h = a.get(t, "/api/dashboard?compare=none", c)
+	var d struct {
+		Summary fleet.Summary
+		Setups  []json.RawMessage
+	}
+	if code != 200 || h.Get("Content-Type") != "application/json" || json.Unmarshal([]byte(body), &d) != nil ||
+		d.Summary.SpendUSD != 30 || len(d.Setups) != 2 || d.Summary.Compare != "" {
+		t.Fatalf("api: %d %v %s", code, h, body)
+	}
+	code, body, _ = a.get(t, "/setups/111122223333/a1", c)
+	if code != 200 || !strings.Contains(body, "achen@example.com") || !strings.Contains(body, `id="setup-data"`) || strings.Contains(body, "bsmith") {
+		t.Fatalf("setup: %d\n%s", code, body)
+	}
+	for _, path := range []string{"/?compare=2026-04&compare=2026-03", "/?compare=none&product=rancher&call_region=us-east-1", "/?month=2026-04",
+		"/setups/111122223333/a1?compare=2026-04", "/setups/444455556666/b1", "/regions", "/models", "/groups", "/products", "/days", "/months", "/audit"} {
+		if code, body, _ := a.get(t, path, c); code != 200 {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	if code, _, _ := a.get(t, "/setups/111122223333/nope", c); code != 404 {
+		t.Errorf("unknown setup: %d", code)
+	}
+	if code, body, _ := a.get(t, "/access", c); code != 200 || !strings.Contains(body, "idp-team-b") || !strings.Contains(body, "achen@example.com") {
+		t.Errorf("access: %d %s", code, body)
+	}
+	// The API answers JSON, not a redirect, when signed out.
+	if code, body, _ := a.get(t, "/api/dashboard", nil); code != 401 || !strings.HasPrefix(body, "{") {
+		t.Errorf("api signed out: %d %s", code, body)
+	}
+}
+
+func TestStaticFiles(t *testing.T) {
+	a := newApp(t)
+	b, err := assets.ReadFile("static/vendor/echarts/echarts.min.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The pinned Apache ECharts 5.5.1 release; update this with the file.
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != "e84270bd0cd5bdf60fefc26d00c2a391cb2e81f4d26a7a9ee16185a54773a3cf" {
+		t.Errorf("echarts.min.js changed: %x", sum)
+	}
+	srv := &Server{}
+	_ = srv.Handler()
+	url := srv.asset("app.js")
+	req, _ := http.NewRequest("GET", a.srv.URL+url, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	res, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Encoding") != "gzip" || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+		t.Errorf("hashed: %d %v", res.StatusCode, res.Header)
+	}
+	code, _, h := a.get(t, "/static/app.js?h=stale", nil)
+	if code != 200 || h.Get("Cache-Control") != "no-cache" {
+		t.Errorf("stale hash: %d %v", code, h)
+	}
+	req, _ = http.NewRequest("GET", a.srv.URL+"/static/app.js", nil)
+	req.Header.Set("If-None-Match", h.Get("ETag"))
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != http.StatusNotModified {
+		t.Errorf("etag: %v %v", res, err)
+	} else {
+		_ = res.Body.Close()
+	}
+	if code, _, _ := a.get(t, "/static/nope.js", nil); code != 404 {
+		t.Errorf("unknown: %d", code)
+	}
+}
+
+// bedrock-admin must not carry the web app, nor its 1 MB of ECharts.
+func TestAdminDoesNotImportTheWebApp(t *testing.T) {
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go not on PATH")
+	}
+	out, err := exec.Command(gobin, "list", "-deps", "github.com/SUSE/bedrock-toolkit/cmd/bedrock-admin").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "internal/fleetweb") {
+		t.Error("cmd/bedrock-admin imports internal/fleetweb")
 	}
 }

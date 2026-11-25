@@ -445,6 +445,9 @@ func Error(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>%d %s</title></head><body><h1>%s</h1><p>%s</p><p><a href="/">Back</a></p></body></html>`,
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`+
+		`<title>%d %s · Bedrock fleet</title><link rel="stylesheet" href="/static/app.css"><script src="/static/theme.js"></script></head>`+
+		`<body><main class="plain"><a class="logo" href="/"><i aria-hidden="true"></i>Bedrock Fleet</a><div class="card"><h1>%s</h1><p>%s</p>`+
+		`<p><a class="btn" href="/">Back to the fleet</a></p></div></main></body></html>`,
 		code, http.StatusText(code), http.StatusText(code), html.EscapeString(msg))
 }

@@ -17,9 +17,10 @@ import (
 )
 
 // Views are the report's views, as fleet report --by.
-var Views = []string{"setup", "user", "product", "day", "month", "group"}
+var Views = []string{"setup", "group", "user", "region", "model", "product", "day", "month"}
 
-var viewTitles = map[string]string{"setup": "Setups", "user": "Users", "product": "Products", "day": "Days", "month": "Months", "group": "Groups"}
+var viewTitles = map[string]string{"setup": "Setups", "user": "Users", "product": "Products", "day": "Days", "month": "Months", "group": "Groups",
+	"region": "Regions", "model": "Models"}
 
 // query is a report request's filters.
 type query struct {
@@ -116,6 +117,12 @@ type cell struct {
 	Bar     float64
 	BarMax  float64
 	Numeric bool
+	// Class colours the text (good, bad); Badge shows it as a badge of that class.
+	Class string
+	Badge string
+	// Href links the text; Sub is a second, muted line.
+	Href string
+	Sub  string
 }
 
 type table struct {
@@ -197,33 +204,52 @@ func build(v *data.View, q query, now time.Time) (result, error) {
 			return result{Title: "Users", Notes: []string{"Enter an account to list its users: like fleet report --by user, the page lists one account's users at a time."}}, nil
 		}
 		return byUser(reports, q), nil
-	case "product", "day":
+	case "product", "day", "region", "model":
 		return byUsage(reports, usageOf(v.Usage[q.Month], reports), q, now)
 	case "month":
 		return byMonth(reports, v.Usage, q, now)
 	case "group":
 		return byGroup(groups, reports, usageOf(v.Usage[cur], reports), cur), nil
 	}
-	return bySetup(reports, usageOf(v.Usage[cur], reports), q, now), nil
+	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
 }
 
-func bySetup(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, now time.Time) result {
-	reports = slices.Clone(reports)
-	_ = fleet.SortReports(reports, q.Sort, nil)
+func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q query, now time.Time) result {
 	month := now.UTC().Format("2006-01")
-	res := result{Title: "Fleet report, " + now.UTC().Format("January 2, 2006"),
-		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "MONTH", "REPORTED", "STATUS"}}
-	t := table{Header: []string{"Account", "ID", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Month", "Reported", "Status"}}
+	compare := prevMonth(month)
+	stats := map[string]fleet.SetupStats{}
 	for _, r := range reports {
+		k := fleet.Key(r.Account, r.ID)
+		stats[k] = fleet.StatsOf(r, us[k], prev[k], month, compare, fleet.Pick{}, now)
+	}
+	reports = slices.Clone(reports)
+	_ = fleet.SortReports(reports, q.Sort, stats)
+	res := result{Title: "Fleet report, " + now.UTC().Format("January 2, 2006"),
+		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "FORECAST (USD)", "VS " + compare, "MONTH", "REPORTED", "STATUS"}}
+	t := table{Header: []string{"Setup", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Forecast", "vs " + shortMonth(compare), "Reported", "Status"}}
+	for _, r := range reports {
+		k := fleet.Key(r.Account, r.ID)
+		st := stats[k]
 		active, csvActive := "-", ""
-		if n, of, ok := fleet.Active(us[fleet.Key(r.Account, r.ID)], month); ok {
+		if n, of, ok := fleet.Active(us[k], month); ok {
 			active, csvActive = fmt.Sprintf("%d/%d", n, of), fmt.Sprint(n)
 		}
+		forecast, csvForecast := "-", ""
+		if st.ForecastUSD != nil {
+			forecast, csvForecast = money2(*st.ForecastUSD), usd(*st.ForecastUSD)
+		}
+		vs, csvVs := cell{Text: "-", Numeric: true}, ""
+		if c := change(st.ChangePercent, true); c != nil {
+			vs, csvVs = cell{Text: c["Text"], Numeric: true, Class: c["Class"]}, fmt.Sprintf("%.1f", *st.ChangePercent)
+		}
+		stat := setupStatus(r, now)
 		products := strings.Join(fleet.ProductNames(r), ", ")
-		t.Rows = append(t.Rows, []cell{txt(r.Account), txt(r.ID), txt(r.Region), txt(r.Version), txt(products), num(r.Users.Onboarded),
-			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), txt(r.Month), txt(ago(now, r.ReportedAt)), txt(r.Status)})
+		t.Rows = append(t.Rows, []cell{{Text: r.ID, Sub: r.Account, Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
+			txt(r.Region), txt(r.Version), txt(products), num(r.Users.Onboarded),
+			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), {Text: forecast, Numeric: true}, vs,
+			txt(ago(now, r.ReportedAt)), {Text: stat.Text, Badge: stat.Class}})
 		res.CSVRows = append(res.CSVRows, []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
-			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), r.Month,
+			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), csvForecast, csvVs, r.Month,
 			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status})
 	}
 	res.Tables = append(res.Tables, t)
@@ -240,7 +266,7 @@ func bySetup(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		return res
 	}
 	res.Notes = append(res.Notes, fmt.Sprintf("%d installed setups: %s; $%.2f this month.", totals.Setups, totals.Users.Text(), totals.SpendUSD),
-		"SPEND is for MONTH, the month of the last report.",
+		"SPEND is for MONTH, the month of the last report. FORECAST is the end of this month at the pace of the complete days so far; VS compares this month's tracked spend with last month's through the same day.",
 		"ACTIVE: users who spent at least $0.01 this month, of those onboarded; - when the setup sends no daily usage yet.")
 	return res
 }
@@ -299,7 +325,8 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 	if t, err := time.Parse(time.RFC3339, fleet.UsageAsOf(us)); err == nil {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d setups; cost export as of %s.", setups, t.UTC().Format("Jan 2 15:04 MST")))
 	}
-	if q.By == "product" {
+	switch q.By {
+	case "product":
 		ps := fleet.UsageByProduct(us, fleet.Pick{Product: q.Product})
 		top := 0.0
 		for _, p := range ps {
@@ -320,7 +347,32 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		}
 		res.Tables = []table{t}
 		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.")
-	} else {
+	case "region", "model":
+		name, rows := "Region called from", fleet.UsageByRegion(us, q.Product)
+		if q.By == "model" {
+			name, rows = "Model", fleet.UsageByModel(us, q.Product)
+		}
+		top, total := 0.0, 0.0
+		for _, x := range rows {
+			top, total = max(top, x.TrackedUSD), total+x.TrackedUSD
+		}
+		t := table{Header: []string{name, "Setups", "Active", "Spend (USD)", "Share", ""}}
+		res.CSVHeader = []string{strings.ToUpper(name), "SETUPS", "ACTIVE", "SPEND (USD)", "SHARE (%)"}
+		for _, x := range rows {
+			share := 0.0
+			if total > 0 {
+				share = x.TrackedUSD / total * 100
+			}
+			t.Rows = append(t.Rows, []cell{txt(x.Key), num(x.Setups), num(x.ActiveUsers), money(x.TrackedUSD), {Text: fmt.Sprintf("%.1f%%", share), Numeric: true}, bar(x.TrackedUSD, top)})
+			res.CSVRows = append(res.CSVRows, []string{x.Key, fmt.Sprint(x.Setups), fmt.Sprint(x.ActiveUsers), usd(x.TrackedUSD), fmt.Sprintf("%.1f", share)})
+		}
+		res.Tables = []table{t}
+		if q.By == "region" {
+			res.Notes = append(res.Notes, "The region users call Bedrock from, from billing: with cross-region inference AWS bills the region called from, not where the model runs.",
+				"Reports from bedrock-admin apply don't read the cost export: their setups appear once their daily report runs.")
+		}
+		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 in the month. SPEND is tracked spend of personal roles.")
+	default:
 		ds := fleet.UsageByDay(us, q.Month, fleet.Pick{Product: q.Product}, now)
 		top, partial := 0.0, false
 		for _, d := range ds {

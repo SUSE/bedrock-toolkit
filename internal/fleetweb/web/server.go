@@ -3,16 +3,22 @@
 package web
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"html/template"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/auth"
@@ -21,7 +27,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
 )
 
-//go:embed templates/*.html static/*
+//go:embed templates/*.html static
 var assets embed.FS
 
 // Server serves the app.
@@ -44,6 +50,9 @@ type Server struct {
 	Log       *slog.Logger
 
 	tmpl *template.Template
+	// hashes are the static files' content hashes, for cache-busting URLs.
+	hashes map[string]string
+	gz     sync.Map
 }
 
 // Handler returns the app's routes, with the security headers.
@@ -54,31 +63,88 @@ func (s *Server) Handler() http.Handler {
 	if s.Log == nil {
 		s.Log = slog.Default()
 	}
-	s.tmpl = template.Must(template.New("").Funcs(template.FuncMap{
-		"title": func(v string) string { return viewTitles[v] },
-		"list":  func(s ...string) []string { return s },
-	}).ParseFS(assets, "templates/*.html"))
+	static, _ := fs.Sub(assets, "static")
+	s.hashes = map[string]string{}
+	_ = fs.WalkDir(static, ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := fs.ReadFile(static, p)
+			h := sha256.Sum256(b)
+			s.hashes[p] = hex.EncodeToString(h[:6])
+		}
+		return nil
+	})
+	s.tmpl = template.Must(template.New("").Funcs(s.funcs()).ParseFS(assets, "templates/*.html"))
 	mux := http.NewServeMux()
 	s.Auth.Routes(mux)
-	static, _ := fs.Sub(assets, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", s.staticFiles(static)))
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /signed-out", s.signedOut)
 	mux.HandleFunc("GET /audit", s.audit)
-	mux.HandleFunc("GET /{$}", s.report)
+	mux.HandleFunc("GET /access", s.access)
+	mux.HandleFunc("GET /{$}", s.dashboard)
+	mux.HandleFunc("GET /api/dashboard", s.dashboardAPI)
+	mux.HandleFunc("GET /setups/{account}/{id}", s.setup)
+	mux.HandleFunc("GET /api/setups/{account}/{id}", s.setupAPI)
 	for _, v := range Views {
-		if v != "setup" {
-			mux.HandleFunc("GET /"+v+"s", s.report)
-		}
+		mux.HandleFunc("GET /"+v+"s", s.report)
 	}
 	return headers(mux)
 }
 
+// staticFiles serves the embedded files. A URL with the file's hash (?h=, from the asset template
+// function) is cached for a year; scripts and styles are gzipped once, in memory.
+func (s *Server) staticFiles(static fs.FS) http.Handler {
+	files := http.FileServerFS(static)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		h, ok := s.hashes[name]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("h") == h {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		w.Header().Set("ETag", `"`+h+`"`)
+		compressible := strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".css")
+		if !compressible || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			files.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Accept-Encoding")
+		if r.Header.Get("If-None-Match") == `"`+h+`"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		z, ok := s.gz.Load(name)
+		if !ok {
+			b, _ := fs.ReadFile(static, name)
+			var buf bytes.Buffer
+			zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+			_, _ = zw.Write(b)
+			_ = zw.Close()
+			z, _ = s.gz.LoadOrStore(name, buf.Bytes())
+		}
+		ct := "text/css; charset=utf-8"
+		if strings.HasSuffix(name, ".js") {
+			ct = "text/javascript; charset=utf-8"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(z.([]byte))
+	})
+}
+
+// asset is the URL of a static file with its hash.
+func (s *Server) asset(name string) string { return "/static/" + name + "?h=" + s.hashes[name] }
+
 func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
-		hd.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		hd.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("X-Frame-Options", "DENY")
 		hd.Set("Referrer-Policy", "same-origin")
@@ -91,26 +157,63 @@ func headers(h http.Handler) http.Handler {
 
 // session is the signed-in admin and what they may see, or an error page already written.
 func (s *Server) session(w http.ResponseWriter, r *http.Request) (*auth.Principal, *data.View, bool) {
+	return s.sessionFor(w, r, false)
+}
+
+// sessionFor is session; for the API (api), errors are JSON and a missing session is a 401, not a
+// redirect.
+func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, api bool) (*auth.Principal, *data.View, bool) {
 	p, ok := s.Auth.Principal(r)
 	if !ok {
+		if api {
+			s.fail(w, true, http.StatusUnauthorized, "sign in first")
+			return nil, nil, false
+		}
 		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 		return nil, nil, false
 	}
 	snap := s.Data.Current()
 	if snap == nil {
-		auth.Error(w, http.StatusServiceUnavailable, "The app is still loading the reports. Try again in a minute.")
+		s.fail(w, api, http.StatusServiceUnavailable, "The app is still loading the reports. Try again in a minute.")
 		return nil, nil, false
 	}
 	access := data.Resolve(p.Groups, s.GlobalIdP, snap.Groups)
 	if !access.Any() {
-		auth.Error(w, http.StatusForbidden, "You are signed in as "+p.Display()+", but none of your groups may see any fleet group now.")
+		s.fail(w, api, http.StatusForbidden, "You are signed in as "+p.Display()+", but none of your groups may see any fleet group now.")
 		return nil, nil, false
 	}
 	return p, snap.For(access), true
 }
 
+// fail writes an error: a page, or for the API a JSON object.
+func (s *Server) fail(w http.ResponseWriter, api bool, code int, msg string) {
+	if !api {
+		auth.Error(w, code, msg)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// crumb is a breadcrumb; the last one has no link.
+type crumb struct {
+	Text string
+	Href string
+}
+
 type page struct {
-	Title    string
+	Title string
+	// Nav is the sidebar entry of the page.
+	Nav      string
+	Crumbs   []crumb
 	View     string
 	Views    []string
 	Q        query
@@ -127,6 +230,11 @@ type page struct {
 	Stale    string
 	Problems []string
 	Audit    []store.AuditEvent
+	Dash     *dashboard
+	Setup    *setupPage
+	Access   *accessPage
+	Setups   int
+	NGroups  int
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -136,11 +244,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now().UTC()
 	vals := r.URL.Query()
-	by := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "s")
-	if by == "" {
-		by = "setup"
-	}
-	vals.Set("by", by)
+	vals.Set("by", strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "s"))
 	q, err := parseQuery(vals, now)
 	pg := s.page(p, v, q, now)
 	if err == nil {
@@ -167,8 +271,9 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) page {
-	pg := page{Title: viewTitles[q.By], View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Problems: v.Problems}
+	pg := page{Title: viewTitles[q.By], Nav: q.By, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
+		Global: v.Access.Global, Problems: v.Problems, Setups: len(v.Reports), NGroups: len(v.Groups),
+		Crumbs: []crumb{{"Fleet", "/"}, {viewTitles[q.By], ""}}}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)
 	}
@@ -176,11 +281,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		csvq := q.values()
 		csvq.Del("by")
 		csvq.Set("format", "csv")
-		path := "/"
-		if q.By != "setup" {
-			path += q.By + "s"
-		}
-		pg.CSV = path + "?" + csvq.Encode()
+		pg.CSV = "/" + q.By + "s?" + csvq.Encode()
 	}
 	if !v.Updated.IsZero() {
 		pg.Updated = v.Updated.UTC().Format("2006-01-02 15:04 UTC")
@@ -193,12 +294,17 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 }
 
 func (s *Server) render(w http.ResponseWriter, code int, name string, pg page) {
+	// Render whole before writing, so that a failed page is a clean error, not half a page.
+	var buf bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&buf, name, pg); err != nil {
+		s.Log.Error("render", "template", name, "error", err)
+		auth.Error(w, http.StatusInternalServerError, "The page could not be shown; the server log has the details.")
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	if err := s.tmpl.ExecuteTemplate(w, name, pg); err != nil {
-		s.Log.Error("render", "template", name, "error", err)
-	}
+	_, _ = buf.WriteTo(w)
 }
 
 // writeCSV writes the main table. A cell that a spreadsheet would read as a formula is quoted.
@@ -241,7 +347,8 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now().UTC()
 	pg := s.page(p, v, query{By: "audit", Months: 6, Sort: "spend"}, now)
-	pg.Title, pg.CSV = "Sign-ins", ""
+	pg.Title, pg.CSV, pg.Nav = "Sign-ins", "", "audit"
+	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Sign-ins", ""}}
 	events, err := s.Store.AuditLog(r.Context(), 200)
 	if err != nil {
 		pg.Error = "Can't read the audit log: " + err.Error()

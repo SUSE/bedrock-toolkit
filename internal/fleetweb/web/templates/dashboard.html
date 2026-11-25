@@ -1,0 +1,96 @@
+{{define "dashboard.html"}}{{template "head" .}}{{$d := .Dash}}{{$s := $d.Summary}}{{$cmp := $d.Query.CompareTo}}
+<div class="titlebar">
+<div><h1>Fleet overview</h1><div class="sub">{{long $d.Query.Month}}{{if $d.AsOf}} · data as of {{$d.AsOf}} (billing lags up to a day){{end}}</div></div>
+<form class="filters" method="get" action="/" data-autosubmit>
+<label>Month<select name="month">{{range $d.MonthOptions}}<option value="{{.}}"{{if eq . $d.Query.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>
+<label>Compare to<select name="compare"><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $d.MonthOptions}}{{if ne . $d.Query.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
+<label>And<select name="compare"><option value="">—</option>{{range $d.MonthOptions}}{{if and (ne . $d.Query.Month) (ne . $cmp)}}<option value="{{.}}"{{if and (gt (len $d.Query.Compare) 1) (eq . (index $d.Query.Compare 1))}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
+{{if $d.GroupOptions}}<label>Group<select name="group"><option value="">All{{if not $.Global}} of yours{{end}}</option>{{range $d.GroupOptions}}<option{{if eq . $d.Query.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+<label>Product<select name="product"><option value="">All</option>{{range $d.ProductOptions}}<option{{if eq . $d.Query.Product}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Called from<select name="call_region"><option value="">All regions</option>{{range $d.RegionOptions}}<option{{if eq . $d.Query.CallRegion}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<button class="btn ghost apply" type="submit">Apply</button>
+<a class="btn" href="{{$.CSV}}" download>⤓ Export</a>
+</form>
+</div>
+
+<div class="grid k5">
+<div class="card kpi"><div class="lbl">Spend to date</div><div class="val">${{dollars $s.SpendUSD}}</div>
+{{with change $s.ChangePercent true}}<div class="delta {{.Class}}">{{.Text}} vs {{if eq $d.Query.Month (index $d.MonthOptions 0)}}same day {{end}}{{short $cmp}}</div>{{else}}<div class="delta flat">{{if $cmp}}no spend in {{short $cmp}}{{else}}no comparison{{end}}</div>{{end}}</div>
+<div class="card kpi"><div class="lbl">End-of-month forecast</div>
+{{if $s.ForecastUSD}}<div class="val">${{dollars (deref $s.ForecastUSD)}}</div>
+{{with change (vs (deref $s.ForecastUSD) $s.CompareUSD) true}}<div class="delta {{.Class}}">{{.Text}} vs {{short $cmp}} total (${{dollars (deref $s.CompareUSD)}})</div>{{end}}
+<svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" $s.ElapsedPercent}}" height="6"/></svg><div class="hint">{{pct $s.ElapsedPercent}} of month elapsed</div>
+{{else}}<div class="val">—</div><div class="hint">{{if eq $d.Query.Month (index $d.MonthOptions 0)}}Needs a complete day of usage.{{else}}Past month: see spend.{{end}}</div>{{end}}</div>
+<div class="card kpi"><div class="lbl">Active users</div><div class="val">{{$s.ActiveUsers}}</div>
+{{with diff $s.ActiveUsers $s.CompareActiveUsers}}<div class="delta {{.Class}}">{{.Text}} vs {{short $cmp}}</div>{{end}}<div class="hint">of {{$s.Onboarded}} onboarded</div></div>
+<div class="card kpi"><div class="lbl">Setups reporting</div><div class="val">{{add $s.Setups (mul -1 $s.Stale)}} <small>/ {{$s.Setups}}</small></div>
+{{if $s.Stale}}<div class="delta warn">{{$s.Stale}} stale &gt; 24 h</div>{{else}}<div class="delta good">all reporting</div>{{end}}<div class="hint">{{$s.Accounts}} accounts · {{$s.Regions}} regions called from</div></div>
+<div class="card kpi"><div class="lbl">Users near limit</div><div class="val">{{$s.NearLimit}}</div>
+{{if $s.Paused}}<div class="delta bad">{{$s.Paused}} paused</div>{{else}}<div class="delta flat">none paused</div>{{end}}<div class="hint">≥ 80% of their monthly limit</div></div>
+</div>
+
+<script type="application/json" id="dash-data">{{json $d.Charts}}</script>
+<div class="grid c2">
+<div class="card chart" data-chart="spend" data-src="dash-data">
+<div class="chead"><div><h3>Spend, month over month</h3><div class="hint">Aligned by day of month{{if $d.Charts.Forecast}} · dashed: forecast{{end}}</div></div>
+<div class="tools"><span class="seg" data-mode><button type="button" data-v="cumulative" aria-pressed="true">Cumulative</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
+<div class="plot" role="img" aria-label="Spend by day of month"></div>
+<div class="fallback scroll"><table><thead><tr><th>Day</th>{{range $d.Charts.Series}}<th class="num">{{.Name}} (cumulative)</th>{{end}}</tr></thead><tbody>
+{{range $i, $day := days $d.Charts.Series}}<tr><td>{{$day}}</td>{{range $d.Charts.Series}}<td class="num">{{with at .Cumul $i}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
+</tbody></table></div>
+</div>
+<div class="card chart small" data-chart="trend" data-src="dash-data">
+<div class="chead"><div><h3>Monthly trend</h3><div class="hint">Last 12 months{{if $d.Charts.TrendForecast}} · outline: forecast remainder{{end}}</div></div>{{template "charttable"}}</div>
+<div class="plot" role="img" aria-label="Spend per month"></div>
+<div class="fallback scroll"><table><thead><tr><th>Month</th><th class="num">Active</th><th class="num">Spend</th></tr></thead><tbody>
+{{range $d.Charts.Trend}}<tr><td>{{short .Month}}{{if .Partial}} *{{end}}</td><td class="num">{{.ActiveUsers}}</td><td class="num">${{money .TrackedUSD}}</td></tr>{{end}}
+</tbody></table></div>
+</div>
+</div>
+
+<div class="grid c2">
+<div class="card chart" data-chart="rank" data-src="dash-data">
+<div class="chead"><div><h3>Model ranking over time</h3><div class="hint">Rank by spend · hover for spend, share and users</div></div>
+<div class="tools"><span class="seg" data-metric><button type="button" data-v="rank" aria-pressed="true">Rank</button><button type="button" data-v="share" aria-pressed="false">Share %</button><button type="button" data-v="spend" aria-pressed="false">Spend</button></span>
+<span class="seg" data-period><button type="button" data-v="monthly" aria-pressed="true">Monthly</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
+<div class="plot" role="img" aria-label="Model rank per month"></div>
+<div class="fallback scroll"><table><thead><tr><th>Model</th>{{range $d.Charts.Monthly.Periods}}<th class="num">{{short .}}</th>{{end}}</tr></thead><tbody>
+{{range $d.Charts.Monthly.Models}}<tr><td>{{.Model}}</td>{{range .Periods}}<td class="num">{{if .Rank}}#{{.Rank}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty">No model usage yet.</td></tr>{{end}}
+</tbody></table></div>
+</div>
+<div class="card">
+<div class="chead"><div><h3>Top models · {{short $d.Query.Month}}</h3><div class="hint">Spend · users · rank change vs the month before</div></div><a href="/models?month={{$d.Query.Month}}">View all</a></div>
+<table><thead><tr><th>#</th><th>Model</th><th class="num">Spend</th><th class="num">Users</th><th class="num">Δ rank</th></tr></thead><tbody>
+{{range $d.TopModels}}<tr><td>{{.Rank}}</td><td>{{.Model}}</td><td class="num">${{dollars .USD}}</td><td class="num">{{.Users}}</td><td class="num delta">{{if .Change}}{{$c := derefi .Change}}{{if gt $c 0}}<span class="good">▲ {{$c}}</span>{{else if lt $c 0}}<span class="bad">▼ {{mul -1 $c}}</span>{{else}}<span class="flat">—</span>{{end}}{{else}}<span class="flat">new</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="5" class="empty">No model usage this month yet.</td></tr>{{end}}
+</tbody></table>
+</div>
+</div>
+
+<div class="grid c3">
+<div class="card"><div class="chead"><div><h3>By region called from</h3><div class="hint">Billing region{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/regions?month={{$d.Query.Month}}">View all</a></div>
+{{range $i, $r := $d.Regions}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No calls with a known region yet.</p>{{end}}</div>
+<div class="card"><div class="chead"><div><h3>By product</h3><div class="hint">Spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/products?month={{$d.Query.Month}}">View all</a></div>
+{{range $d.Products}}{{template "hb" (dict "Row" . "Class" "" "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No product usage yet.</p>{{end}}</div>
+<div class="card"><div class="chead"><div><h3>By group</h3><div class="hint">Fleet groups{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/groups">View all</a></div>
+{{range $d.Groups}}{{template "hb" (dict "Row" . "Class" (or (and (eq .Key "(no group)") "c7") "c2") "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No groups yet: <code>bedrock-admin fleet group create</code></p>{{end}}</div>
+</div>
+
+<div class="card">
+<div class="chead"><div><h3>Setups</h3><div class="hint">By spend in {{short $d.Query.Month}} · open a setup for its report</div></div>
+<div class="tools"><input class="search" type="search" placeholder="Search setups, accounts…" aria-label="Search setups" data-search="setups"><a class="btn ghost" href="{{$.CSV}}" download>⤓ CSV</a></div></div>
+<div class="scroll"><table id="setups" data-table data-page="25"><thead><tr><th class="sortable">Setup</th><th class="sortable">Account</th><th class="sortable">Region</th><th class="sortable">Groups</th><th class="sortable">Status</th><th class="num sortable">Users</th><th class="num sortable">Spend</th>{{if $cmp}}<th class="num sortable">vs {{short $cmp}}</th>{{end}}<th class="num sortable">Forecast</th><th class="sortable">Last report</th></tr></thead><tbody>
+{{range $d.Setups}}<tr><td><a href="{{.Href}}?month={{$d.Query.Month}}">{{.Report.ID}}</a></td><td>{{.Report.Account}}</td><td>{{.Report.Region}}</td><td>{{if .Groups}}{{joinComma .Groups}}{{else}}<span class="flat">—</span>{{end}}</td>
+<td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.Report.Users.Onboarded}}">{{if .Active}}{{.Active}}{{else}}{{.Report.Users.Onboarded}}{{end}}</td>
+<td class="num" data-v="{{.Stats.TrackedUSD}}">{{if .Stats.HasUsage}}${{dollars .Stats.TrackedUSD}}{{else}}<span class="flat" title="No daily usage file">—</span>{{end}}</td>
+{{if $cmp}}<td class="num delta" data-v="{{with .Stats.ChangePercent}}{{.}}{{end}}">{{with change .Stats.ChangePercent true}}<span class="{{.Class}}">{{.Text}}</span>{{else}}<span class="flat">—</span>{{end}}</td>{{end}}
+<td class="num" data-v="{{with .Stats.ForecastUSD}}{{.}}{{end}}">{{with .Stats.ForecastUSD}}${{dollars .}}{{else}}<span class="flat">—</span>{{end}}</td>
+<td data-v="{{.Report.ReportedAt.Unix}}">{{.Report.ReportedAt.UTC.Format "Jan 2 15:04"}}</td></tr>
+{{else}}<tr><td colspan="10" class="empty">No setups report to the fleet yet: run <code>bedrock-admin fleet join</code> in a setup's account.</td></tr>{{end}}
+</tbody></table></div>
+{{if $d.Notes}}<ul class="notes">{{range $d.Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<ul class="notes"><li>Spend is the tracked spend of personal roles from each setup's daily usage file (the cost export), {{if $d.Query.CallRegion}}called from {{$d.Query.CallRegion}}, {{end}}{{if $d.Query.Product}}product {{$d.Query.Product}}, {{end}}compared through the same day of the month for the current month.</li></ul>
+</div>
+{{template "foot" .}}{{end}}
+
+{{define "charttable"}}<span class="seg" data-view><button type="button" data-v="chart" aria-pressed="true">Chart</button><button type="button" data-v="table" aria-pressed="false">Table</button></span>{{end}}

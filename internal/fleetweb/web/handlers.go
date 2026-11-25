@@ -1,0 +1,269 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
+	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/auth"
+	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+	"github.com/SUSE/bedrock-toolkit/internal/usage"
+)
+
+func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
+	s.dashOut(w, r, false)
+}
+
+func (s *Server) dashboardAPI(w http.ResponseWriter, r *http.Request) {
+	s.dashOut(w, r, true)
+}
+
+func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
+	p, v, ok := s.sessionFor(w, r, api)
+	if !ok {
+		return
+	}
+	now := s.Now().UTC()
+	q, err := parseDash(r.URL.Query(), now)
+	var d dashboard
+	if err == nil {
+		d, err = buildDashboard(v, q, now)
+	}
+	if api {
+		if err != nil {
+			s.fail(w, true, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, d)
+		return
+	}
+	d.Query = q
+	if len(d.MonthOptions) == 0 {
+		d.MonthOptions = monthOptions(now.UTC().Format("2006-01"))
+		slices.Reverse(d.MonthOptions)
+	}
+	pg := s.page(p, v, query{By: "setup", Month: q.Month, Group: q.Group, Product: q.Product}, now)
+	pg.Title, pg.Nav, pg.Dash = "Dashboard", "dashboard", &d
+	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Dashboard", ""}}
+	csvq := q.values()
+	csvq.Del("compare")
+	csvq.Del("call_region")
+	csvq.Set("format", "csv")
+	pg.CSV = "/setups?" + csvq.Encode()
+	code := http.StatusOK
+	if err != nil {
+		pg.Error, code = err.Error(), http.StatusBadRequest
+	}
+	s.render(w, code, "dashboard.html", pg)
+}
+
+// accessGroup is a fleet group on the Access page.
+type accessGroup struct {
+	Name      string
+	Members   []string
+	IdPGroups []string
+	Readers   []string
+}
+
+// accessPage is who may see what: the IdP groups of global admins, each fleet group's IdP groups
+// and IAM readers, and the recent sign-ins.
+type accessPage struct {
+	GlobalIdP []string
+	Groups    []accessGroup
+	SignIns   []store.AuditEvent
+}
+
+func (s *Server) access(w http.ResponseWriter, r *http.Request) {
+	p, v, ok := s.session(w, r)
+	if !ok {
+		return
+	}
+	if !v.Access.Global {
+		auth.Error(w, http.StatusForbidden, "Only global admins may see who has access.")
+		return
+	}
+	now := s.Now().UTC()
+	pg := s.page(p, v, query{By: "setup"}, now)
+	pg.Title, pg.Nav, pg.CSV = "Access", "access", ""
+	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Access", ""}}
+	a := &accessPage{GlobalIdP: s.GlobalIdP}
+	for _, g := range v.Groups {
+		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, IdPGroups: g.IdPGroups, Readers: g.Readers})
+	}
+	events, err := s.Store.AuditLog(r.Context(), 50)
+	if err != nil {
+		pg.Error = "Can't read the audit log: " + err.Error()
+	}
+	a.SignIns = events
+	pg.Access = a
+	s.render(w, http.StatusOK, "access.html", pg)
+}
+
+// dollars is whole dollars with thousands separators: 12,345.
+func dollars(v float64) string {
+	return thousands(fmt.Sprintf("%.0f", math.Round(v)))
+}
+
+// money2 is dollars and cents with thousands separators: 12,345.67.
+func money2(v float64) string {
+	s := fmt.Sprintf("%.2f", v)
+	i := strings.IndexByte(s, '.')
+	return thousands(s[:i]) + s[i:]
+}
+
+func thousands(s string) string {
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var b strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if neg {
+		return "-" + b.String()
+	}
+	return b.String()
+}
+
+// change is a change badge: its text and class; up is bad when upBad (spend).
+func change(p *float64, upBad bool) map[string]string {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	text, class := "0%", "flat"
+	switch {
+	case v >= 0.5:
+		text, class = "▲ "+fmt.Sprintf("%.0f%%", v), "good"
+		if upBad {
+			class = "bad"
+		}
+	case v <= -0.5:
+		text, class = "▼ "+fmt.Sprintf("%.0f%%", -v), "bad"
+		if upBad {
+			class = "good"
+		}
+	}
+	return map[string]string{"Text": text, "Class": class}
+}
+
+func (s *Server) funcs() template.FuncMap {
+	return template.FuncMap{
+		"title":   func(v string) string { return viewTitles[v] },
+		"list":    func(s ...string) []string { return s },
+		"asset":   s.asset,
+		"dollars": dollars,
+		"money":   money2,
+		"short":   shortMonth,
+		"long":    longMonth,
+		"change":  change,
+		"deref": func(p *float64) float64 {
+			if p == nil {
+				return 0
+			}
+			return *p
+		},
+		"derefi": func(p *int) int {
+			if p == nil {
+				return 0
+			}
+			return *p
+		},
+		"pct":       func(v float64) string { return fmt.Sprintf("%.0f%%", v) },
+		"pct1":      func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
+		"joinComma": func(s []string) string { return strings.Join(s, ", ") },
+		"noProduct": func(p string) string {
+			return strings.TrimSpace(map[bool]string{true: fleet.NoProduct, false: p}[p == ""])
+		},
+		"has":    contains,
+		"add":    func(a, b int) int { return a + b },
+		"mul":    func(a, b int) int { return a * b },
+		"mulf":   func(a float64, b int) float64 { return a * float64(b) },
+		"pctOf":  func(a, b float64) float64 { return a / b * 100 },
+		"min100": func(v float64) float64 { return min(v, 100) },
+		"dict": func(kv ...any) map[string]any {
+			m := map[string]any{}
+			for i := 0; i+1 < len(kv); i += 2 {
+				m[kv[i].(string)] = kv[i+1]
+			}
+			return m
+		},
+		// vs is the change of now against was, nil when was is nil or zero.
+		"vs": func(now float64, was *float64) *float64 {
+			if was == nil {
+				return nil
+			}
+			return usage.Change(now, *was)
+		},
+		// diff is a change in a count, as a badge where up is good.
+		"diff": func(now int, was *int) map[string]string {
+			if was == nil {
+				return nil
+			}
+			switch d := now - *was; {
+			case d > 0:
+				return map[string]string{"Text": fmt.Sprintf("▲ %d", d), "Class": "good"}
+			case d < 0:
+				return map[string]string{"Text": fmt.Sprintf("▼ %d", -d), "Class": "bad"}
+			}
+			return map[string]string{"Text": "no change", "Class": "flat"}
+		},
+		// days is 1 to the longest series' length, for the charts' tables.
+		"days": func(ss []series) []int {
+			n := 0
+			for _, s := range ss {
+				n = max(n, len(s.Daily))
+			}
+			out := make([]int, n)
+			for i := range out {
+				out[i] = i + 1
+			}
+			return out
+		},
+		"at": func(v []*float64, i int) *float64 {
+			if i < len(v) {
+				return v[i]
+			}
+			return nil
+		},
+		"color": func(i int) string { return fmt.Sprintf("c%d", i%8) },
+		"json": func(v any) (template.JS, error) {
+			b, err := json.Marshal(v)
+			return template.JS(b), err
+		},
+		"initials": func(u string) string {
+			u = strings.TrimSpace(u)
+			if u == "" {
+				return "?"
+			}
+			name := strings.FieldsFunc(strings.Split(u, "@")[0], func(r rune) bool { return r == '.' || r == '_' || r == '-' || r == ' ' })
+			out := ""
+			for _, n := range name {
+				out += strings.ToUpper(n[:1])
+				if len(out) == 2 {
+					break
+				}
+			}
+			if out == "" {
+				return strings.ToUpper(u[:1])
+			}
+			return out
+		},
+	}
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}

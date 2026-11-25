@@ -1,24 +1,60 @@
 {{define "head"}}<!doctype html>
-<html lang="en">
+<html lang="en" class="nojs">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Bedrock fleet</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "theme.js"}}"></script>
+{{if .User}}<script src="{{asset "vendor/echarts/echarts.min.js"}}" defer></script>
+<script src="{{asset "app.js"}}" defer></script>{{end}}
 </head>
 <body>
-<header>
-<strong class="brand">Bedrock fleet</strong>
-{{if .User}}<nav>{{range .Views}}<a href="{{if eq . "setup"}}/{{else}}/{{.}}s{{end}}"{{if eq . $.View}} aria-current="page"{{end}}>{{title .}}</a>{{end}}{{if .Global}}<a href="/audit"{{if eq .View "audit"}} aria-current="page"{{end}}>Sign-ins</a>{{end}}</nav>
-<form class="who" method="post" action="/logout"><span title="{{.Roles}}">{{.User}}</span><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>{{end}}
-</header>
-<main>
-{{if .Stale}}<p class="warn" role="status">{{.Stale}}</p>{{end}}
-{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{if .User}}<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<aside>
+<a class="logo" href="/"><i aria-hidden="true"></i>Bedrock Fleet</a>
+<nav aria-label="Main">
+{{template "navlink" (list "/" "Dashboard" "dashboard" .Nav "")}}
+{{template "navlink" (list "/setups" "Setups" "setup" .Nav (printf "%d" .Setups))}}
+{{template "navlink" (list "/groups" "Groups" "group" .Nav (printf "%d" .NGroups))}}
+{{template "navlink" (list "/users" "Users" "user" .Nav "")}}
+{{template "navlink" (list "/regions" "Regions" "region" .Nav "")}}
+{{template "navlink" (list "/models" "Models" "model" .Nav "")}}
+{{template "navlink" (list "/products" "Products" "product" .Nav "")}}
+{{template "navlink" (list "/days" "Days" "day" .Nav "")}}
+{{template "navlink" (list "/months" "Months" "month" .Nav "")}}
+{{if .Global}}<small>Admin</small>
+{{template "navlink" (list "/access" "Access" "access" .Nav "")}}
+{{template "navlink" (list "/audit" "Sign-ins" "audit" .Nav "")}}{{end}}
+</nav>
+</aside>
+<main id="main">
+<div class="top">
+<div class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Text}}</a>{{else}}<b>{{$c.Text}}</b>{{end}}{{end}}</div>
+<div class="who">
+<span class="pill scope" title="{{.Roles}}">{{if .Global}}Global admin · all setups{{else}}Group admin · {{joinComma .Groups}}{{end}}</span>
+<button class="pill" type="button" id="theme" hidden>◐ Theme</button>
+<span class="user">{{.User}}</span><span class="avatar" aria-hidden="true">{{initials .User}}</span>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" type="submit">Sign out</button></form>
+</div>
+</div>
+{{else}}<main id="main" class="plain">
+<a class="logo" href="/"><i aria-hidden="true"></i>Bedrock Fleet</a>
+{{end}}
+{{if .Stale}}<p class="notice warn" role="status">{{.Stale}}</p>{{end}}
+{{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
 {{end}}
 
+{{define "navlink"}}{{$v := index . 2}}<a href="{{index . 0}}"{{if eq $v (index . 3)}} aria-current="page"{{end}}>{{index . 1}}{{if index . 4}} <span class="count">{{index . 4}}</span>{{end}}</a>{{end}}
+
 {{define "foot"}}
+{{if .Updated}}<p class="hint">Last report received {{.Updated}}; loaded {{.Loaded}}.</p>{{end}}
+{{if .Problems}}<details><summary>{{len .Problems}} objects the app can't read</summary><ul>{{range .Problems}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
 </main>
+{{if .User}}</div>{{end}}
 </body>
 </html>
 {{end}}
+
+{{define "hb"}}{{/* a bar: .Row, .Class, .Right (extra column) */}}<div class="hb {{.Class}}"><span title="{{.Row.Key}}">{{.Row.Key}}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" .Row.Bar}}" height="10" rx="2"/></svg><span class="n">${{dollars .Row.USD}}</span>{{if eq .Right "change"}}{{if .Row.New}}<span class="n delta bad">new</span>{{else if .Row.Change}}{{with change .Row.Change true}}<span class="n delta {{.Class}}">{{.Text}}</span>{{end}}{{else}}<span class="n delta flat">—</span>{{end}}{{else if eq .Right "users"}}<span class="n hint">{{.Row.Users}}</span>{{else}}<span class="n hint">{{pct .Row.Share}}</span>{{end}}</div>{{end}}
