@@ -722,8 +722,16 @@ admin makes a group of its account.
   token verified against the issuer's keys (discovered lazily, so the app starts while the IdP is
   down). The session is an AES-GCM sealed cookie (`__Host-`, `HttpOnly`, `SameSite=Lax`, `Secure`
   over https) with the subject, email and only the IdP groups that matter (global groups and
-  groups in some `idp_groups`), so it stays small. Sign-out is a POST with a CSRF token and an
-  Origin check. A local sign-in with fixed groups (`BEDROCK_FLEET_DEV_IDP_GROUPS`) replaces OIDC for
+  groups in some `idp_groups`), so it stays small. The IdP groups are checked again every
+  `BEDROCK_FLEET_GROUP_REFRESH` (15 minutes), so adding someone to or removing them from an IdP
+  group takes effect without a new sign-in: with the refresh token, kept in the sealed cookie, when
+  the IdP issues one (usually with the `offline_access` scope); otherwise the next request signs in
+  again, which is silent while the IdP session lasts. A rotated refresh token is used once per
+  session and replica (concurrent requests share one check). If the IdP is unreachable the session
+  keeps its groups for up to two intervals. A session lost from every group is ended and audited
+  (`denied`); a change is audited as `access-changed`. If the refresh token would push the cookie
+  past 3800 bytes it is dropped and the check falls back to a new sign-in. Sign-out is a POST with
+  a CSRF token and an Origin check. A local sign-in with fixed groups (`BEDROCK_FLEET_DEV_IDP_GROUPS`) replaces OIDC for
   development and refuses a non-loopback listen address.
 - **Authorization** (`data.Resolve`, `Snapshot.For`): roles come from the session's IdP groups: a
   group in `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` makes a global admin, a group in a fleet group's

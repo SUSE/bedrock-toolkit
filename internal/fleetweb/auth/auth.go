@@ -1,6 +1,8 @@
 // Package auth signs admins in to the fleet web app with OpenID Connect (authorization code with
 // PKCE) and keeps them signed in with an encrypted, authenticated session cookie. The session holds
-// only the IdP groups that grant access; what they grant is resolved on every request.
+// only the IdP groups that grant access; what they grant is resolved on every request. The groups
+// are checked with the IdP again every GroupRefresh: with the refresh token when the IdP gave one,
+// else by a new sign-in.
 package auth
 
 import (
@@ -39,6 +41,10 @@ type Principal struct {
 	Expires int64    `json:"exp"`
 	// CSRF is the session's token for forms.
 	CSRF string `json:"csrf"`
+	// Checked is when the IdP last confirmed Groups (Unix seconds).
+	Checked int64 `json:"chk,omitempty"`
+	// Refresh is the IdP's refresh token, if it gave one. The cookie is encrypted.
+	Refresh string `json:"rt,omitempty"`
 }
 
 // Display is the admin's name for the page.
@@ -65,6 +71,8 @@ type Config struct {
 	SessionSecret []byte
 	// SessionTTL defaults to 8 hours.
 	SessionTTL time.Duration
+	// GroupRefresh is how often a session's IdP groups are checked again (default 15 minutes).
+	GroupRefresh time.Duration
 	// DevGroups, when set, replaces the IdP: /login signs in a local developer with these groups.
 	// Only for a base URL on localhost.
 	DevGroups []string
@@ -74,6 +82,8 @@ type Config struct {
 	Audit  func(ctx context.Context, e store.AuditEvent)
 	Log    *slog.Logger
 	Client *http.Client
+	// Now is the clock (default time.Now).
+	Now func() time.Time
 }
 
 // Auth handles sign-in and sessions.
@@ -87,7 +97,12 @@ type Auth struct {
 
 	mu       sync.Mutex
 	provider *oidc.Provider
+	// refreshing are the group checks in flight, by session, so that a page's parallel requests
+	// use a (possibly rotating) refresh token once.
+	refreshing sync.Map
 }
+
+func (a *Auth) now() time.Time { return a.cfg.Now() }
 
 // MinSecret is the shortest session secret accepted.
 const MinSecret = 32
@@ -122,6 +137,12 @@ func New(cfg Config) (*Auth, error) {
 	}
 	if cfg.SessionTTL <= 0 {
 		cfg.SessionTTL = 8 * time.Hour
+	}
+	if cfg.GroupRefresh <= 0 {
+		cfg.GroupRefresh = 15 * time.Minute
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -175,7 +196,7 @@ func (a *Auth) Principal(r *http.Request) (*Principal, bool) {
 		return nil, false
 	}
 	var p Principal
-	if err := a.open(a.session, c.Value, &p); err != nil || time.Now().Unix() >= p.Expires || p.Subject == "" {
+	if err := a.open(a.session, c.Value, &p); err != nil || a.now().Unix() >= p.Expires || p.Subject == "" {
 		return nil, false
 	}
 	return &p, true
@@ -218,7 +239,7 @@ func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
 	next := SafeNext(r.URL.Query().Get("next"))
 	if a.Dev() {
 		a.cfg.Log.Warn("dev sign-in: no identity provider; anyone who can reach this address is signed in", "groups", a.cfg.DevGroups)
-		a.signIn(w, r, claims{Subject: "dev", Email: "dev@localhost", Name: "Local developer"}, a.cfg.DevGroups, next)
+		a.signIn(w, r, claims{Subject: "dev", Email: "dev@localhost", Name: "Local developer"}, a.cfg.DevGroups, "", next)
 		return
 	}
 	p, err := a.oidcProvider(r.Context())
@@ -228,7 +249,7 @@ func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ls := loginState{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(), Next: next,
-		Expires: time.Now().Add(10 * time.Minute).Unix()}
+		Expires: a.now().Add(10 * time.Minute).Unix()}
 	v, err := a.seal(a.login, ls)
 	if err != nil {
 		Error(w, http.StatusInternalServerError, "Can't start the sign-in.")
@@ -248,7 +269,7 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := oidc.ClientContext(r.Context(), a.cfg.Client)
 	c, err := r.Cookie(a.login)
 	var ls loginState
-	if err != nil || a.open(a.login, c.Value, &ls) != nil || time.Now().Unix() >= ls.Expires {
+	if err != nil || a.open(a.login, c.Value, &ls) != nil || a.now().Unix() >= ls.Expires {
 		Error(w, http.StatusBadRequest, "The sign-in expired or was started in another browser. Sign in again.")
 		return
 	}
@@ -303,7 +324,7 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a.signIn(w, r, cl, groups, ls.Next)
+	a.signIn(w, r, cl, groups, tok.RefreshToken, ls.Next)
 }
 
 func groupsClaim(all map[string]any, name string) ([]string, bool) {
@@ -326,9 +347,9 @@ func groupsClaim(all map[string]any, name string) ([]string, bool) {
 	return nil, false
 }
 
-func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups []string, next string) {
+func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups []string, refresh, next string) {
 	relevant, roles := a.cfg.Authorize(groups)
-	ev := store.AuditEvent{At: time.Now().UTC(), Subject: cl.Subject, Email: cl.Email, Remote: Remote(r)}
+	ev := store.AuditEvent{At: a.now().UTC(), Subject: cl.Subject, Email: cl.Email, Remote: Remote(r)}
 	if roles == "" {
 		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no IdP group grants access"
 		a.audit(r.Context(), ev)
@@ -337,11 +358,8 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups 
 		return
 	}
 	p := Principal{Subject: cl.Subject, Email: cl.Email, Name: cl.Name, Groups: relevant,
-		Expires: time.Now().Add(a.cfg.SessionTTL).Unix(), CSRF: random()}
-	v, err := a.seal(a.session, p)
-	if err == nil && len(v) > 3800 {
-		err = errors.New("session too large")
-	}
+		Expires: a.now().Add(a.cfg.SessionTTL).Unix(), CSRF: random(), Checked: a.now().Unix(), Refresh: refresh}
+	v, err := a.sealSession(&p)
 	if err != nil {
 		a.cfg.Log.Error("can't make the session", "error", err)
 		Error(w, http.StatusInternalServerError, "Can't sign you in: too many IdP groups grant access.")
@@ -354,6 +372,176 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups 
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
+// maxCookie keeps the session cookie under browsers' 4096-byte limit, with its name and attributes.
+const maxCookie = 3800
+
+// sealSession seals p for the session cookie. When the refresh token makes it too large, the
+// session goes without it: the groups are then checked by signing in again.
+func (a *Auth) sealSession(p *Principal) (string, error) {
+	v, err := a.seal(a.session, p)
+	if err == nil && len(v) > maxCookie && p.Refresh != "" {
+		a.cfg.Log.Warn("session too large with the refresh token; groups will be checked by signing in again", "subject", p.Subject)
+		p.Refresh = ""
+		v, err = a.seal(a.session, p)
+	}
+	if err == nil && len(v) > maxCookie {
+		err = errors.New("session too large")
+	}
+	return v, err
+}
+
+// Errors of Session.
+var (
+	// ErrSignIn: no valid session, or its groups must be checked by signing in again.
+	ErrSignIn = errors.New("sign in")
+	// ErrNoAccess: the IdP no longer puts the admin in a group that grants access.
+	ErrNoAccess = errors.New("no IdP group grants access any more")
+)
+
+// Session returns the request's signed-in admin, after checking the admin's IdP groups again when
+// the last check is older than GroupRefresh. It may rewrite the session cookie. ErrSignIn means
+// sign in (again); ErrNoAccess means the groups no longer grant access, and the session is gone.
+func (a *Auth) Session(w http.ResponseWriter, r *http.Request) (*Principal, error) {
+	p, ok := a.Principal(r)
+	if !ok {
+		return nil, ErrSignIn
+	}
+	now := a.now()
+	if now.Sub(time.Unix(p.Checked, 0)) < a.cfg.GroupRefresh {
+		return p, nil
+	}
+	c, _ := r.Cookie(a.session)
+	sum := sha256.Sum256([]byte(c.Value))
+	key := string(sum[:])
+	call := &refreshCall{done: make(chan struct{})}
+	if prev, loaded := a.refreshing.LoadOrStore(key, call); loaded {
+		call = prev.(*refreshCall)
+		select {
+		case <-call.done:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	} else {
+		call.p, call.cookie, call.err = a.recheck(r, p)
+		close(call.done)
+		// Keep the result a little for requests that sent the old cookie meanwhile.
+		time.AfterFunc(30*time.Second, func() { a.refreshing.Delete(key) })
+	}
+	switch {
+	case errors.Is(call.err, ErrNoAccess), errors.Is(call.err, ErrSignIn):
+		a.setCookie(w, a.session, "", -1)
+		return nil, call.err
+	case call.err != nil:
+		// The IdP is down: keep the groups for a while.
+		if now.Sub(time.Unix(p.Checked, 0)) < 2*a.cfg.GroupRefresh {
+			return p, nil
+		}
+		a.setCookie(w, a.session, "", -1)
+		return nil, ErrSignIn
+	}
+	a.setCookie(w, a.session, call.cookie, int(call.p.Expires-now.Unix()))
+	return call.p, nil
+}
+
+type refreshCall struct {
+	done   chan struct{}
+	p      *Principal
+	cookie string
+	err    error
+}
+
+// recheck asks the IdP for p's groups again, with the refresh token. Its errors: ErrSignIn when
+// only a new sign-in can tell, ErrNoAccess, or another error when the IdP can't be reached.
+func (a *Auth) recheck(r *http.Request, old *Principal) (*Principal, string, error) {
+	p := *old
+	groups := a.cfg.DevGroups
+	if !a.Dev() {
+		if p.Refresh == "" {
+			return nil, "", ErrSignIn
+		}
+		var rt string
+		var err error
+		groups, rt, err = a.refreshGroups(r.Context(), &p)
+		if err != nil {
+			a.cfg.Log.Warn("can't check the IdP groups again", "subject", p.Subject, "error", err)
+			return nil, "", err
+		}
+		if rt != "" {
+			p.Refresh = rt
+		}
+	}
+	relevant, roles := a.cfg.Authorize(groups)
+	ev := store.AuditEvent{At: a.now().UTC(), Subject: p.Subject, Email: p.Email, Remote: Remote(r)}
+	if roles == "" {
+		ev.Event, ev.Roles, ev.Detail = "denied", "none", "group check: no IdP group grants access any more"
+		a.audit(r.Context(), ev)
+		a.cfg.Log.Info("access removed", "subject", p.Subject, "email", p.Email)
+		return nil, "", ErrNoAccess
+	}
+	if !slices.Equal(relevant, p.Groups) {
+		ev.Event, ev.Roles, ev.Detail = "access-changed", roles, "group check: IdP groups changed"
+		a.audit(r.Context(), ev)
+		a.cfg.Log.Info("access changed", "subject", p.Subject, "email", p.Email, "roles", roles)
+	}
+	p.Groups, p.Checked = relevant, a.now().Unix()
+	v, err := a.sealSession(&p)
+	if err != nil {
+		return nil, "", ErrSignIn
+	}
+	return &p, v, nil
+}
+
+// refreshGroups gets p's groups with its refresh token, and the new refresh token if the IdP
+// rotated it.
+func (a *Auth) refreshGroups(ctx context.Context, p *Principal) ([]string, string, error) {
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(context.WithoutCancel(ctx), a.cfg.Client), 15*time.Second)
+	defer cancel()
+	prov, err := a.oidcProvider(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	oc := a.oauth(prov)
+	tok, err := oc.TokenSource(ctx, &oauth2.Token{RefreshToken: p.Refresh}).Token()
+	if err != nil {
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) && (re.ErrorCode == "invalid_grant" || re.Response != nil && re.Response.StatusCode < 500 && re.Response.StatusCode != http.StatusTooManyRequests) {
+			return nil, "", ErrSignIn
+		}
+		return nil, "", err
+	}
+	var groups []string
+	found := false
+	if raw, _ := tok.Extra("id_token").(string); raw != "" {
+		idt, err := prov.Verifier(&oidc.Config{ClientID: a.cfg.ClientID}).Verify(ctx, raw)
+		if err != nil || idt.Subject != p.Subject {
+			return nil, "", ErrSignIn
+		}
+		var all map[string]any
+		if idt.Claims(&all) == nil {
+			groups, found = groupsClaim(all, a.cfg.GroupsClaim)
+		}
+	}
+	if !found {
+		ui, err := prov.UserInfo(ctx, oauth2.StaticTokenSource(tok))
+		if err != nil {
+			return nil, "", err
+		}
+		var all map[string]any
+		if ui.Subject != p.Subject || ui.Claims(&all) != nil {
+			return nil, "", ErrSignIn
+		}
+		if groups, found = groupsClaim(all, a.cfg.GroupsClaim); !found {
+			// Without the claim, only a new sign-in can tell the groups.
+			return nil, "", ErrSignIn
+		}
+	}
+	rt := ""
+	if tok.RefreshToken != p.Refresh {
+		rt = tok.RefreshToken
+	}
+	return groups, rt, nil
+}
+
 func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 	p, ok := a.Principal(r)
 	if ok {
@@ -361,7 +549,7 @@ func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 			Error(w, http.StatusForbidden, "The request didn't come from this app.")
 			return
 		}
-		a.audit(r.Context(), store.AuditEvent{At: time.Now().UTC(), Event: "sign-out", Subject: p.Subject, Email: p.Email,
+		a.audit(r.Context(), store.AuditEvent{At: a.now().UTC(), Event: "sign-out", Subject: p.Subject, Email: p.Email,
 			Remote: Remote(r)})
 	}
 	a.setCookie(w, a.session, "", -1)

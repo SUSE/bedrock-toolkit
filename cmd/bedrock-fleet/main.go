@@ -169,7 +169,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	au, err := auth.New(auth.Config{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: cfg.OIDC.ClientSecret,
 		Scopes: cfg.OIDC.Scopes, GroupsClaim: cfg.OIDC.GroupsClaim, BaseURL: cfg.BaseURL, SessionSecret: []byte(cfg.SessionSecret),
-		SessionTTL: cfg.SessionTTL, DevGroups: cfg.DevIdPGroups, Authorize: authz, Log: log,
+		SessionTTL: cfg.SessionTTL, GroupRefresh: cfg.GroupRefresh, DevGroups: cfg.DevIdPGroups, Authorize: authz, Log: log,
 		Audit: func(ctx context.Context, e store.AuditEvent) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()

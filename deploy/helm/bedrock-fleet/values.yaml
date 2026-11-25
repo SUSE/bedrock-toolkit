@@ -23,6 +23,7 @@ config:
     groupsClaim: ""    # default: groups
   globalIdPGroups: []  # required: IdP groups whose members are global admins
   sessionTTL: 8h
+  groupRefresh: 15m   # how often the IdP groups are checked again (add offline_access to the scopes for refresh tokens)
   # Names shown next to account IDs in the app (the app can't read AWS Organizations).
   accountNames: {}
     # "111122223333": Production

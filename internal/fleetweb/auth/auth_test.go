@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -32,6 +33,13 @@ type idp struct {
 	claims map[string]any
 	// badNonce makes the ID token carry another nonce.
 	badNonce bool
+	// giveRefresh makes the IdP issue refresh tokens, which it rotates on each use.
+	giveRefresh bool
+	refresh     map[string]bool
+	// down makes the token endpoint fail with a 503.
+	down bool
+	// refreshes counts the refresh grants.
+	refreshes int
 }
 
 func newIdP(t *testing.T) *idp {
@@ -40,7 +48,7 @@ func newIdP(t *testing.T) *idp {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &idp{key: key, codes: map[string]url.Values{}}
+	p := &idp{key: key, codes: map[string]url.Values{}, refresh: map[string]bool{}}
 	mux := http.NewServeMux()
 	p.srv = httptest.NewServer(mux)
 	t.Cleanup(p.srv.Close)
@@ -63,28 +71,53 @@ func newIdP(t *testing.T) *idp {
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		p.mu.Lock()
-		q, ok := p.codes[r.PostForm.Get("code")]
-		delete(p.codes, r.PostForm.Get("code"))
-		p.mu.Unlock()
-		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
-		if !ok || q.Get("code_challenge_method") != "S256" || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") {
+		defer p.mu.Unlock()
+		invalid := func() {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
-			return
 		}
-		nonce := q.Get("nonce")
-		if p.badNonce {
-			nonce = "other"
-		}
-		cl := map[string]any{"iss": iss, "aud": q.Get("client_id"), "sub": "u-1", "nonce": nonce,
+		cl := map[string]any{"iss": iss, "aud": r.PostForm.Get("client_id"), "sub": "u-1",
 			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}
+		if r.PostForm.Get("grant_type") == "refresh_token" {
+			p.refreshes++
+			if p.down {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if !p.refresh[r.PostForm.Get("refresh_token")] {
+				invalid()
+				return
+			}
+			delete(p.refresh, r.PostForm.Get("refresh_token"))
+		} else {
+			q, ok := p.codes[r.PostForm.Get("code")]
+			delete(p.codes, r.PostForm.Get("code"))
+			sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+			if !ok || q.Get("code_challenge_method") != "S256" || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") {
+				invalid()
+				return
+			}
+			cl["aud"], cl["nonce"] = q.Get("client_id"), q.Get("nonce")
+			if p.badNonce {
+				cl["nonce"] = "other"
+			}
+		}
+		if cl["aud"] == "" {
+			cl["aud"] = "fleet"
+		}
 		for k, v := range p.claims {
 			cl[k] = v
 		}
 		sig, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "k1"))
 		raw, _ := jwt.Signed(sig).Claims(cl).Serialize()
+		resp := map[string]any{"access_token": "at", "token_type": "Bearer", "id_token": raw, "expires_in": 3600}
+		if p.giveRefresh {
+			rt := random()
+			p.refresh[rt] = true
+			resp["refresh_token"] = rt
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "id_token": raw, "expires_in": 3600})
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 	return p
 }
@@ -135,8 +168,12 @@ func newApp(t *testing.T, cfg Config) *app {
 	ap.a = a
 	a.Routes(mux)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		p, ok := a.Principal(r)
-		if !ok {
+		p, err := a.Session(w, r)
+		switch {
+		case errors.Is(err, ErrNoAccess):
+			w.WriteHeader(http.StatusForbidden)
+			return
+		case err != nil:
 			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return
 		}
@@ -318,5 +355,149 @@ func TestSafeNext(t *testing.T) {
 		if got := SafeNext(in); got != want {
 			t.Errorf("SafeNext(%q) = %q", in, got)
 		}
+	}
+}
+
+// clock is a settable test clock.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) Add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func noRedirect(c *http.Client) *http.Client {
+	n := *c
+	n.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &n
+}
+
+func TestGroupRefreshWithRefreshToken(t *testing.T) {
+	p := newIdP(t)
+	p.giveRefresh = true
+	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
+	clk := &clock{t: time.Now()}
+	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", GroupRefresh: 15 * time.Minute, Now: clk.Now})
+	c := client(t)
+	if who, resp := me(t, c, ap.srv.URL+"/"); who == nil || who.Refresh == "" {
+		t.Fatalf("sign-in: %+v %s", who, resp.Status)
+	}
+
+	// Within the interval: no IdP call.
+	clk.Add(10 * time.Minute)
+	if who, _ := me(t, noRedirect(c), ap.srv.URL+"/"); who == nil || p.refreshes != 0 {
+		t.Fatalf("early refresh: %d", p.refreshes)
+	}
+
+	// Added to a group: seen at the next check, without signing in again. Parallel requests use
+	// the rotating refresh token once.
+	p.mu.Lock()
+	p.claims["groups"] = []string{"fleet-eng", "fleet-ops"}
+	p.mu.Unlock()
+	clk.Add(6 * time.Minute)
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			if who, resp := me(t, noRedirect(c), ap.srv.URL+"/"); who == nil || !slices.Equal(who.Groups, []string{"fleet-eng", "fleet-ops"}) {
+				t.Errorf("after the change: %+v %s", who, resp.Status)
+			}
+		})
+	}
+	wg.Wait()
+	if p.refreshes != 1 {
+		t.Errorf("refreshes: %d", p.refreshes)
+	}
+	if ev := ap.audit(); len(ev) != 2 || ev[1].Event != "access-changed" || ev[1].Roles != "group:fleet-eng,fleet-ops" {
+		t.Errorf("audit %+v", ev)
+	}
+
+	// The IdP is down: the session keeps its groups for up to two intervals, then signs in again.
+	p.mu.Lock()
+	p.down = true
+	p.mu.Unlock()
+	clk.Add(16 * time.Minute)
+	if who, _ := me(t, noRedirect(c), ap.srv.URL+"/"); who == nil {
+		t.Fatal("IdP down: session dropped at once")
+	}
+	clk.Add(15 * time.Minute)
+	if who, resp := me(t, noRedirect(c), ap.srv.URL+"/x"); who != nil || resp.StatusCode != http.StatusFound {
+		t.Fatalf("IdP down too long: %+v", who)
+	}
+}
+
+func TestGroupRefreshRemovesAccess(t *testing.T) {
+	p := newIdP(t)
+	p.giveRefresh = true
+	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
+	clk := &clock{t: time.Now()}
+	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", Now: clk.Now})
+	c := client(t)
+	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil {
+		t.Fatal("sign-in")
+	}
+	p.mu.Lock()
+	p.claims["groups"] = []string{"Everyone"}
+	p.mu.Unlock()
+	clk.Add(16 * time.Minute)
+	if who, resp := me(t, noRedirect(c), ap.srv.URL+"/"); who != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("removed: %+v %s", who, resp.Status)
+	}
+	if ev := ap.audit(); len(ev) != 2 || ev[1].Event != "denied" || !strings.Contains(ev[1].Detail, "group check") {
+		t.Errorf("audit %+v", ev)
+	}
+	// The session is gone.
+	if _, resp := me(t, noRedirect(c), ap.srv.URL+"/"); resp.StatusCode != http.StatusFound {
+		t.Errorf("after removal: %s", resp.Status)
+	}
+}
+
+func TestGroupRefreshWithoutRefreshToken(t *testing.T) {
+	p := newIdP(t)
+	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
+	clk := &clock{t: time.Now()}
+	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", Now: clk.Now})
+	c := client(t)
+	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil || who.Refresh != "" {
+		t.Fatal("sign-in")
+	}
+	clk.Add(16 * time.Minute)
+	resp, err := noRedirect(c).Get(ap.srv.URL + "/x?y=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/login?next=%2Fx%3Fy%3D1" {
+		t.Fatalf("got %s %s", resp.Status, resp.Header.Get("Location"))
+	}
+	// Signing in again (silent at the IdP) starts a fresh check.
+	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil || who.Checked != clk.Now().Unix() {
+		t.Fatalf("again: %+v", who)
+	}
+}
+
+func TestSessionDropsTooLargeRefreshToken(t *testing.T) {
+	a, err := New(Config{BaseURL: "http://localhost:8080", DevGroups: []string{"g"}, SessionSecret: []byte(strings.Repeat("s", 32)),
+		Authorize: func(g []string) ([]string, string) { return g, "x" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Principal{Subject: "u", Groups: []string{"g"}, Refresh: strings.Repeat("r", 4000)}
+	v, err := a.sealSession(p)
+	if err != nil || len(v) > maxCookie || p.Refresh != "" {
+		t.Fatalf("got %d bytes, %v, refresh %d", len(v), err, len(p.Refresh))
+	}
+	p.Groups = []string{strings.Repeat("g", 4000)}
+	if _, err := a.sealSession(p); err == nil {
+		t.Fatal("too many groups: no error")
 	}
 }

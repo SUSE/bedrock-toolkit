@@ -11,6 +11,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io/fs"
 	"log/slog"
@@ -165,8 +166,12 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) (*auth.Principa
 // sessionFor is session; for the API (api), errors are JSON and a missing session is a 401, not a
 // redirect.
 func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, api bool) (*auth.Principal, *data.View, bool) {
-	p, ok := s.Auth.Principal(r)
-	if !ok {
+	p, err := s.Auth.Session(w, r)
+	if errors.Is(err, auth.ErrNoAccess) {
+		s.fail(w, api, http.StatusForbidden, "Your IdP groups no longer give you access to this app.")
+		return nil, nil, false
+	}
+	if err != nil {
 		if api {
 			s.fail(w, true, http.StatusUnauthorized, "sign in first")
 			return nil, nil, false

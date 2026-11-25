@@ -405,7 +405,8 @@ takes members, readers or IdP groups away, or deletes the group (its access poin
 given none of them. Both show the plan and ask first (`--yes`, `--dry-run`). A member account
 covers every setup of the account, also later ones; `account/id` covers one. `--idp-group` names a
 group of your identity provider whose members may read the group in the
-[fleet web app](fleet-web-guide.md); it grants no AWS access.
+[fleet web app](fleet-web-guide.md); it grants no AWS access. Adding someone to or removing them
+from that IdP group takes effect in the app within 15 minutes, without signing in again.
 
 ```console
 $ bedrock-admin fleet group add team-a --reader arn:aws:iam::444455556666:role/team-a-lead

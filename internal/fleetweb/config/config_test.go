@@ -54,8 +54,10 @@ func TestCheck(t *testing.T) {
 		t.Errorf("dev: %v", err)
 	}
 	base["BEDROCK_FLEET_PULL_INTERVAL"] = "1s"
+	base["BEDROCK_FLEET_GROUP_REFRESH"] = "10s"
 	base["BEDROCK_FLEET_QUEUE_URL"] = "http://x"
-	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "PULL_INTERVAL") || !strings.Contains(err.Error(), "QUEUE_URL") {
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "PULL_INTERVAL") || !strings.Contains(err.Error(), "QUEUE_URL") ||
+		!strings.Contains(err.Error(), "GROUP_REFRESH") {
 		t.Errorf("bad values: %v", err)
 	}
 }

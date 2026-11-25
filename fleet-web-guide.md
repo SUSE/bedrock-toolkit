@@ -165,6 +165,7 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` (`global_idp_groups`) | required | IdP groups of the global admins, comma-separated |
 | `BEDROCK_FLEET_SESSION_SECRET`, `_FILE` | required | At least 32 bytes; seals the session cookies |
 | `BEDROCK_FLEET_SESSION_TTL` (`session_ttl`) | `8h` | How long a sign-in lasts |
+| `BEDROCK_FLEET_GROUP_REFRESH` (`group_refresh`) | `15m` | How often a signed-in admin's IdP groups are checked again; at least `1m` |
 | `BEDROCK_FLEET_QUEUE_URL` (`queue_url`) | | The event queue; else found by tag |
 | `BEDROCK_FLEET_DISCOVER_QUEUE` (`discover_queue`) | `true` | Look for the tagged queue |
 | `BEDROCK_FLEET_PULL_INTERVAL` (`pull_interval`) | `5m` | Pull mode's re-read; at least `30s` |
@@ -175,6 +176,11 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 
 Changing a group's `idp_groups` takes effect within seconds in event mode (minutes in pull mode).
 Someone removed from a group loses it at once; someone added gets it at their next sign-in.
+Changes in the IdP (someone added to or removed from an IdP group) take effect within
+`BEDROCK_FLEET_GROUP_REFRESH`, without signing out. The app checks the groups with the IdP's
+refresh token when the IdP gives one: most need the `offline_access` scope for that (add it to
+`BEDROCK_FLEET_OIDC_SCOPES` and allow the refresh token grant for the client). Without a refresh
+token the app sends the browser back through the IdP, which is usually silent.
 
 ## Pages
 
@@ -241,7 +247,9 @@ Health, for load balancers and monitoring, without signing in:
 
 - Sign-in: OIDC authorization code with PKCE, state and nonce; the ID token is checked against the
   issuer's keys. The session is an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`__Host-`,
-  `Secure` over https) holding only the subject, email and the IdP groups that matter to the app.
+  `Secure` over https) holding only the subject, email, the IdP groups that matter to the app and,
+  if the IdP gave one, the refresh token. The groups are checked with the IdP again every
+  `BEDROCK_FLEET_GROUP_REFRESH`; losing them all ends the session.
 - Every page and CSV is filtered on the server by the caller's groups, checked again on each
   request against the current groups.
 - Sign-out needs a CSRF token; there's nothing else to change.
@@ -250,7 +258,7 @@ Health, for load balancers and monitoring, without signing in:
   [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0), built into the binary and
   served by the app: no CDN, nothing loaded from elsewhere. Static files are served with a content
   hash, so browsers cache them until the next release. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
-- Sign-ins, sign-outs and denials go to the audit log (`/audit`) with the subject, email, roles and the client
+- Sign-ins, sign-outs, denials and group changes found by the group check (`access-changed`) go to the audit log (`/audit`) with the subject, email, roles and the client
   address (from `X-Forwarded-For` when present: trust it only behind your own proxy).
 
 ## Troubleshooting

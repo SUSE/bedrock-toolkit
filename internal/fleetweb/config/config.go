@@ -40,6 +40,8 @@ type Config struct {
 	GlobalIdPGroups []string      `yaml:"global_idp_groups"`
 	SessionSecret   string        `yaml:"-"`
 	SessionTTL      time.Duration `yaml:"session_ttl"`
+	// GroupRefresh is how often a signed-in admin's IdP groups are checked again.
+	GroupRefresh time.Duration `yaml:"group_refresh"`
 	// DevIdPGroups replaces the IdP with a local sign-in in these groups: only on the loopback.
 	DevIdPGroups []string `yaml:"dev_idp_groups"`
 	// AccountNames are names shown next to account IDs (account ID -> name). The app has no
@@ -127,6 +129,7 @@ func Load(getenv func(string) string) (Config, error) {
 	list(&c.GlobalIdPGroups, "GLOBAL_IDP_GROUPS")
 	secret(&c.SessionSecret, "SESSION_SECRET")
 	dur(&c.SessionTTL, "SESSION_TTL")
+	dur(&c.GroupRefresh, "GROUP_REFRESH")
 	list(&c.DevIdPGroups, "DEV_IDP_GROUPS")
 	var names string
 	secret(&names, "ACCOUNT_NAMES")
@@ -161,6 +164,9 @@ func (c *Config) defaults() {
 	if c.SessionTTL == 0 {
 		c.SessionTTL = 8 * time.Hour
 	}
+	if c.GroupRefresh == 0 {
+		c.GroupRefresh = 15 * time.Minute
+	}
 }
 
 // Check reports what's missing or wrong, all at once.
@@ -194,6 +200,9 @@ func (c Config) Check() error {
 		if !accountRE.MatchString(id) || strings.TrimSpace(name) == "" {
 			errs = append(errs, fmt.Errorf("account_names: %q=%q: want a 12-digit account ID and a name", id, name))
 		}
+	}
+	if c.GroupRefresh < time.Minute {
+		errs = append(errs, fmt.Errorf("%sGROUP_REFRESH: at least 1m", prefix))
 	}
 	if c.PullInterval < 30*time.Second {
 		errs = append(errs, fmt.Errorf("%sPULL_INTERVAL: at least 30s", prefix))
