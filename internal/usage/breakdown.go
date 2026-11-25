@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // UnknownRegion stands for spend without a region: a cost export without product_region_code and
@@ -115,7 +116,7 @@ func ChangeText(now, was float64) string {
 func (r MonthReport) writeKeys(w io.Writer, title string, rows []KeyRow, cmp *MonthReport, cmpRows []KeyRow) {
 	head := []string{title, "ACTIVE", "SPENT"}
 	if cmp != nil {
-		head = append(head, cmp.Month, "CHANGE")
+		head = append(head, cmp.Label(), "CHANGE")
 	}
 	was := map[string]float64{}
 	for _, c := range cmpRows {
@@ -155,4 +156,24 @@ func (r MonthReport) writeKeys(w io.Writer, title string, rows []KeyRow, cmp *Mo
 		return
 	}
 	WriteTable(w, table, bars)
+}
+
+// Label names r as a compare month: the month, and the days it's cut to when it's compared with
+// the current month through the same day (Through set on a past month).
+func (r MonthReport) Label() string {
+	if r.Current || r.Through == "" {
+		return r.Month
+	}
+	return r.Month + " 1-" + strings.TrimLeft(r.Through[len(r.Through)-2:], "0")
+}
+
+// CutTo keeps the lines that started on or before day of the month.
+func CutTo(lines []Line, day int) []Line {
+	var out []Line
+	for _, l := range lines {
+		if l.Start.UTC().Day() <= day {
+			out = append(out, l)
+		}
+	}
+	return out
 }

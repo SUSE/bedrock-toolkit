@@ -782,6 +782,9 @@ bedrock-admin usage --by product          # tracked spend per product tag instea
 bedrock-admin usage --product web         # only the users of product web; repeat --product for more
 bedrock-admin usage --by day              # one row per day: active users, spend and a trend bar
 bedrock-admin usage --by day --product web  # one team's daily activity
+bedrock-admin usage --by region           # tracked spend per region called from (as billed)
+bedrock-admin usage --by model            # tracked spend per model
+bedrock-admin usage --by product --compare 2026-09  # beside an earlier month, through the same day
 bedrock-admin usage achen@example.com     # one person: per day, per model, per way of calling
 bedrock-admin usage --untracked           # only spend outside personal roles
 bedrock-admin usage --tracked             # only spend in personal roles
@@ -801,6 +804,16 @@ cost allocation tag, and untracked spend has no product, so it stays per caller.
 `--product <name>` keeps only that product's users, with any `--by` and any month. Use `(none)` for
 users without a product. Untracked spend has no product, so `--product` leaves it out (and exits 0);
 run without `--product` to see it. An unknown product is an error that lists the known ones.
+
+`--by region` sums the tracked spend per region the users called models from, as billed (the cost
+export's `product_region_code`): where the user's tools sent the call. With cross-region inference
+the model may run in another region; the bill, and this view, show the region called. Usage from
+before the region was recorded shows `unknown`. `--by model` sums it per model.
+
+`--compare YYYY-MM` adds an earlier month beside `--by product`, `region`, `model` or `day`, with the
+change. For the current month the compare month is cut to the same day (`2026-09 1-8`), so a month
+so far is compared with the same days; a past month is compared with the whole compare month.
+`--compare` can't be used with `--months`.
 
 `--by day` shows one row per day of the month (through today): users active that day (spent at least
 $0.01 that day), tracked and untracked spend, and a bar scaled to the largest day. `*` marks days

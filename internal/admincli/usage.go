@@ -27,6 +27,7 @@ type usageFlags struct {
 	tracked, untracked bool
 	by                 string
 	product            []string
+	compare            string
 }
 
 func (a *App) usageCmd() *cobra.Command {
@@ -42,9 +43,19 @@ budget. Callers under $0.01 are left out of the list.
   bedrock-admin usage --month 2026-09      a past month, with limits and pause state from its snapshot
   bedrock-admin usage --months 3           one column per month
   bedrock-admin usage --by product         spend per product tag instead of per user
+  bedrock-admin usage --by region          spend per region called from (billing; see below)
+  bedrock-admin usage --by model           spend per model
   bedrock-admin usage --by day             one row per day: active users, spend, a trend bar
+  bedrock-admin usage --by region --compare 2026-09
+                                           add another month's spend and the change in %
+  bedrock-admin usage --by day --compare 2026-09
+                                           add the cumulative spend of both months by day of month
   bedrock-admin usage --product web        only the users of product web (repeatable)
   bedrock-admin usage alice@acme.com       one person: per day, per model, per way of calling
+
+The region called from is the region in the cost export's product_region_code (or product['region']):
+where the user's tools sent the call. With cross-region inference the model may run in another region;
+only CloudTrail shows where.
 
 Exit code 2 when there is untracked spend (never with --product, which leaves it out).`,
 		Args: cobra.MaximumNArgs(1),
@@ -62,7 +73,8 @@ Exit code 2 when there is untracked spend (never with --product, which leaves it
 	fl.IntVar(&f.months, "months", 0, "the last N months, this one included")
 	fl.BoolVar(&f.tracked, "tracked", false, "show only spend in personal roles")
 	fl.BoolVar(&f.untracked, "untracked", false, "show only spend outside personal roles")
-	fl.StringVar(&f.by, "by", "user", "group spend by user, product or day")
+	fl.StringVar(&f.by, "by", "user", "group spend by user, product, region, model or day")
+	fl.StringVar(&f.compare, "compare", "", "add an earlier month, YYYY-MM, to --by product, region, model or day")
 	fl.StringSliceVar(&f.product, "product", nil, "only users of this product; repeat for more (untracked spend has no product, so it is left out)")
 	return cmd
 }
@@ -97,14 +109,30 @@ func usageMonths(f usageFlags, thisMonth string) ([]string, error) {
 
 // checkUsageFlags rejects flag combinations that make no sense.
 func checkUsageFlags(f usageFlags, email string) error {
-	if f.by != "user" && f.by != "product" && f.by != "day" {
-		return fmt.Errorf("--by must be user, product or day (got %q)", f.by)
+	if !slices.Contains([]string{"user", "product", "region", "model", "day"}, f.by) {
+		return fmt.Errorf("--by must be user, product, region, model or day (got %q)", f.by)
+	}
+	if f.compare != "" {
+		switch {
+		case f.by == "user":
+			return errors.New("--compare works with --by product, region, model or day")
+		case f.monthsSet:
+			return errors.New("--compare adds one month; use it with --month, not --months")
+		case email != "":
+			return errors.New("<email> shows one person; leave out --compare")
+		}
+		if _, err := usage.MonthStart(f.compare); err != nil {
+			return fmt.Errorf("--compare: %w", err)
+		}
+		if f.month != "" && f.compare >= f.month {
+			return fmt.Errorf("--compare %s must be before --month %s", f.compare, f.month)
+		}
 	}
 	if f.by == "day" && f.monthsSet {
 		return errors.New("--by day shows one month; use --month, not --months")
 	}
-	if email != "" && f.by == "product" {
-		return errors.New("<email> shows one person; leave out --by product")
+	if email != "" && f.by != "user" && f.by != "day" {
+		return fmt.Errorf("<email> shows one person; leave out --by %s", f.by)
 	}
 	if len(f.product) > 0 && f.untracked {
 		return errors.New("untracked spend has no product; use --untracked without --product")
@@ -138,14 +166,14 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 	s3c := c.BucketS3(ctx, cfg.CostExport.Bucket)
 	src := &usage.S3Source{S3: s3c, Bucket: cfg.CostExport.Bucket, Prefix: cfg.ExportPrefix()}
 
-	var reports []usage.MonthReport
-	var lastLines []usage.Line
-	var lastUsers []usage.User
-	for _, month := range months {
+	if f.compare != "" && f.compare >= months[0] {
+		return fmt.Errorf("--compare %s must be before %s", f.compare, months[0])
+	}
+	read := func(month string) (usage.MonthReport, []usage.Line, []usage.User, error) {
 		var lines []usage.Line
 		files, err := usage.ReadMonth(ctx, src, month, func(l usage.Line) { lines = append(lines, l) })
 		if err != nil {
-			return fmt.Errorf("reading the cost export: %w", err)
+			return usage.MonthReport{}, nil, nil, fmt.Errorf("reading the cost export: %w", err)
 		}
 		switch {
 		case files > 0:
@@ -162,12 +190,45 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 			us, note, err = pastUsers(ctx, cfg, s3c, month)
 		}
 		if err != nil {
-			return err
+			return usage.MonthReport{}, nil, nil, err
 		}
 		r := usage.Summarize(month, cfg.ID, lines, us, now)
 		r.Files, r.Note = files, note
+		return r, lines, us, nil
+	}
+	var reports []usage.MonthReport
+	var lastLines []usage.Line
+	var lastUsers []usage.User
+	for _, month := range months {
+		r, lines, us, err := read(month)
+		if err != nil {
+			return err
+		}
 		reports = append(reports, r)
 		lastLines, lastUsers = lines, us
+	}
+	var cmp *usage.MonthReport
+	var cmpLines []usage.Line
+	var cmpUsers []usage.User
+	if f.compare != "" {
+		r, lines, us, err := read(f.compare)
+		if err != nil {
+			return err
+		}
+		if months[0] == thisMonth && f.by != "day" {
+			// Compare this month so far with the same days of the other month.
+			day := now.UTC().Day()
+			lines = usage.CutTo(lines, day)
+			cut := usage.Summarize(f.compare, cfg.ID, lines, us, now)
+			cut.Files, cut.Note = r.Files, r.Note
+			start, _ := usage.MonthStart(f.compare)
+			if last := start.AddDate(0, 1, -1).Day(); day > last {
+				day = last
+			}
+			cut.Through = fmt.Sprintf("%s-%02d", f.compare, day)
+			r = cut
+		}
+		cmp, cmpLines, cmpUsers = &r, lines, us
 	}
 
 	products := usage.Products(f.product)
@@ -176,6 +237,15 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 	}
 	for i := range reports {
 		reports[i] = reports[i].Filter(products)
+	}
+	sec.By = f.by
+	if cmp != nil {
+		*cmp = cmp.Filter(products)
+		sec.Compare = cmp
+		if f.by == "day" {
+			d := usage.Daily(*cmp, usage.DailySpend(cfg.ID, cmpLines, cmpUsers), now)
+			sec.CompareDays = &d
+		}
 	}
 	if email != "" && len(products) > 0 && !slices.ContainsFunc(reports[0].Users, func(u usage.UserRow) bool { return strings.EqualFold(u.Email, email) }) {
 		return fmt.Errorf("%s is not a user of product %s", email, strings.Join(products, ", "))
@@ -193,7 +263,14 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 	if f.by == "day" {
 		d := usage.Daily(reports[0], usage.DailySpend(cfg.ID, lastLines, lastUsers), now)
 		if a.JSON {
-			if err := cli.WriteJSON(a.Out, d); err != nil {
+			var v any = d
+			if sec.CompareDays != nil {
+				v = struct {
+					usage.DayReport
+					Compare *usage.DayReport `json:"compare"`
+				}{d, sec.CompareDays}
+			}
+			if err := cli.WriteJSON(a.Out, v); err != nil {
 				return err
 			}
 		} else {
@@ -211,7 +288,12 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 		}
 	} else {
 		untracked = reports[0].HasUntracked()
-		if a.JSON {
+		if a.JSON && cmp != nil {
+			err = cli.WriteJSON(a.Out, struct {
+				usage.MonthReport
+				Compare *usage.MonthReport `json:"compare"`
+			}{reports[0], cmp})
+		} else if a.JSON {
 			err = cli.WriteJSON(a.Out, reports[0])
 		} else {
 			reports[0].Write(a.Out, sec)

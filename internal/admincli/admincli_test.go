@@ -194,6 +194,28 @@ func TestUsageProductFlag(t *testing.T) {
 	}
 }
 
+func TestUsageCompareFlags(t *testing.T) {
+	for _, f := range []usageFlags{{by: "region", compare: "2026-09"}, {by: "model"}, {by: "day", month: "2026-10", compare: "2026-09"}} {
+		if err := checkUsageFlags(f, ""); err != nil {
+			t.Errorf("%+v: %v", f, err)
+		}
+	}
+	for f, want := range map[*usageFlags]string{
+		{by: "user", compare: "2026-09"}:                               "--by product, region",
+		{by: "region", compare: "2026-09", months: 2, monthsSet: true}: "not --months",
+		{by: "region", compare: "26-9"}:                                "--compare",
+		{by: "region", month: "2026-09", compare: "2026-09"}:           "must be before",
+		{by: "town"}: "region, model",
+	} {
+		if err := checkUsageFlags(*f, ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v, want %q", *f, err, want)
+		}
+	}
+	if err := checkUsageFlags(usageFlags{by: "region"}, "a@x.test"); err == nil {
+		t.Error("<email> --by region")
+	}
+}
+
 func TestShortAWSError(t *testing.T) {
 	in := "creating bucket b: operation error S3: CreateBucket, https response error StatusCode: 409, RequestID: R1, HostID: H/1=, api error OperationAborted: try again."
 	if got, want := shortAWSError(in), "creating bucket b: OperationAborted: try again."; got != want {

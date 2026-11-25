@@ -576,3 +576,18 @@ func TestChangeText(t *testing.T) {
 		}
 	}
 }
+
+func TestCutToAndLabel(t *testing.T) {
+	at := func(d int) Line { return Line{Start: time.Date(2026, 9, d, 5, 0, 0, 0, time.UTC), Cost: 1} }
+	if got := CutTo([]Line{at(1), at(14), at(15), at(30)}, 14); len(got) != 2 || got[1].Start.Day() != 14 {
+		t.Fatalf("%+v", got)
+	}
+	if l := (MonthReport{Month: "2026-09", Through: "2026-09-07"}).Label(); l != "2026-09 1-7" {
+		t.Fatal(l)
+	}
+	for _, r := range []MonthReport{{Month: "2026-09"}, {Month: "2026-09", Current: true, Through: "2026-09-07"}} {
+		if l := r.Label(); l != "2026-09" {
+			t.Fatal(l)
+		}
+	}
+}

@@ -53,8 +53,10 @@ type Caller struct {
 
 // MonthReport is usage for one month.
 type MonthReport struct {
-	Month    string       `json:"month"`
-	Current  bool         `json:"current"`
+	Month   string `json:"month"`
+	Current bool   `json:"current"`
+	// Through is the last day of the current month's data; of a compare month cut to the same day
+	// (CutTo), that day.
 	Through  string       `json:"through,omitempty"`
 	Note     string       `json:"note,omitempty"`
 	Files    int          `json:"files"`
@@ -329,10 +331,10 @@ type Sections struct {
 // keyed is the table of a breakdown by product, region or model, with the compare month's rows.
 func (s Sections) keyed(r MonthReport) (title string, rows, cmp []KeyRow, ok bool) {
 	pick := func(m MonthReport) []KeyRow {
-		switch {
-		case s.By == "region":
+		switch s.By {
+		case "region":
 			return m.Regions
-		case s.By == "model":
+		case "model":
 			return m.Models
 		}
 		out := []KeyRow{}
@@ -374,6 +376,9 @@ func (r MonthReport) Write(w io.Writer, s Sections) {
 		fmt.Fprintln(w)
 		r.writeKeys(w, title, rows, s.Compare, cmpRows)
 		fmt.Fprintln(w, "ACTIVE: users who spent at least $0.01 there this month.")
+		if s.Compare != nil && s.Compare.Label() != s.Compare.Month {
+			fmt.Fprintf(w, "%s: the same days of %s, to compare with this month so far.\n", s.Compare.Label(), s.Compare.Month)
+		}
 		if s.By == "region" {
 			fmt.Fprintln(w, "Called from region: where the user's tools sent the call (billing). With cross-region inference the model may run in another region; only CloudTrail shows where.")
 		}
