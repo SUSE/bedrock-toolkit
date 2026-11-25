@@ -74,7 +74,7 @@ func parseQuery(q url.Values, now time.Time) (query, error) {
 		}
 		r.Months = n
 	}
-	if err := fleet.SortReports(nil, r.Sort); err != nil {
+	if err := fleet.SortReports(nil, r.Sort, nil); err != nil {
 		return r, err
 	}
 	if r.Group != "" {
@@ -209,7 +209,7 @@ func build(v *data.View, q query, now time.Time) (result, error) {
 
 func bySetup(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, now time.Time) result {
 	reports = slices.Clone(reports)
-	_ = fleet.SortReports(reports, q.Sort)
+	_ = fleet.SortReports(reports, q.Sort, nil)
 	month := now.UTC().Format("2006-01")
 	res := result{Title: "Fleet report, " + now.UTC().Format("January 2, 2006"),
 		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "MONTH", "REPORTED", "STATUS"}}

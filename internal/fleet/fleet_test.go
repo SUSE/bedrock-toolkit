@@ -240,14 +240,19 @@ func TestSortReports(t *testing.T) {
 		"onboarded": "1/a 1/b 2/a",
 	} {
 		rs := reports()
-		if err := SortReports(rs, by); err != nil {
+		if err := SortReports(rs, by, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got := keys(rs); got != want {
 			t.Errorf("%q: got %s, want %s", by, got, want)
 		}
 	}
-	if err := SortReports(reports(), "account"); err == nil || !strings.Contains(err.Error(), "--sort must be one of") {
+	rs := reports()
+	f := 3.0
+	if err := SortReports(rs, "forecast", map[string]SetupStats{Key("2", "a"): {ForecastUSD: &f}}); err != nil || keys(rs) != "2/a 1/a 1/b" {
+		t.Errorf("forecast: %s %v", keys(rs), err)
+	}
+	if err := SortReports(reports(), "account", nil); err == nil || !strings.Contains(err.Error(), "--sort must be one of") {
 		t.Errorf("bad order: %v", err)
 	}
 }

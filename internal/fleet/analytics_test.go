@@ -146,3 +146,60 @@ func TestRankModels(t *testing.T) {
 		t.Fatalf("by day %+v", d)
 	}
 }
+
+func TestDetail(t *testing.T) {
+	now := time.Date(2026, 5, 3, 12, 0, 0, 0, time.UTC)
+	r := Report{Account: "111122223333", ID: "p", Status: StatusActive, Month: "2026-05", ReportedAt: now,
+		Users:  Counts{Onboarded: 1},
+		People: []Person{{Email: "achen@example.com", Product: "web", SpendUSD: 10}}}
+	d := Detail(r, regionUsage("2026-05", 1), regionUsage("2026-04", 2), "2026-05", "2026-04", now)
+	if len(d.Days) != 3 || len(d.CompareDays) != 30 || len(d.Products) != 2 || d.Regions[0].Key != "us-west-2" || d.Models[0].Key != "sonnet" {
+		t.Fatalf("usage: %+v", d)
+	}
+	if d.Stats.TrackedUSD != 34 || d.Stats.CompareUSD == nil || *d.Stats.CompareUSD != 68 {
+		t.Fatalf("stats: %+v", d.Stats)
+	}
+	if len(d.Users) != 1 || d.Users[0].ForecastUSD == nil || d.NotListed != "" {
+		t.Fatalf("users: %+v %q", d.Users, d.NotListed)
+	}
+	r.People = nil
+	d = Detail(r, nil, nil, "2026-05", "", now)
+	if len(d.Days) != 0 || d.CompareDays != nil || d.NotListed == "" || d.Users == nil {
+		t.Fatalf("no usage: %+v", d)
+	}
+}
+
+func TestCompareGroup(t *testing.T) {
+	g := Group{Name: "a", Members: []string{"111122223333"}}
+	reports := []Report{{Account: "111122223333", ID: "p", Status: StatusActive}}
+	key := Key("111122223333", "p")
+	row := GroupSummary{}
+	CompareGroup(&row, g, reports, map[string]*usage.FleetUsage{key: regionUsage("2026-05", 1)},
+		map[string]*usage.FleetUsage{key: regionUsage("2026-04", 2)}, "2026-05", "2026-04", time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC))
+	// Through May 1: half of April's 68.
+	if *row.CompareUSD != 34 || *row.ChangePercent != 0 {
+		t.Fatalf("to date: %+v", row)
+	}
+	CompareGroup(&row, g, reports, map[string]*usage.FleetUsage{key: regionUsage("2026-05", 1)},
+		map[string]*usage.FleetUsage{key: regionUsage("2026-04", 2)}, "2026-05", "2026-04", time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	if row.Compare != "2026-04" || *row.TrackedUSD != 34 || *row.CompareUSD != 68 || *row.ChangePercent != -50 {
+		t.Fatalf("%+v", row)
+	}
+}
+
+func TestThrough(t *testing.T) {
+	us := map[string]*usage.FleetUsage{"k": regionUsage("2026-04", 2), "nil": nil}
+	cut := Through(us, 1)
+	u := cut["k"]
+	if len(cut) != 1 || len(u.Days) != 1 || len(us["k"].Days) != 2 {
+		t.Fatalf("days: %+v", cut)
+	}
+	web := u.Products[0]
+	if web.TrackedUSD != 30 || web.ActiveUsers != 2 || web.Regions[0] != (usage.FleetSlice{Key: "us-west-2", ActiveUsers: 2, TrackedUSD: 20}) ||
+		web.Models[1].TrackedUSD != 5 || u.Products[1].TrackedUSD != 4 || u.Products[1].Regions != nil {
+		t.Fatalf("products: %+v", u.Products)
+	}
+	if got := Through(us, 0)["k"].Products[0]; got.TrackedUSD != 0 || got.Regions != nil {
+		t.Fatalf("day 0: %+v", got)
+	}
+}

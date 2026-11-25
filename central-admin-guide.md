@@ -150,9 +150,14 @@ bedrock-reports-999999999999 in us-east-1.` With several tagged buckets it lists
 `--bucket`.
 
 ```text
-ACCOUNT       ID       REGION     VERSION  PRODUCTS             ONBOARDED  SET UP  PAUSED  ACTIVE  SPEND (USD)  MONTH    REPORTED  STATUS
-111111111111  bedrock  us-east-1  v1.2.0   harvester, longhorn  25         10      0       8/25    412.30       2026-10  3h ago    active
-222222222222  bedrock  eu-west-1  v1.2.0   rancher              12         3       1       2/12    57.10        2026-10  5h ago    active
+October 2026 so far: day 21 of 31
+  Spend   $469.40 tracked, forecast $692.90 by the end of the month; Sep 1-21: $401.00 (+17.1%), all of September: $588.20
+  Users   10 active (9 in September), 37 onboarded, 2 near their limit, 1 paused
+  Setups  2 installed in 2 accounts, called from 3 regions
+
+ACCOUNT       ID       REGION     VERSION  PRODUCTS             ONBOARDED  SET UP  PAUSED  ACTIVE  SPEND (USD)  FORECAST (USD)  VS SEP  MONTH    REPORTED  STATUS
+111111111111  bedrock  us-east-1  v1.2.0   harvester, longhorn  25         10      0       8/25    412.30       608.60          +21.4%  2026-10  3h ago    active
+222222222222  bedrock  eu-west-1  v1.2.0   rancher              12         3       1       2/12    57.10        84.30           -6.0%   2026-10  5h ago    active
 
 PRODUCT    SETUPS  ONBOARDED  SET UP  PAUSED  SPEND (USD)
 longhorn   1       22         8       0       380.00
@@ -162,9 +167,19 @@ harvester  1       3          2       0       32.30
 2 installed setups: 37 onboarded, 13 set up, 1 paused; $469.40 this month.
 ACTIVE: users who spent at least $0.01 this month, of those onboarded; - when the setup sends no daily usage yet.
 SPEND: tracked spend of the setup's personal roles, from its daily usage.
+FORECAST: this month's tracked spend at the pace of its complete days, from the daily usage.
+VS SEP: tracked spend so far against the same days of September 2026.
 ```
 
-One line per setup (account and id), its latest report. `PRODUCTS` lists the setup's `product:`
+The summary comes first: the month's tracked spend so far (from the setups' daily usage), the
+forecast for the end of the month at the pace of the complete days, and the month before through
+the same day (and in full); the active users against the month before, and the onboarded, near
+their limit and paused users; the installed setups, the accounts, the regions their users called
+from, and the setups that are stale (no report for over a day) or send no daily usage.
+
+Then one line per setup (account and id), its latest report. `FORECAST` is its own end-of-month
+pace and `VS` its change against the month before, through the same day; `--compare YYYY-MM` picks
+another month. A setup without a report for over a day shows `stale` as its `STATUS`. `PRODUCTS` lists the setup's `product:`
 first, then the other products its users have (a user's own `product:` overrides the setup's). The
 `PRODUCT` table and the totals count `active` setups only, and spend only of reports from this
 month. `SPEND` is the tracked spend of the setup's own personal roles, from its daily usage. A
@@ -183,8 +198,24 @@ administrator), a `NAME` column shows each account's name first, and `--json` ad
 A setup whose users have product `bedrock`, the old default of `configure`, is listed below the
 tables (also with `--by`): ask that team to set `product:` to their team or product and apply.
 
-A `REPORTED` older than a day means the setup's Lambda didn't run or couldn't write: ask the team
-to run `bedrock-admin doctor` and `apply`.
+A `REPORTED` older than a day (`stale`) means the setup's Lambda didn't run or couldn't write: ask
+the team to run `bedrock-admin doctor` and `apply`.
+
+### One setup
+
+`fleet show <account>/<id>` prints one setup in full: the configuration it reported (region,
+version, products, models, web search, the default limit), the month's tracked spend with its
+forecast and the month before through the same day, the spend per day with the running total beside
+the month before's, per product, per region called from and per model, then its users with the
+regions they called from, their budget's spend and limit, and their forecast:
+
+```console
+$ bedrock-admin fleet show 111111111111/bedrock
+$ bedrock-admin fleet show 111111111111/bedrock --month 2026-09 --compare 2026-08 --json
+```
+
+`--month` shows an earlier month's usage; the configuration and users are always the latest
+report's. It reads what `fleet report` reads, so a group admin can show their group's setups.
 
 ### Each account's users
 
@@ -195,14 +226,20 @@ once. `--id` and `--product` narrow it further:
 
 ```text
 $ bedrock-admin fleet report --by user --account 111111111111
-ID       EMAIL              PRODUCT    KIND      SET UP  PAUSED
-bedrock  achen@example.com  longhorn   sso       yes     no
-bedrock  bkim@example.com   harvester  iam-user  no      no
-bedrock  cdiaz@example.com  longhorn   sso       no      yes
+ID       EMAIL              PRODUCT    KIND      SET UP  PAUSED  CALLED FROM             SPEND (USD)  LIMIT (USD)  FORECAST (USD)
+bedrock  achen@example.com  longhorn   sso       yes     no      us-east-1,eu-central-1  41.20        100.00       60.80
+bedrock  bkim@example.com   harvester  iam-user  no      no      -                       0.00         100.00       0.00
+bedrock  cdiaz@example.com  longhorn   sso       no      yes     us-east-1               100.00       100.00       147.60
 ...
 
 25 users.
+CALLED FROM: the regions the user called models from this month, as billed (the daily report only), the most spend first.
+SPEND is the user's budget's this month; FORECAST the end of the month at the pace so far.
 ```
+
+`CALLED FROM` comes from the setup's cost export, so only the daily report has it (a report sent by
+`apply` shows `-` until the next daily run). It is where the models were called, as billed: with
+cross-region inference that is the region the user called, not where the model ran.
 
 A setup that sends counts only gets one line saying why: `include_emails: false`, or an older
 `bedrock-admin` (ask the team to upgrade and apply). `--json` prints the same as `users` (and
@@ -236,6 +273,8 @@ ACTIVE: users who spent at least $0.01 that day. SPEND is tracked spend of perso
 * still being billed: AWS adds spend up to a day late.
 ```
 
+`--by day` also shows the running total (`CUMULATIVE`) and the forecast for the end of the month.
+
 `--by month` shows the trend: one row per month, the last 6 by default (`--months N`, up to 24),
 ending this month or at `--month`. It also takes `--product`:
 
@@ -259,6 +298,35 @@ The numbers come from the setups' daily usage, like `SPEND` in the setup table. 
 are listed below the table; uninstalled setups count for the months they sent. `--json` prints the
 same.
 
+### Regions and models
+
+`--by region` splits the spend by the region the models were called from, as billed, and `--by
+model` by model; both take `--product` and `--month`. `--by model` ranks the models by spend this
+month; with `--months N` it shows each model's rank in each of the last N months and how it moved
+(`up 2`, `down 1`, `same`, `new`, `gone`), to see which models the teams move to:
+
+```console
+$ bedrock-admin fleet report --by region
+$ bedrock-admin fleet report --by model --months 6 --product longhorn
+```
+
+`--call-region REGION` keeps only the spend called from that region in `--by setup`, `product`,
+`day`, `month` and `region` (`unknown` is usage recorded before setups split it by region). It
+can't be used with `--by model`: the usage files have no split by both.
+
+### Compare months
+
+`--compare YYYY-MM` adds an earlier month to `--by setup`, `product`, `day`, `region`, `model` and
+`group` (`--by setup` and `group` compare with the month before by default). When the month is the
+current one, the compare month is cut to the same day (`SEP 1-21`), so a month so far is compared
+with the same days and not with a whole month; a past month is compared with the whole compare
+month. The change is the tracked spend's; active users are always the whole month's:
+
+```console
+$ bedrock-admin fleet report --by product --compare 2026-09
+$ bedrock-admin fleet report --by day --month 2026-09 --compare 2026-08
+```
+
 ### Some setups
 
 `--account` and `--id` keep only the setups in that account or with that id, in every view (repeat
@@ -275,10 +343,12 @@ $ bedrock-admin fleet report --account 111122223333 --by month
 ### Order the setups
 
 The setup table puts the highest spend first, then orders ties by account and id. `--sort set-up` or
-`--sort onboarded` orders by those user counts instead (only without `--by` or with `--by setup`):
+`--sort onboarded` orders by those user counts instead, and `--sort forecast` by the end-of-month
+forecast (setups without daily usage last); only without `--by` or with `--by setup`:
 
 ```console
 $ bedrock-admin fleet report --sort onboarded
+$ bedrock-admin fleet report --sort forecast
 ```
 
 ### Share a report
@@ -490,14 +560,18 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | See what `fleet init` would change | `bedrock-admin fleet init --dry-run` |
 | Let the web app update within seconds | `bedrock-admin fleet init --events` (`--events=false` removes it) |
 | Read every setup's latest report | `bedrock-admin fleet report` |
+| One setup in full | `bedrock-admin fleet show ACCOUNT/ID` (`--month`, `--compare`, `--json`) |
 | An account's users, one per line | `bedrock-admin fleet report --by user --account ACCOUNT` (`--id ID`, `--product NAME`) |
 | Full reports as JSON | `bedrock-admin fleet report --json` |
 | Each team's active users and spend | `bedrock-admin fleet report --by product` |
 | The fleet, or one team, per day | `bedrock-admin fleet report --by day` (`--product NAME`) |
 | The fleet, or one team, per month | `bedrock-admin fleet report --by month` (`--months N`, `--product NAME`) |
+| Spend by the region called from | `bedrock-admin fleet report --by region` (`--call-region REGION` in other views) |
+| The models by spend, and their rank over time | `bedrock-admin fleet report --by model` (`--months N`) |
+| Against an earlier month | `bedrock-admin fleet report --by product --compare YYYY-MM` (also `setup`, `day`, `region`, `model`, `group`) |
 | Only some setups, in any view | `bedrock-admin fleet report --account ACCOUNT --id ID` (each repeatable) |
 | Also removed setups from earlier months | `bedrock-admin fleet report --all` |
-| Setups with the most users first | `bedrock-admin fleet report --sort onboarded` (or `set-up`; `spend` is the default) |
+| Setups with the most users first | `bedrock-admin fleet report --sort onboarded` (or `set-up`, `forecast`; `spend` is the default) |
 | A view to share, as CSV or Markdown | `bedrock-admin fleet report ... --format csv` (or `markdown`) |
 | An earlier month | add `--month YYYY-MM` to `--by product` or `--by day` |
 | Give a team admin their team's reports | `bedrock-admin fleet group add GROUP --member ACCOUNT[/ID] --reader ROLE_ARN` |

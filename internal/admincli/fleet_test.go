@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,14 +113,19 @@ func TestWriteFleetListsNoUsers(t *testing.T) {
 	}
 }
 
+const userNotes = "CALLED FROM: the regions the user called models from this month, as billed (the daily report only), the most spend first.\n" +
+	"SPEND is the user's budget's this month; FORECAST the end of the month at the pace so far.\n"
+
 func TestWriteFleetByUser(t *testing.T) {
 	off := false
 	reports := []fleet.Report{
 		{Account: "222222222222", ID: "b", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 2}, People: []fleet.Person{
 			{Email: "zoe@example.com", Kind: fleet.KindSSO, Product: "rancher", SetUp: true},
 			{Email: "achen@example.com", Kind: fleet.KindIAMUser, Product: "longhorn", Paused: true}}},
-		{Account: "111111111111", ID: "a", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 1}, People: []fleet.Person{
-			{Email: "bkim@example.com", Kind: fleet.KindSSO, Product: "rancher", SetUp: true}}},
+		{Account: "111111111111", ID: "a", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 1}, Month: "2026-06",
+			ReportedAt: time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC), People: []fleet.Person{
+				{Email: "bkim@example.com", Kind: fleet.KindSSO, Product: "rancher", SetUp: true, SpendUSD: 10, LimitUSD: 50,
+					Regions: []string{"us-west-2", "eu-west-1"}}}},
 		{Account: "333333333333", ID: "c", Product: "rancher", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 3}, IncludeEmails: &off},
 		{Account: "444444444444", ID: "d", Status: fleet.StatusUninstalled, Users: fleet.Counts{Onboarded: 1},
 			People: []fleet.Person{{Email: "gone@example.com"}}},
@@ -128,11 +134,11 @@ func TestWriteFleetByUser(t *testing.T) {
 	if err := writeFleetByUser(&App{Out: &out}, reports, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	want := "ACCOUNT       ID  EMAIL              PRODUCT   KIND      SET UP  PAUSED\n" +
-		"111111111111  a   bkim@example.com   rancher   sso       yes     no\n" +
-		"222222222222  b   achen@example.com  longhorn  iam-user  no      yes\n" +
-		"222222222222  b   zoe@example.com    rancher   sso       yes     no\n" +
-		"\n3 users.\n" +
+	want := "ACCOUNT       ID  EMAIL              PRODUCT   KIND      SET UP  PAUSED  CALLED FROM          SPEND (USD)  LIMIT (USD)  FORECAST (USD)\n" +
+		"111111111111  a   bkim@example.com   rancher   sso       yes     no      us-west-2,eu-west-1  10.00        50.00        20.00\n" +
+		"222222222222  b   achen@example.com  longhorn  iam-user  no      yes     -                    0.00         -            -\n" +
+		"222222222222  b   zoe@example.com    rancher   sso       yes     no      -                    0.00         -            -\n" +
+		"\n3 users.\n" + userNotes +
 		"333333333333/c: 3 onboarded, not listed (it has include_emails: false).\n"
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
@@ -255,7 +261,7 @@ func TestWriteFleetUsage(t *testing.T) {
 	for _, c := range cases {
 		var out bytes.Buffer
 		a := &App{Out: &out}
-		if err := writeFleetUsage(a, c.by, c.product, "2026-05", reports, us, now); err != nil {
+		if err := writeFleetUsage(a, fleetQuery{By: c.by, Product: c.product, Month: "2026-05"}, reports, us, nil, now); err != nil {
 			t.Fatal(err)
 		}
 		for _, w := range c.want {
@@ -270,12 +276,12 @@ func TestWriteFleetUsage(t *testing.T) {
 		}
 	}
 	a := &App{Out: &bytes.Buffer{}}
-	if err := writeFleetUsage(a, "day", "nope", "2026-05", reports, us, now); err == nil || !strings.Contains(err.Error(), "known products: rancher, suma") {
+	if err := writeFleetUsage(a, fleetQuery{By: "day", Product: "nope", Month: "2026-05"}, reports, us, nil, now); err == nil || !strings.Contains(err.Error(), "known products: rancher, suma") {
 		t.Errorf("unknown product: %v", err)
 	}
 	var out bytes.Buffer
 	a = &App{Out: &out}
-	if err := writeFleetUsage(a, "product", "", "2026-04", reports, nil, now); err != nil || !strings.Contains(out.String(), "No setup sent daily usage for 2026-04") {
+	if err := writeFleetUsage(a, fleetQuery{By: "product", Product: "", Month: "2026-04"}, reports, nil, nil, now); err != nil || !strings.Contains(out.String(), "No setup sent daily usage for 2026-04") {
 		t.Errorf("%v %s", err, out.String())
 	}
 }
@@ -296,7 +302,7 @@ func TestWriteFleetMonths(t *testing.T) {
 	byMonth := map[string]map[string]*usage.FleetUsage{"2026-05": us}
 	var out bytes.Buffer
 	a := &App{Out: &out}
-	if err := writeFleetMonths(a, "", []string{"2026-04", "2026-05"}, reports, byMonth, now); err != nil {
+	if err := writeFleetMonths(a, fleetQuery{By: "month", Product: ""}, []string{"2026-04", "2026-05"}, reports, byMonth, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []string{"Fleet usage per month\n\nMONTH", "MONTH    SETUPS  ACTIVE  SPEND (USD)", "2026-04       0       -        0.00\n", "████\n\nACTIVE:",
@@ -306,11 +312,11 @@ func TestWriteFleetMonths(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := writeFleetMonths(a, "suma", []string{"2026-05"}, reports, byMonth, now); err != nil || !strings.Contains(out.String(), ", product suma") ||
+	if err := writeFleetMonths(a, fleetQuery{By: "month", Product: "suma"}, []string{"2026-05"}, reports, byMonth, now); err != nil || !strings.Contains(out.String(), ", product suma") ||
 		!strings.Contains(out.String(), "2026-05       1     1/1        1.00*") {
 		t.Errorf("product: %v\n%s", err, out.String())
 	}
-	if err := writeFleetMonths(a, "nope", []string{"2026-05"}, reports, byMonth, now); err == nil || !strings.Contains(err.Error(), "known products: rancher, suma") {
+	if err := writeFleetMonths(a, fleetQuery{By: "month", Product: "nope"}, []string{"2026-05"}, reports, byMonth, now); err == nil || !strings.Contains(err.Error(), "known products: rancher, suma") {
 		t.Errorf("unknown product: %v", err)
 	}
 }
@@ -328,22 +334,27 @@ func TestFleetReportShare(t *testing.T) {
 		not          []string
 	}{
 		{"setup csv", "csv", func(a *App) error { return writeFleet(a, reports, us, nil, now) },
-			[]string{"ACCOUNT,ID,REGION,VERSION,PRODUCTS,ONBOARDED,SET UP,PAUSED,ACTIVE,SPEND (USD),MONTH,REPORTED,STATUS\n",
-				"1,a,,,rancher,4,3,0,3,11.00,2026-05,2026-05-14 09:00,active\n", "2,b,,,-,0,0,0,,0.00,,"},
+			[]string{"ACCOUNT,ID,REGION,VERSION,PRODUCTS,ONBOARDED,SET UP,PAUSED,ACTIVE,SPEND (USD),FORECAST (USD),MONTH,REPORTED,STATUS\n",
+				"1,a,,,rancher,4,3,0,3,11.00,11.00,2026-05,2026-05-14 09:00,active\n", "2,b,,,-,0,0,0,,0.00,,,0001-01-01 00:00,stale\n", "3,gone,,,-,0,0,0,1,0.00,,,"},
 			[]string{"PRODUCT,", "installed setups", "ACTIVE:", "##"}},
 		{"setup markdown", "markdown", func(a *App) error { return writeFleet(a, reports, us, nil, now) },
 			[]string{"## Fleet report, May 14, 2026\n\n| ACCOUNT | ID |", "| --- | --- | --- | --- | --- | ---: |",
 				"### Installed setups by product", "| rancher | 1 | 4 | 3 | 0 | 11.00 |", "- 2 installed setups:"},
 			[]string{"ago", "3/4"}},
-		{"product csv", "csv", func(a *App) error { return writeFleetUsage(a, "product", "", "2026-05", reports, us, now) },
+		{"product csv", "csv", func(a *App) error {
+			return writeFleetUsage(a, fleetQuery{By: "product", Product: "", Month: "2026-05"}, reports, us, nil, now)
+		},
 			[]string{"PRODUCT,SETUPS,ACTIVE,ONBOARDED,SPEND (USD)\nrancher,2,3,4,15.00\nsuma,1,1,1,1.00\ntotal,2,4,5,16.00\n"},
 			[]string{"█", "Fleet usage"}},
-		{"day markdown", "markdown", func(a *App) error { return writeFleetUsage(a, "day", "", "2026-05", reports, us, now) },
-			[]string{"## Fleet usage in May 2026\n", "| DATE | ACTIVE | SPEND (USD) | PARTIAL |\n| --- | ---: | ---: | --- |",
-				"| 2026-05-13 | 1 | 7.00 | yes |", "| 2026-05-01 | 2 | 4.00 |  |", "- No daily data from 2/b."},
+		{"day markdown", "markdown", func(a *App) error {
+			return writeFleetUsage(a, fleetQuery{By: "day", Product: "", Month: "2026-05"}, reports, us, nil, now)
+		},
+			[]string{"## Fleet usage in May 2026\n", "| DATE | ACTIVE | SPEND (USD) | CUMULATIVE | PARTIAL |\n| --- | ---: | ---: | ---: | --- |",
+				"| 2026-05-13 | 1 | 7.00 | 16.00 | yes |", "| 2026-05-01 | 2 | 4.00 | 4.00 |  |", "- No daily data from 2/b.",
+				"- Forecast for the end of the month: $23.25."},
 			[]string{"█", "*"}},
 		{"month csv", "csv", func(a *App) error {
-			return writeFleetMonths(a, "", []string{"2026-04", "2026-05"}, reports, byMonth, now)
+			return writeFleetMonths(a, fleetQuery{By: "month", Product: ""}, []string{"2026-04", "2026-05"}, reports, byMonth, now)
 		},
 			[]string{"MONTH,SETUPS,ACTIVE,ONBOARDED,SPEND (USD),PARTIAL\n2026-04,0,0,0,0.00,\n2026-05,2,4,5,16.00,yes\n"}, []string{"█"}},
 	}
@@ -403,12 +414,20 @@ func TestFleetPinnedColumns(t *testing.T) {
 	r := fleet.Report{Account: "111111111111", ID: "team", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 1},
 		People: []fleet.Person{{Email: "achen@example.com", Kind: fleet.KindSSO, Product: "longhorn", SetUp: true}}}
 	names := map[string]string{"111111111111": "dev"}
-	header := func(out string) string { return strings.Fields(strings.SplitN(out, "\n", 2)[0])[0] }
+	header := func(out string) string {
+		for _, l := range strings.Split(out, "\n") {
+			if f := strings.Fields(l); slices.Contains(f, "STATUS") || slices.Contains(f, "KIND") {
+				return f[0]
+			}
+		}
+		return ""
+	}
 
 	var out bytes.Buffer
 	a := &App{Out: &out, fleetFormat: "text", fleetPinned: pinnedColumns("user", []string{"111111111111"}, []string{"team"}, "longhorn")}
 	_ = writeFleetByUser(a, []fleet.Report{r}, "longhorn", names)
-	want := "EMAIL              KIND  SET UP  PAUSED\nachen@example.com  sso   yes     no\n\n1 user.\n"
+	want := "EMAIL              KIND  SET UP  PAUSED  CALLED FROM  SPEND (USD)  LIMIT (USD)  FORECAST (USD)\n" +
+		"achen@example.com  sso   yes     no      -            0.00         -            -\n\n1 user.\n" + userNotes
 	if out.String() != want {
 		t.Errorf("--by user, one account, id and product: got\n%s\nwant\n%s", out.String(), want)
 	}
@@ -430,5 +449,36 @@ func TestFleetPinnedColumns(t *testing.T) {
 			(tc.format == "markdown" && !strings.Contains(out.String(), "| NAME | ACCOUNT | ID |")) {
 			t.Errorf("--by setup %s, one account and id: want first column %s:\n%s", tc.format, tc.first, out.String())
 		}
+	}
+}
+
+func TestWriteFleetShow(t *testing.T) {
+	now := time.Date(2026, 5, 14, 9, 0, 0, 0, time.UTC)
+	reports, us := fleetUsageFixture()
+	r := reports[0]
+	r.Region, r.Version, r.Source, r.ReportedAt, r.Month, r.SpendUSD = "us-west-2", "1.2.0", "daily", now.Add(-time.Hour), "2026-05", 11
+	r.Users = fleet.Counts{Onboarded: 1, SetUp: 1}
+	r.People = []fleet.Person{{Email: "achen@example.com", Kind: fleet.KindSSO, Product: "rancher", SetUp: true, SpendUSD: 6.5, LimitUSD: 50,
+		Regions: []string{"us-east-1"}}}
+	prev := &usage.FleetUsage{Month: "2026-04", Days: []usage.FleetDay{{Date: "2026-04-01", TrackedUSD: 2}, {Date: "2026-04-20", TrackedUSD: 8}}}
+	d := fleet.Detail(r, us["1/a.json"], prev, "2026-05", "2026-04", now)
+	var out bytes.Buffer
+	if err := writeFleetShow(&App{Out: &out}, d, "dev", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"1/a (dev)\n", "Region         us-west-2", "Models         any Claude model",
+		"May 2026: $11.00 tracked", "; April 2026 (days 1-14): $2.00 (+450.0%)",
+		"DATE         ACTIVE  SPEND (USD)  CUMULATIVE  APR 2026 CUMULATIVE", "2026-05-13*  1       7.00         11.00       2.00",
+		"CALLED FROM", "MODEL", "achen@example.com  rancher  sso   yes     no      us-east-1    6.50         50.00", "1 user."} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("lacks %q:\n%s", w, out.String())
+		}
+	}
+}
+
+func TestFleetShowArg(t *testing.T) {
+	code, _, errs := run(t, "fleet", "show", "111122223333")
+	if code == 0 || !strings.Contains(errs, "want <account>/<id>") {
+		t.Errorf("%d %s", code, errs)
 	}
 }

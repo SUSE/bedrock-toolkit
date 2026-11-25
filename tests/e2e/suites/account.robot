@@ -1,7 +1,7 @@
 *** Settings ***
 Documentation       The account setup (Steps 1.1-1.8 but web search): apply, plan, drift, bedrock-admin block,
 ...                 doctor, models, export, central reporting (fleet init, apply, the daily Lambda report,
-...                 fleet report, by month, fleet groups: a reader), a second setup in the same account (setups lists both), a setup sharing
+...                 fleet report, by month, fleet show, fleet groups: a reader), a second setup in the same account (setups lists both), a setup sharing
 ...                 another's cost export, and uninstall. The run's setup has
 ...                 its own id (e2e<hex>) and is removed at the end, with its bucket.
 Resource            ../resources/common.resource
@@ -188,6 +188,10 @@ Fleet Report Shows The Setup
     Length Should Be    ${m}[months]    1
     Should Be Equal As Integers    ${m}[months][0][setups]    1
     Should Be True    ${m}[months][0][partial]
+    ${d}=    Admin    fleet    show    ${ACCOUNT}/${ID}    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ...    --json    config=none
+    Should Be Equal    ${d}[report][id]    ${ID}
+    Should Be True    ${d}[stats][has_usage]
 
 Fleet Init --events Sends The Bucket's Events To A Queue
     Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
@@ -251,6 +255,8 @@ The Group's Reader Reads Only The Group
     Should Be Equal    ${keys}    ${{ [$ACCOUNT + "/" + $ID] }}
     ${p}=    Admin As    reader    fleet    report    --by    product    --json
     Should Contain    ${p}[setups]    ${ACCOUNT}/${ID}
+    ${d}=    Admin As    reader    fleet    show    ${ACCOUNT}/${ID}    --json
+    Should Be Equal    ${d}[report][id]    ${ID}
     ${l}=    Admin As    reader    fleet    group    list    --json
     Should Be True    ${l}[saved][0][readable]
 

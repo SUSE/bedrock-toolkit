@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
@@ -135,6 +136,26 @@ type GroupSummary struct {
 	SpendUSD  float64 `json:"spend_usd"`
 	// Active is the users who spent this month, from the setups' daily usage; nil when none sends it.
 	Active *int `json:"active,omitempty"`
+	// With a compare month (CompareGroup): TrackedUSD is this month's tracked spend of the group's
+	// setups from their daily usage, CompareUSD the compare month's, ChangePercent between them.
+	Compare       string   `json:"compare,omitempty"`
+	TrackedUSD    *float64 `json:"tracked_usd,omitempty"`
+	CompareUSD    *float64 `json:"compare_usd,omitempty"`
+	ChangePercent *float64 `json:"change_percent,omitempty"`
+}
+
+// CompareGroup sets row's comparison of the group's tracked spend in cur (month's usage by Key)
+// against prev (compare's) through the same day of the month (CompareDay), over every setup of the
+// group that sent usage.
+func CompareGroup(row *GroupSummary, g Group, reports []Report, cur, prev map[string]*usage.FleetUsage, month, compare string, at time.Time) {
+	prev = Through(prev, CompareDay(month, at))
+	now, was := 0.0, 0.0
+	for _, r := range g.Keep(reports) {
+		now += Tracked(cur[Key(r.Account, r.ID)], Pick{})
+		was += Tracked(prev[Key(r.Account, r.ID)], Pick{})
+	}
+	now, was = cents(now), cents(was)
+	row.Compare, row.TrackedUSD, row.CompareUSD, row.ChangePercent = compare, &now, &was, usage.Change(now, was)
 }
 
 // SummarizeGroup sums the group's installed setups of reports; us is month's daily usage by Key.
@@ -179,6 +200,8 @@ type UserRow struct {
 	Name    string `json:"account_name,omitempty"`
 	ID      string `json:"id"`
 	Person
+	// ForecastUSD is the user's end-of-month spend at their pace (PersonForecast).
+	ForecastUSD *float64 `json:"forecast_usd,omitempty"`
 }
 
 // UserList is the by-user view.
@@ -213,7 +236,8 @@ func ListUsers(reports []Report, product string, names map[string]string) UserLi
 		sort.Slice(people, func(i, j int) bool { return people[i].Email < people[j].Email })
 		for _, p := range people {
 			if product == "" || p.Product == product {
-				out.Users = append(out.Users, UserRow{Account: r.Account, Name: names[r.Account], ID: r.ID, Person: p})
+				out.Users = append(out.Users, UserRow{Account: r.Account, Name: names[r.Account], ID: r.ID, Person: p,
+					ForecastUSD: PersonForecast(p, r)})
 			}
 		}
 	}

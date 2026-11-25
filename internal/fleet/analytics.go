@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
@@ -288,7 +289,9 @@ func SummarizeFleet(reports []Report, cur, prev map[string]*usage.FleetUsage, mo
 		s.SpendUSD += d.TrackedUSD
 	}
 	s.SpendUSD = cents(s.SpendUSD)
-	s.ForecastUSD = Forecast(month, days, now)
+	if s.NoUsage < s.Setups {
+		s.ForecastUSD = Forecast(month, days, now)
+	}
 	for _, p := range UsageByProduct(cur, pick) {
 		s.ActiveUsers += p.ActiveUsers
 	}
@@ -301,13 +304,7 @@ func SummarizeFleet(reports []Report, cur, prev map[string]*usage.FleetUsage, mo
 		return s
 	}
 	s.Compare = compare
-	end := now.UTC()
-	if month < end.Format("2006-01") {
-		end, _ = time.Parse("2006-01", month)
-		end = end.AddDate(0, 1, -1)
-	}
-	pd := UsageByDay(prev, compare, pick, end.AddDate(1, 0, 0))
-	total, toDate := cents(ToDay(pd, len(pd))), ToDay(pd, end.Day())
+	total, toDate := compareTotals(prev, month, compare, pick, now)
 	s.CompareUSD, s.CompareToDateUSD = &total, &toDate
 	s.ChangePercent = usage.Change(s.SpendUSD, toDate)
 	n := 0
@@ -320,6 +317,7 @@ func SummarizeFleet(reports []Report, cur, prev map[string]*usage.FleetUsage, mo
 
 // SetupStats is one setup's line of the setups table: its usage this month and against compare.
 type SetupStats struct {
+	// TrackedUSD is the month's tracked spend; CompareUSD the compare month's through CompareDay.
 	TrackedUSD    float64  `json:"tracked_usd"`
 	ForecastUSD   *float64 `json:"forecast_usd,omitempty"`
 	CompareUSD    *float64 `json:"compare_usd,omitempty"`
@@ -335,14 +333,97 @@ func StatsOf(r Report, cur, prev *usage.FleetUsage, month, compare string, pick 
 	s := SetupStats{Stale: Stale(r, now), HasUsage: cur != nil && cur.Month == month}
 	if s.HasUsage {
 		s.TrackedUSD = Tracked(cur, pick)
-		s.ForecastUSD = Forecast(month, UsageByDay(map[string]*usage.FleetUsage{"": cur}, month, pick, now), now)
+		if r.Status == StatusActive {
+			s.ForecastUSD = Forecast(month, UsageByDay(map[string]*usage.FleetUsage{"": cur}, month, pick, now), now)
+		}
 	}
 	if compare != "" {
-		v := Tracked(prev, pick)
+		_, v := compareTotals(map[string]*usage.FleetUsage{"": prev}, month, compare, pick, now)
 		s.CompareUSD = &v
 		s.ChangePercent = usage.Change(s.TrackedUSD, v)
 	}
 	return s
+}
+
+// CompareDay is the last day of the month that month's spend is compared through: today for the
+// current month; 31 (every day) for a past one.
+func CompareDay(month string, now time.Time) int {
+	if month < now.UTC().Format("2006-01") {
+		return 31
+	}
+	return now.UTC().Day()
+}
+
+// compareTotals is the compare month's whole spend and its spend through CompareDay of month.
+func compareTotals(prev map[string]*usage.FleetUsage, month, compare string, pick Pick, now time.Time) (total, toDate float64) {
+	start, _ := time.Parse("2006-01", compare)
+	pd := UsageByDay(prev, compare, pick, start.AddDate(0, 2, 0))
+	return cents(ToDay(pd, len(pd))), ToDay(pd, CompareDay(month, now))
+}
+
+// Through cuts the usage files of us to the days up to day of the month, to compare a month so far
+// with the same days of another: the products' spend, and their regions' and models', are summed
+// from those days. Active users stay the whole month's: daily usage can't count them for a span.
+func Through(us map[string]*usage.FleetUsage, day int) map[string]*usage.FleetUsage {
+	out := make(map[string]*usage.FleetUsage, len(us))
+	for k, u := range us {
+		if u == nil {
+			continue
+		}
+		type sum struct {
+			usd             float64
+			regions, models map[string]float64
+		}
+		sums := map[string]*sum{}
+		c := *u
+		c.Days = nil
+		for _, d := range u.Days {
+			if n, err := strconv.Atoi(d.Date[len(d.Date)-2:]); err != nil || n > day {
+				continue
+			}
+			c.Days = append(c.Days, d)
+			for _, p := range d.Products {
+				s := sums[p.Product]
+				if s == nil {
+					s = &sum{regions: map[string]float64{}, models: map[string]float64{}}
+					sums[p.Product] = s
+				}
+				s.usd += p.TrackedUSD
+				for _, r := range p.Regions {
+					s.regions[r.Key] += r.TrackedUSD
+				}
+				for _, m := range p.Models {
+					s.models[m.Key] += m.TrackedUSD
+				}
+			}
+		}
+		cut := func(slices []usage.FleetSlice, by map[string]float64) []usage.FleetSlice {
+			var out []usage.FleetSlice
+			for _, sl := range slices {
+				if v := cents(by[sl.Key]); v > 0 {
+					out = append(out, usage.FleetSlice{Key: sl.Key, ActiveUsers: sl.ActiveUsers, TrackedUSD: v})
+				}
+			}
+			return out
+		}
+		c.Products = make([]usage.FleetProduct, len(u.Products))
+		for i, p := range u.Products {
+			s := sums[p.Product]
+			if s == nil {
+				s = &sum{}
+			}
+			p.TrackedUSD = cents(s.usd)
+			if p.Regions != nil {
+				p.Regions = cut(p.Regions, s.regions)
+			}
+			if p.Models != nil {
+				p.Models = cut(p.Models, s.models)
+			}
+			c.Products[i] = p
+		}
+		out[k] = &c
+	}
+	return out
 }
 
 // Rank is one model's place in a period: 1 is the most spend; 0 means no spend.

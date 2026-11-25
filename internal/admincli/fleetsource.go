@@ -152,16 +152,26 @@ type FleetByGroupJSON struct {
 
 // fleetReportByGroup prints one line per group: every group of the bucket for the central admin,
 // the saved groups for a group's admin.
-func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, region string, accounts, ids []string, now time.Time) error {
+func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, region string, accounts, ids []string, compare string, now time.Time) error {
 	month := now.UTC().Format("2006-01")
 	out := FleetByGroupJSON{Groups: []FleetGroupRowJSON{}}
-	add := func(g fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage) error {
+	add := func(g fleet.Group, reports []fleet.Report, us, prev map[string]*usage.FleetUsage) error {
 		reports, err := fleet.Filter(reports, accounts, ids)
 		if err != nil {
 			return err
 		}
-		out.Groups = append(out.Groups, fleet.SummarizeGroup(g, reports, us, month))
+		row := fleet.SummarizeGroup(g, reports, us, month)
+		if compare != "" {
+			fleet.CompareGroup(&row, g, reports, us, prev, month, compare, now)
+		}
+		out.Groups = append(out.Groups, row)
 		return nil
+	}
+	readPrev := func(s3c *s3.Client, bucket string, reports []fleet.Report) (map[string]*usage.FleetUsage, error) {
+		if compare == "" {
+			return nil, nil
+		}
+		return fleet.ReadUsage(ctx, s3c, bucket, compare, reports)
 	}
 	rb, owner, err := a.bucketOwner(ctx, c, bucket, region)
 	switch {
@@ -182,8 +192,12 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 		if err != nil {
 			return err
 		}
+		prev, err := readPrev(s3c, rb.Name, reports)
+		if err != nil {
+			return err
+		}
 		for _, g := range groups {
-			if err := add(g, reports, us); err != nil {
+			if err := add(g, reports, us, prev); err != nil {
 				return err
 			}
 		}
@@ -216,7 +230,11 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 			if err != nil {
 				return err
 			}
-			if err := add(g, reports, us); err != nil {
+			prev, err := readPrev(s3c, sg.AccessPoint, g.Keep(reports))
+			if err != nil {
+				return err
+			}
+			if err := add(g, reports, us, prev); err != nil {
 				return err
 			}
 		}
@@ -239,6 +257,13 @@ func writeFleetByGroup(a *App, groups []FleetGroupRowJSON, now time.Time) error 
 	groups = slices.Clone(groups)
 	fleet.SortGroupSummaries(groups)
 	header := []string{"GROUP", "MEMBERS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}
+	compare := ""
+	for _, g := range groups {
+		compare = cmpOr(compare, g.Compare)
+	}
+	if compare != "" {
+		header = append(header, "TRACKED (USD)", "VS "+strings.ToUpper(shortMonth(compare)))
+	}
 	var rows, shareRows [][]string
 	for _, g := range groups {
 		active, shareActive := "-", ""
@@ -248,15 +273,27 @@ func writeFleetByGroup(a *App, groups []FleetGroupRowJSON, now time.Time) error 
 		row := []string{g.Group, fmt.Sprint(len(g.Members)), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), active, usd(g.SpendUSD)}
 		share := slices.Clone(row)
 		share[4] = shareActive
+		if compare != "" {
+			row = append(row, usdOr(g.TrackedUSD, "-"), changeText(g.ChangePercent))
+			share = append(share, usdOr(g.TrackedUSD, ""), changeText(g.ChangePercent))
+		}
 		rows, shareRows = append(rows, row), append(shareRows, share)
 	}
 	note := "SETUPS, ONBOARDED and SPEND count the installed setups this month; a setup in two groups counts in both."
+	var more []string
+	if compare != "" {
+		more = append(more, fmt.Sprintf("TRACKED: this month's tracked spend of the group's setups, from their daily usage; VS %s: against the same days of %s.",
+			strings.ToUpper(shortMonth(compare)), monthName(compare)))
+	}
 	if a.sharing() {
 		return a.writeShare("Fleet report by group, "+now.UTC().Format("January 2, 2006"), []shareTable{{Header: header, Rows: shareRows}},
-			[]string{note, "ACTIVE: users who spent at least $0.01 this month; empty when no setup of the group sends daily usage yet."})
+			append([]string{note, "ACTIVE: users who spent at least $0.01 this month; empty when no setup of the group sends daily usage yet."}, more...))
 	}
 	writeTabs(a, header, rows)
 	a.printf("\n%s\nACTIVE: users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet.\n",
 		strings.TrimSpace(note))
+	for _, m := range more {
+		a.printf("%s\n", m)
+	}
 	return nil
 }

@@ -547,13 +547,20 @@ func checkKnown(reports []Report, want []string, what string, field func(Report)
 }
 
 // Sort orders for SortReports.
-var SortOrders = []string{"spend", "set-up", "onboarded"}
+var SortOrders = []string{"spend", "set-up", "onboarded", "forecast"}
 
-// SortReports orders reports by spend (the default), set-up or onboarded users, highest first,
-// then by account and id.
-func SortReports(reports []Report, by string) error {
+// SortReports orders reports by spend (the default), set-up or onboarded users, or forecast (from
+// stats, by Key; a setup without one last), highest first, then by account and id.
+func SortReports(reports []Report, by string, stats map[string]SetupStats) error {
 	var key func(Report) float64
 	switch by {
+	case "forecast":
+		key = func(r Report) float64 {
+			if f := stats[Key(r.Account, r.ID)].ForecastUSD; f != nil {
+				return *f
+			}
+			return -1
+		}
 	case "", "spend":
 		key = func(r Report) float64 { return r.SpendUSD }
 	case "set-up":

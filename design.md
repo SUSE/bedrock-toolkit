@@ -660,15 +660,36 @@ add <name> --member <account>`) for a combined fleet view.
   setups of one account in both, since budgets filter by email only. It adds a
   `NAME` column when `organizations:ListAccounts` works, and notes setups with product `bedrock`, the
   old default of `configure`, which now requires `--product`. It shows counts, never users, so its
-  length grows with setups, not users. `--by user` lists users, one line each (account, id, email,
-  product, kind, set up, paused), of the active setups in the `--account` accounts only (required; with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
+  length grows with setups, not users. A summary block comes first (`fleet.SummarizeFleet`): the
+  month's tracked spend, forecast and the compare month to date; active, onboarded, near-limit and
+  paused users; setups, accounts, regions called from, stale and silent setups. Each setup row adds
+  `FORECAST` and `VS <month>` (`fleet.StatsOf`), and `stale` replaces the status after 25 hours
+  without a report. `--by user` lists users, one line each (account, id, email,
+  product, kind, set up, paused, regions called from, budget spend and limit, forecast), of the active setups in the `--account` accounts only (required; with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
   (`include_emails` false, or missing: an older version). It refuses `--format`, which holds no
   emails; `--json` without `--by` still has every report's `people`, for scripts.
   `--by product` and `--by day` (with `--product` and `--month`) read every setup's usage file for the
   month, including uninstalled setups', and sum them per product or per day; days from the oldest
   setup's `as_of` day on are partial. Active setups without a file are listed. `--by month` reads
   the usage files of the last `--months` months (6 by default, up to 24, ending at `--month`) and
-  sums each month's products; the current month is partial.
+  sums each month's products; the current month is partial. `--by region` and `--by model` sum the
+  usage files' per-product region and model splits; `--by model --months N` ranks the models in each
+  month (`fleet.RankModels`) with their move. `--call-region` keeps the spend called from one region
+  (not with `--by model` or `user`: the files hold no region × model or per-user region split).
+- **Comparisons and forecasts** (`internal/fleet/analytics.go`, shared by the CLI and the web app so
+  both show the same numbers): `--compare YYYY-MM` (one month) cuts the compare month to the same day
+  when the month shown is the current one (`fleet.Through`, `fleet.CompareDay`; `usage.CutTo` for
+  `bedrock-admin usage`), so a month so far is never set against a whole month; a past month is
+  compared with the whole compare month. Active users stay whole-month counts. The forecast is end
+  of month only: the tracked spend of the complete days, scaled to the month's days; none before
+  the first full day. A user's forecast scales their budget spend by the elapsed part of the month
+  when the report was sent. `fleet show <account>/<id>` (`fleet.Detail`) prints one setup: its
+  reported configuration, the summary, daily (with running totals), product, region and model splits,
+  and its users.
+- **Region called from**: the cost export's `product_region_code`, else `product['region']`
+  (`unknown` when neither). It is the region billed: with cross-region inference the region the call
+  was sent to, not where the model ran. Only the daily Lambda reads the export, so a report sent by
+  `apply` has no users' regions until the next daily run.
   `--format csv|markdown` prints any of these views to share: plain numbers, no bars, `ACTIVE`
   split into active and onboarded, a `PARTIAL` column, no users or emails; csv is the main table only.
   `--account` and `--id` (repeatable, both must match) keep only those setups before any view; an
@@ -676,7 +697,8 @@ add <name> --member <account>`) for a combined fleet view.
   leave out a column a filter fixes to one value (`ACCOUNT` and `NAME` with one `--account`, `ID`
   with one `--id`, `PRODUCT` with `--by user --product`); csv and markdown, read without the
   command, keep them. The setup table puts the highest
-  spend first; `--sort set-up|onboarded` orders it by those counts instead (ties by account and id).
+  spend first; `--sort set-up|onboarded|forecast` orders it by those counts or the forecast instead
+  (setups without daily usage last; ties by account and id).
   Uninstalled and moved setups are hidden from the setup table (and its `--json`) after the month
   they last reported, with a note; `--all` shows them.
 - The report's `region` is in the file so neither the CLI nor the Lambda needs to read the bucket's
@@ -956,7 +978,7 @@ and a real AWS account:
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS |
-| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use` and `fleet report`, reads outside the group are denied, `group remove` deletes the access point), the fleet web app (`fleet init --events` makes the queue, `bedrock-fleet` finds it, takes a new report from its event and falls back to pull when `--events=false` removes it), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `fleet show`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use`, `fleet report` and `fleet show`, reads outside the group are denied, `group remove` deletes the access point), the fleet web app (`fleet init --events` makes the queue, `bedrock-fleet` finds it, takes a new report from its event and falls back to pull when `--events=false` removes it), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role, `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
