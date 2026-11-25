@@ -133,7 +133,7 @@ func printPolicy(args []string, out io.Writer) error {
 	return enc.Encode(policyDoc(*bucket, *region, *account, *events, *dbResource, *dbUser))
 }
 
-var rdsHostRE = regexp.MustCompile(`\.([a-z]{2}(?:-[a-z]+)+-\d)\.rds\.amazonaws\.com$`)
+var rdsHostRE = regexp.MustCompile(`\.([a-z]{2}(?:-[a-z]+)+-\d)\.rds\.amazonaws\.com(?:\.cn)?$`)
 
 // iamToken makes RDS IAM authentication tokens, signed with the app's credentials, in the
 // database's region (from its RDS host name, else the app's).

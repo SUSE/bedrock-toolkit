@@ -50,6 +50,7 @@ func TestIAMTokenRegion(t *testing.T) {
 	for host, want := range map[string]string{
 		"fleet.abc123.eu-central-1.rds.amazonaws.com":       "eu-central-1",
 		"fleet.cluster-abc.us-gov-west-1.rds.amazonaws.com": "us-gov-west-1",
+		"fleet.abc123.cn-northwest-1.rds.amazonaws.com.cn":  "cn-northwest-1",
 		"db.example.com": "",
 	} {
 		got := ""
