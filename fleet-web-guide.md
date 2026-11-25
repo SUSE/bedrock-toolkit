@@ -1,7 +1,7 @@
 # Fleet web app guide
 
-`bedrock-fleet` serves the views of `bedrock-admin fleet report` on the web, for people who
-shouldn't need AWS credentials to read them. Admins sign in with your identity provider (OIDC), and
+`bedrock-fleet` serves a dashboard of the fleet and the views of `bedrock-admin fleet report` on
+the web, for people who shouldn't need AWS credentials to read them. Admins sign in with your identity provider (OIDC), and
 each sees what the CLI would show them:
 
 - **Global admins**, members of an IdP group you name, see the whole fleet.
@@ -176,18 +176,53 @@ Someone removed from a group loses it at once; someone added gets it at their ne
 
 ## Pages
 
+The dashboard (`/`) answers how much the fleet spends, where it's heading and what with:
+
+- Cards: spend so far against the same day of the compare month, the end-of-month forecast against
+  the compare month's total, active users, setups reporting (and stale ones), and users near their
+  limit or paused.
+- **Spend, month over month**: the month's spend by day of month, cumulative or daily, with the
+  forecast dashed to the month's end and a line for each compare month (up to 12; the first is the
+  one the cards and breakdowns compare with, the previous month by default, `compare=none` for
+  none).
+- **Monthly trend**: the last 12 months, the current one with its forecast remainder outlined.
+- **Model ranking over time**: each model's rank by spend per month or per day, as a bump chart, or
+  its share or spend; hover for its spend, share and users. **Top models** lists the month's
+  first five and their move since the month before.
+- Spend by the region users call from (as billed), by product and by group, with the change.
+- The setups, with their status, users, spend, change, forecast and last report; search, sort,
+  CSV, and a link to each setup's page.
+
+Filters: month, compare months, group, product and the region called from. Every chart has a
+**Table** view with the same numbers, which is also what you see without JavaScript.
+
+A setup's page (`/setups/<account>/<id>`) has its cards, its spend by day against the compare
+month with the forecast days outlined, where its users call from, its models, its configuration
+from the last report (version, region, models, limits, alerts, web search, e-mails) and its users,
+with their regions, status, spend, share of their limit and forecast. A setup outside your groups
+is a 404, the same as one that doesn't exist.
+
 | Page | Shows | Like |
 | --- | --- | --- |
-| `/` | Each setup's latest report | `fleet report` |
+| `/` | The dashboard | `fleet report` (the summary) |
+| `/setups` | Each setup's latest report, with forecast and change | `fleet report --compare` |
+| `/setups/<account>/<id>` | One setup | `fleet show <account>/<id>` |
 | `/users` | An account's users (enter the account) | `fleet report --by user --account ...` |
+| `/regions` | Spend by the region users call from | `fleet report --by region` |
+| `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
 | `/days` | Each day of a month | `fleet report --by day` |
 | `/months` | The last months | `fleet report --by month` |
 | `/groups` | Each group's setups, users and spend | `fleet report --by group` |
+| `/access` | Who may see what: the global IdP groups, and each group's IdP groups and setups (global admins) | `fleet group list` |
 | `/audit` | Sign-ins, sign-outs and denials (global admins) | |
 
-Each page takes the same filters as the CLI (account, id, group, product, month, months, sort), and
-all but `/users` download as CSV. A group admin's `group` filter offers only their own groups.
+Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
+months, sort), and all but `/users` download as CSV. A group admin's `group` filter offers only
+their own groups. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
+for the signed-in user, with the same filters; signed out, they answer 401 rather than redirect.
+
+Charts and the access and audit pages are web-only, and changes (groups, setups) stay in the CLI.
 
 Health, for load balancers and monitoring, without signing in:
 
@@ -204,8 +239,11 @@ Health, for load balancers and monitoring, without signing in:
 - Every page and CSV is filtered on the server by the caller's groups, checked again on each
   request against the current groups.
 - Sign-out needs a CSRF token; there's nothing else to change.
-- Pages send a strict Content-Security-Policy (no inline script or style), `X-Frame-Options: DENY`
-  and HSTS over https. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
+- Pages send a strict Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no inline
+  script or style, no other origin), `X-Frame-Options: DENY` and HSTS over https. The charts use
+  [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0), built into the binary and
+  served by the app: no CDN, nothing loaded from elsewhere. Static files are served with a content
+  hash, so browsers cache them until the next release. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
 - Sign-ins, sign-outs and denials go to the audit log (`/audit`) with the subject, email, roles and the client
   address (from `X-Forwarded-For` when present: trust it only behind your own proxy).
 

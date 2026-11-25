@@ -207,8 +207,12 @@ The Web App Finds The Queue And Shows A New Report
     ...    by its S3 event, well before the 30 s pull interval it would fall back to.
     Start Fleet Web
     Wait Until Keyword Succeeds    2 min    5 s    Fleet Web Mode Should Be    event
-    ${csv}=    Fleet Web Page    /?format=csv
+    ${csv}=    Fleet Web Page    /setups?format=csv
     Should Contain    ${csv}    ${ID}
+    ${dash}=    Fleet Web Page    /api/dashboard
+    ${dash}=    Evaluate    json.loads($dash)    json
+    ${ids}=    Evaluate    [s["report"]["id"] for s in $dash["setups"]]
+    Should Contain    ${ids}    ${ID}
     ${key}=    Put Other Report    ${RUN}w
     Set Suite Variable    ${WEB_KEY}    ${key}
     Wait Until Keyword Succeeds    1 min    3 s    Fleet Web Should List    ${RUN}w
@@ -465,12 +469,12 @@ Tear Down If Set Up
 
 Fleet Web Should List
     [Arguments]    ${setup}
-    ${csv}=    Fleet Web Page    /?format=csv
+    ${csv}=    Fleet Web Page    /setups?format=csv
     Should Contain    ${csv}    ${setup}
 
 Fleet Web Should Not List
     [Arguments]    ${setup}
-    ${csv}=    Fleet Web Page    /?format=csv
+    ${csv}=    Fleet Web Page    /setups?format=csv
     Should Not Contain    ${csv}    ${setup}
 
 Report Lists Its Users

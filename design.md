@@ -759,8 +759,19 @@ admin makes a group of its account.
 - **Serving** (`data`, `web`): the `Loader` rebuilds an in-memory snapshot from the store when the
   generation changes (kicked by ingestion, or every 15 s for other replicas' changes), so pages
   never touch S3 or wait on the database. The views are server-rendered `html/template` pages with
-  the same filters, sorts and columns as `fleet report`, CSV export (cells that start like a
-  formula get a leading `'`), and no JavaScript. The users view needs an account, as `--by user`
+  the same filters, sorts and columns as `fleet report` and CSV export (cells that start like a
+  formula get a leading `'`). The dashboard (`/`; the setups table moved to `/setups`) and each
+  setup's page (`/setups/<account>/<id>`, a 404 outside the caller's scope) add charts: Apache
+  ECharts 5.5.1 (SVG renderer), vendored into the binary with its sha256 pinned by a test and
+  served only by `bedrock-fleet`, never a CDN, under `script-src 'self'`. Chart data is a JSON
+  `<script type="application/json">` block, and every chart has a table with the same numbers,
+  which is what shows without JavaScript. Static files are content-hashed (`?h=`, immutable
+  caching, ETag, gzip). `/api/dashboard` and `/api/setups/...` return the same models as JSON,
+  401 when signed out. The sums (forecast, compare, region, model ranking) come from
+  `internal/fleet`, shared with the CLI; `bedrock-admin` doesn't link `internal/fleetweb` (a test
+  checks it). Pages render into a buffer, so a template error is a clean 500. The access page
+  (`/access`) and the audit log are for global admins. A separate data freshness page was left
+  out: each setup's last report and stale badge, and `/healthz`, cover it. The users view needs an account, as `--by user`
   does, and has no CSV. Months are limited to the last 24, like `--months`. There is no account
   `NAME` column: the app has no Organizations rights.
 - **Least privilege**: the app may only `s3:ListBucket` and `s3:GetObject` the bucket, and on its
@@ -978,7 +989,7 @@ and a real AWS account:
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS |
-| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `fleet show`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use`, `fleet report` and `fleet show`, reads outside the group are denied, `group remove` deletes the access point), the fleet web app (`fleet init --events` makes the queue, `bedrock-fleet` finds it, takes a new report from its event and falls back to pull when `--events=false` removes it), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `fleet show`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use`, `fleet report` and `fleet show`, reads outside the group are denied, `group remove` deletes the access point), the fleet web app (`fleet init --events` makes the queue, `bedrock-fleet` finds it, lists the setup on `/setups` and `/api/dashboard`, takes a new report from its event and falls back to pull when `--events=false` removes it), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role, `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |

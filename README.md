@@ -176,7 +176,7 @@ problem. Run `<command> --help` for the flags.
 | The admin of an AWS account: you set up the account and manage users | [Admin guide](admin-guide.md) |
 | A central admin following many teams' setups through one report bucket | [Central admin guide](central-admin-guide.md) |
 | The admin of a team of setups, reading their reports through a fleet group | [For a group's admin](central-admin-guide.md#for-a-groups-admin) |
-| Running the fleet web app, which shows the fleet report to admins who sign in with your identity provider | [Fleet web app guide](fleet-web-guide.md) |
+| Running the fleet web app: a dashboard of spend, trends, forecasts and models, and the fleet report, for admins who sign in with your identity provider | [Fleet web app guide](fleet-web-guide.md) |
 | Reviewing how and why this solution works | [Design](design.md) |
 | Building, testing, or releasing the CLIs | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Running the end-to-end tests | [tests/e2e/README.md](tests/e2e/README.md) |
