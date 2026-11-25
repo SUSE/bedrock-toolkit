@@ -802,7 +802,9 @@ admin makes a group of its account.
   merged with the bucket's other notifications. Created DLQ first, then the queue, then the
   notification (S3 checks it may send); `--events=false` removes them in the reverse order. Without
   the flag, `fleet init` fixes an existing queue's attributes, policy and tag, and skips the
-  queue when the caller has no SQS rights.
+  queue when the caller has no SQS rights. S3 delivers to a new queue only minutes after the
+  notification is set (3 to 5 in the e2e) and drops earlier events; the start sync and the hourly
+  re-sync cover them, and the e2e waits for a probe object's event before starting the app.
 - **Reactive design**: responsive (pages from memory; a concurrency limit of 256 requests answers
   503 with `Retry-After` beyond it; server timeouts), resilient (ingestion isolated from serving; a
   failing database or bucket leaves the last snapshot served with `/healthz` `degraded`; the

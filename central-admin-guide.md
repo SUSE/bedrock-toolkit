@@ -546,6 +546,12 @@ Later `fleet init` runs check the queue's settings, policy and tag and put back 
 to pulling. An event only tells the app which object changed: it re-reads that object, and still
 re-reads the whole bucket every hour in case an event was lost.
 
+S3 starts sending to a new queue only a few minutes after `fleet init --events` (about 3 to 5 in
+our tests) and drops the events before that. A web app started in that window reads the
+bucket when it starts and picks up the rest at its hourly re-read; restart it to have them sooner.
+After `--events=false`, SQS needs 60 seconds before `--events` can make a queue of the same name
+again.
+
 ## Stop collecting
 
 Ask the teams to remove `report:` and run `apply` (it removes the daily schedule). Then empty and delete the bucket in the S3 console or with the AWS CLI;

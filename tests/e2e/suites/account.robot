@@ -205,6 +205,8 @@ Fleet Init --events Sends The Bucket's Events To A Queue
 The Web App Finds The Queue And Shows A New Report
     [Documentation]    bedrock-fleet finds the queue by its tag; a report written now reaches the app
     ...    by its S3 event, well before the 30 s pull interval it would fall back to.
+    # S3 drops a new queue's first events for a few minutes; the app's hourly re-sync covers them.
+    Wait Until Report Events Arrive
     Start Fleet Web
     Wait Until Keyword Succeeds    2 min    5 s    Fleet Web Mode Should Be    event
     # Ready doesn't wait for the first sync: a replica serves what the database holds.

@@ -1109,6 +1109,36 @@ class BedrockE2E:
                 raise
             raise Failure(f"queue {name} still exists")
 
+    def wait_until_report_events_arrive(self, timeout=480):
+        """S3 starts sending a new queue its events only minutes after fleet init --events and
+        drops the ones before. Writes a probe object until its event arrives, then deletes the
+        probe and drains the queue, so the web app starts on an empty, live queue."""
+        sqs = self._sqs()
+        url = sqs.get_queue_url(QueueName=self._events_queue())["QueueUrl"]
+        s3 = self._session("admin").client("s3", region_name=self._settings()["REGION"])
+        bucket, key = self.names()["report_bucket"], f"_e2e/{self.cfg['id']}-probe.json"
+
+        def drain(want=None, wait=10):
+            """Deletes the messages received; returns how many, and whether one names want."""
+            ms = sqs.receive_message(QueueUrl=url, MaxNumberOfMessages=10, WaitTimeSeconds=wait).get("Messages", [])
+            for m in ms:
+                sqs.delete_message(QueueUrl=url, ReceiptHandle=m["ReceiptHandle"])
+            return len(ms), any(want and want in m["Body"] for m in ms)
+
+        deadline = time.time() + int(timeout)
+        try:
+            while True:
+                s3.put_object(Bucket=bucket, Key=key, Body=b"{}", ContentType="application/json")
+                if drain(key, 20)[1]:
+                    logger.info(f"events reach {url}", also_console=True)
+                    return
+                if time.time() > deadline:
+                    raise Failure(f"no S3 event reached {url} within {timeout} s")
+        finally:
+            s3.delete_object(Bucket=bucket, Key=key)
+            while drain(wait=10)[0]:
+                pass
+
     def delete_report_events_queues(self):
         """Deletes the events queues left by a failed run. The bucket's notification goes with the bucket."""
         for name in (self._events_queue(), self._events_queue() + "-dlq"):
