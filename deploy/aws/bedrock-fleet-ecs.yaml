@@ -7,7 +7,7 @@ Description: >-
 Parameters:
   Image:
     Type: String
-    Description: The bedrock-fleet image, for example 111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.2.3
+    Description: The bedrock-fleet image, for example ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3, or a copy in ECR (111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.2.3) when the service subnets have no internet access
   Bucket:
     Type: String
     Description: The report bucket (fleet init made it)

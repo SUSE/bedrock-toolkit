@@ -3,8 +3,10 @@
 replicaCount: 2
 
 image:
-  repository: ""     # required: where you pushed the image built from deploy/docker/Dockerfile
-  tag: ""            # default: the chart's appVersion
+  # The published image (linux/amd64 and linux/arm64). Without internet access, copy it to your own
+  # registry (for example ECR) and set that here (see fleet-web-guide.md).
+  repository: ghcr.io/suse/bedrock-toolkit/bedrock-fleet
+  tag: ""            # default: the chart's appVersion (latest); pin a release, for example v1.2.3
   pullPolicy: IfNotPresent
 
 # The app's settings, as BEDROCK_FLEET_* environment variables (see fleet-web-guide.md).
@@ -38,15 +40,31 @@ config:
 #   session-secret      at least 32 random bytes: openssl rand -base64 48
 existingSecret: ""
 
-# AWS credentials: on EKS, annotate the service account for IRSA or use EKS Pod Identity, with the
-# policy printed by bedrock-fleet policy. Elsewhere, put AWS_* variables in extraEnv from a Secret.
+# AWS credentials, with the policy printed by bedrock-fleet policy (see fleet-web-guide.md):
+# - EKS: EKS Pod Identity (nothing here), or IRSA (the service account annotation below).
+# - Another cluster: aws.webIdentity, or an IAM Roles Anywhere sidecar (extraContainers).
+# - Last resort: a static access key, as a credentials file from a Secret (extraVolumes and
+#   AWS_SHARED_CREDENTIALS_FILE in extraEnv).
 serviceAccount:
   create: true
   name: ""
   annotations: {}
     # eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/bedrock-fleet
 
+# Outside EKS: assume roleArn with the pod's service account token. The cluster's service account
+# issuer must be an IAM OIDC identity provider for audience, and the role must trust it for
+# system:serviceaccount:<namespace>:<service account>.
+aws:
+  webIdentity:
+    roleArn: ""
+    audience: sts.amazonaws.com
+    expirationSeconds: 3600
+
 extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+# Sidecars, for example the IAM Roles Anywhere signing helper in serve mode (fleet-web-guide.md).
+extraContainers: []
 
 service:
   type: ClusterIP

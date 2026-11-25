@@ -30,8 +30,9 @@ groups are still managed with `bedrock-admin fleet group`.
   `BEDROCK_FLEET_OIDC_GROUPS_CLAIM`). The app uses PKCE, so a public client without a secret works
   too.
 - A database: PostgreSQL for anything shared, or SQLite for one instance.
-- AWS credentials for the app that may only read the bucket (and receive its events). Print the
-  policy:
+- AWS credentials for the app that may only read the bucket (and receive its events), short-lived
+  where it runs (see [AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs)). Print
+  the policy:
 
   ```text
   $ bedrock-fleet policy --bucket bedrock-reports-111122223333 --region us-west-2 --account 111122223333
@@ -61,6 +62,33 @@ again with a growing delay, from 30 seconds up to 15 minutes. Nothing to do on y
 
 ## Run it
 
+It's one container image, for `linux/amd64` and `linux/arm64`, that runs wherever containers run:
+on AWS, on any Kubernetes, or on a Docker host. Besides AWS (only to read the bucket and its queue,
+and optionally to sign in to RDS), it needs only the database and your identity provider.
+
+### The image
+
+Each release is published as `ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3` (also `:v1.2` and
+`:latest`), and every commit to `main` as `:main` and `:sha-<commit>`. Pin a release. The image is
+distroless, without a shell, and runs as uid 65532. It carries build provenance and an SBOM:
+
+```text
+$ docker buildx imagetools inspect ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3 --format '{{json .Provenance}}'
+```
+
+Where the app can't reach `ghcr.io` (private subnets without a NAT gateway, air-gapped clusters),
+copy the image, with both platforms, to a registry it can reach, such as ECR with its VPC
+endpoints, and use that name:
+
+```text
+$ aws ecr create-repository --repository-name bedrock-fleet
+$ aws ecr get-login-password | docker login --username AWS --password-stdin 111122223333.dkr.ecr.us-west-2.amazonaws.com
+$ docker buildx imagetools create --tag 111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.2.3 \
+    ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3
+```
+
+To build it yourself: `make image` (the tag `bedrock-fleet`).
+
 ### On your machine, to try it
 
 With SQLite and the local sign-in, which signs you in without an identity provider. It works only
@@ -88,7 +116,6 @@ bucket: a global admin on <http://127.0.0.1:8088> and a group admin on <http://l
 ### With Docker
 
 ```bash
-make image
 docker run -p 8080:8080 \
   -e BEDROCK_FLEET_BASE_URL=https://fleet.example.com \
   -e BEDROCK_FLEET_BUCKET=bedrock-reports-111122223333 -e BEDROCK_FLEET_REGION=us-west-2 \
@@ -99,24 +126,24 @@ docker run -p 8080:8080 \
   -e BEDROCK_FLEET_SESSION_SECRET_FILE=/run/secrets/session-secret \
   -e BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
   -v "$PWD/secrets:/run/secrets:ro" \
-  bedrock-fleet
+  ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3
 ```
 
-With SQLite, mount a volume and use `sqlite:/data/fleet.db`; run one instance only. Give the
-container AWS credentials the usual way (an instance or task role, or `AWS_*` variables).
+With SQLite, mount a volume and use `sqlite:/data/fleet.db`; run one instance only. For the AWS
+credentials, see [AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs).
 
 ### On AWS: ECS Express Mode
 
 [`deploy/aws/bedrock-fleet-ecs.yaml`](deploy/aws/bedrock-fleet-ecs.yaml) runs the app on Fargate
 behind an HTTPS load balancer with ECS Express Mode, with RDS PostgreSQL in private subnets. The
 database password and the session key are generated into Secrets Manager. The task role may only
-read the bucket and receive its events. Push the image to ECR, then, in the bucket's account and
-region:
+read the bucket and receive its events. The service needs a public IP or a NAT gateway to pull the
+image from `ghcr.io`; otherwise [copy it to ECR](#the-image). In the bucket's account and region:
 
 ```text
 $ aws cloudformation deploy --stack-name bedrock-fleet --template-file deploy/aws/bedrock-fleet-ecs.yaml \
     --capabilities CAPABILITY_IAM --parameter-overrides \
-    Image=111122223333.dkr.ecr.us-west-2.amazonaws.com/bedrock-fleet:v1.0.0 \
+    Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3 \
     Bucket=bedrock-reports-111122223333 OidcIssuer=https://login.example.com OidcClientId=bedrock-fleet \
     GlobalIdPGroups=fleet-admins VpcId=vpc-0abc ServiceSubnetIds=subnet-0a,subnet-0b \
     DatabaseSubnetIds=subnet-0c,subnet-0d
@@ -146,7 +173,7 @@ Create a Secret with `database-url`, `session-secret` and, for a confidential cl
 
 ```text
 $ helm install fleet deploy/helm/bedrock-fleet \
-    --set image.repository=registry.example.com/bedrock-fleet,image.tag=v1.0.0 \
+    --set image.tag=v1.2.3 \
     --set existingSecret=bedrock-fleet \
     --set config.baseURL=https://fleet.example.com,config.bucket=bedrock-reports-111122223333,config.region=us-west-2 \
     --set config.oidc.issuer=https://login.example.com,config.oidc.clientID=bedrock-fleet \
@@ -154,12 +181,54 @@ $ helm install fleet deploy/helm/bedrock-fleet \
     --set ingress.enabled=true,ingress.host=fleet.example.com
 ```
 
-On EKS, give the service account the policy with IRSA (`serviceAccount.annotations`) or EKS Pod
-Identity. Account names go in `config.accountNames` (quote the IDs in a values file). For
+The chart uses the published image; set `image.repository` to [your copy](#the-image) otherwise.
+For the AWS credentials on EKS and on other clusters, see
+[AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs). Account names go in `config.accountNames` (quote the IDs in a values file). For
 [IAM database authentication](#iam-database-authentication), set `config.databaseIAMAuth=true` and
 a `database-url` without a password.
 `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
 [`values.yaml`](deploy/helm/bedrock-fleet/values.yaml) for the rest.
+
+### AWS credentials, wherever it runs
+
+The app reads AWS credentials the standard SDK way, so give it a role with the policy from
+`bedrock-fleet policy`, through the first of these that fits. All but the last are short-lived and
+renewed by themselves; the app holds no AWS secret.
+
+| Where | How | Set up |
+| --- | --- | --- |
+| ECS, Fargate | The task role | The [ECS stack](#on-aws-ecs-express-mode) makes it |
+| EKS | EKS Pod Identity, or IRSA | A pod identity association for the service account, or the annotation `eks.amazonaws.com/role-arn` in `serviceAccount.annotations` |
+| EC2 | The instance profile | IMDSv2, with a hop limit of 2 for a container |
+| Another Kubernetes cluster | A web identity: the pod's service account token | Register the cluster's service account issuer as an IAM OIDC identity provider, trust it in the role for `system:serviceaccount:<namespace>:<service account>`, and set `aws.webIdentity.roleArn` |
+| Any host with a certificate | [IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html) | The signing helper in `serve` mode next to the app (below) |
+| Any host with an OIDC token | A web identity | `AWS_ROLE_ARN`, and `AWS_WEB_IDENTITY_TOKEN_FILE` pointing to a token file that something else keeps fresh |
+| Anywhere, last resort | A static access key of an IAM user with only that policy | A credentials file from a secret, with `AWS_SHARED_CREDENTIALS_FILE`, rather than `AWS_*` variables; rotate it |
+
+The image has no shell, so `credential_process` can't run in it. For IAM Roles Anywhere, run the
+[signing helper](https://github.com/aws/rolesanywhere-credential-helper) as a sidecar that serves
+credentials on loopback like the instance metadata service, and point the app at it. AWS doesn't
+publish an image of the helper: build one. In the chart:
+
+```yaml
+extraContainers:
+  - name: aws-credentials
+    image: registry.example.com/aws-signing-helper:1.7.0
+    args: [serve, --port, "9911", --certificate, /iamra/tls.crt, --private-key, /iamra/tls.key,
+           --trust-anchor-arn, "arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/EXAMPLE",
+           --profile-arn, "arn:aws:rolesanywhere:us-west-2:111122223333:profile/EXAMPLE",
+           --role-arn, "arn:aws:iam::111122223333:role/bedrock-fleet"]
+    volumeMounts: [{name: iamra, mountPath: /iamra, readOnly: true}]
+extraVolumes:
+  - {name: iamra, secret: {secretName: bedrock-fleet-iamra}}   # tls.crt and tls.key, for example from cert-manager
+extraEnv:
+  - {name: AWS_EC2_METADATA_SERVICE_ENDPOINT, value: "http://127.0.0.1:9911/"}
+```
+
+On a Docker host, run the helper in its own container and the app with `--network container:<the
+helper>` and the same `AWS_EC2_METADATA_SERVICE_ENDPOINT`.
+
+The role lives in the bucket's account.
 
 ### IAM database authentication
 

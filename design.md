@@ -813,12 +813,26 @@ admin makes a group of its account.
   and message-driven (S3 events through SQS, back-pressure by receiving only for free workers).
 - **Health**: `/readyz` is 503 until the first snapshot; `/healthz` is always 200 with `ok` or
   `degraded`, the mode and times, and no account IDs, queue URLs or error text, since it is public.
+- **Image**: `ghcr.io/suse/bedrock-toolkit/bedrock-fleet`, for linux/amd64 and linux/arm64, pushed by
+  `.github/workflows/image.yml` on `main` (`:main`, `:sha-<commit>`) and on `v*` tags (`:v1.2.3`,
+  `:v1.2`, `:latest`) with only `GITHUB_TOKEN` and `packages: write`, OCI labels (source, licence)
+  and BuildKit's SLSA provenance and SBOM in the registry. The Dockerfile cross-compiles on the
+  build platform, so neither platform builds under emulation (the cgo-free SQLite driver would take
+  long there). It is the default in the guide, the chart and the stack's example; a private network
+  copies it to its own registry (ECR) with both platforms.
+- **Runs anywhere**: AWS is used only to read the bucket and its queue and, as an option, to sign in
+  to RDS, with the SDK's default credentials. Short-lived credentials on every platform: the ECS
+  task role, EKS Pod Identity or IRSA, the EC2 instance profile, a web identity from a projected
+  service account token on other clusters (the chart's `aws.webIdentity`), IAM Roles Anywhere's
+  signing helper as a loopback metadata sidecar (the image has no shell, so `credential_process`
+  can't run), and a static key only as a last resort.
 - **Deployment** (`deploy/`): `docker/Dockerfile`; `aws/bedrock-fleet-ecs.yaml`, ECS Express Mode
   (`AWS::ECS::ExpressGatewayService`) on Fargate with RDS PostgreSQL, the secrets in Secrets
   Manager (a generated database password rather than RDS's managed one, which rotates under
   running tasks) and the least-privilege task role (App Runner is closed to new customers from
   2026-04-30); `helm/bedrock-fleet`, with probes, an Ingress, an IRSA-ready service account,
-  secrets from an existing Secret and an optional throwaway PostgreSQL. Express Mode assigns the
+  secrets from an existing Secret, a web identity, extra volumes and sidecars, and an optional
+  throwaway PostgreSQL. Express Mode assigns the
   URL, so the first deploy runs with a placeholder base URL until the stack is updated with it,
   unless a custom domain is given: then the stack adds its ACM certificate to the Express Mode
   listener (`AWS::ElasticLoadBalancingV2::ListenerCertificate`), a custom resource adds the name to
@@ -1058,6 +1072,8 @@ Differences from the original design spec:
 - Dependabot (`.github/dependabot.yml`): security updates only (Go modules, Actions, the e2e image);
   `.github/workflows/dependabot-merge.yml` squash-merges patch updates after CI passes; minor and
   major ones stay open for review.
+- Image (`.github/workflows/image.yml`): publishes the web app's image to GHCR on `main` and `v*`
+  tags (see the fleet web app's Image).
 - Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds both CLIs and `bedrock-fleet` for macOS
   and Linux (amd64 and arm64; no Windows), with the Lambda embedded in `bedrock-admin`, and attaches
   them and checksums to the GitHub release. `install.sh` (sh and curl only) installs either CLI from a
