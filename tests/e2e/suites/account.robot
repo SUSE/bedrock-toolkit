@@ -207,6 +207,8 @@ The Web App Finds The Queue And Shows A New Report
     ...    by its S3 event, well before the 30 s pull interval it would fall back to.
     Start Fleet Web
     Wait Until Keyword Succeeds    2 min    5 s    Fleet Web Mode Should Be    event
+    # Ready doesn't wait for the first sync: a replica serves what the database holds.
+    Wait Until Keyword Succeeds    1 min    3 s    Fleet Web Should List    ${ID}
     ${csv}=    Fleet Web Page    /setups?format=csv
     Should Contain    ${csv}    ${ID}
     ${dash}=    Fleet Web Page    /api/dashboard

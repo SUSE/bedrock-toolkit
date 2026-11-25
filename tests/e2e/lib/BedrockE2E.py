@@ -906,8 +906,8 @@ class BedrockE2E:
         return u
 
     def central_report(self, id_=None):
-        """The setup's report object in the central report bucket, decoded."""
-        b = self.names(id_)["report_bucket"]
+        """The setup's report object in the run's central report bucket, decoded."""
+        b = self.names()["report_bucket"]
         s3 = self._session("admin").client("s3", region_name=self._settings()["REGION"])
         try:
             body = s3.get_object(Bucket=b, Key=f"{self.account}/{id_ or self.cfg['id']}.json")["Body"].read()
