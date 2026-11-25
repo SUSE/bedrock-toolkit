@@ -424,7 +424,7 @@ $ bedrock-admin fleet report --group team-a --by product
 ```
 
 `--by group` shows one line per group: members, installed setups, onboarded and active users, and
-this month's spend (a setup in two groups counts in both). `--group` shows any view as the group's
+this month's spend, tracked as in the setup table (a setup in two groups counts in both). `--group` shows any view as the group's
 readers see it. Shell completion offers the groups for `--group`.
 
 <details>

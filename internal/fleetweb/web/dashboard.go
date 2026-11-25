@@ -247,6 +247,8 @@ type status struct {
 
 func setupStatus(r fleet.Report, now time.Time) status {
 	switch {
+	case r.Status == fleet.StatusMoved && r.MovedTo != "":
+		return status{"moved to " + r.MovedTo, "muted"}
 	case r.Status != fleet.StatusActive:
 		return status{r.Status, "muted"}
 	case fleet.Stale(r, now):
@@ -406,7 +408,10 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		if !ingroup[k] {
 			noGroup[0], noGroup[1] = noGroup[0]+row.Stats.TrackedUSD, noGroup[1]+was
 		}
-		d.Setups = append(d.Setups, row)
+		// As in the setups view, removed setups of earlier months still count in the sums.
+		if r.Status == fleet.StatusActive || r.Month >= cm {
+			d.Setups = append(d.Setups, row)
+		}
 	}
 	slices.SortStableFunc(d.Setups, func(a, b setupRow) int {
 		return cmp.Or(cmp.Compare(b.Stats.TrackedUSD, a.Stats.TrackedUSD), cmp.Compare(b.Report.SpendUSD, a.Report.SpendUSD),

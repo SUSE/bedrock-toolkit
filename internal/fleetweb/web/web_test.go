@@ -219,6 +219,32 @@ func TestAccessFollowsTheCurrentGroups(t *testing.T) {
 	}
 }
 
+func TestSetupsHideRemoved(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	old := snap.Reports[1]
+	old.ID, old.Status, old.Month, old.MovedTo = "old", fleet.StatusMoved, "2026-04", "111122223333/a1"
+	gone := old
+	gone.ID, gone.Status, gone.MovedTo = "gone", fleet.StatusUninstalled, ""
+	recent := gone
+	recent.ID, recent.Month = "recent", "2026-05"
+	snap.Reports = append(snap.Reports, old, gone, recent)
+	a.data.snap = snap
+	c := signIn(t, "idp-admins")
+	_, body, _ := a.get(t, "/setups", c)
+	if strings.Contains(body, ">old<") || strings.Contains(body, ">gone<") || !strings.Contains(body, ">recent<") ||
+		!strings.Contains(body, "2 uninstalled or moved setups from earlier months are hidden") {
+		t.Fatalf("hidden:\n%s", body)
+	}
+	_, body, _ = a.get(t, "/setups?all=1", c)
+	if !strings.Contains(body, ">old<") || !strings.Contains(body, "moved to 111122223333/a1") || strings.Contains(body, "are hidden") {
+		t.Fatalf("all:\n%s", body)
+	}
+	if _, body, _ = a.get(t, "/", c); strings.Contains(body, "/444455556666/old") || !strings.Contains(body, "/444455556666/recent") {
+		t.Fatalf("dashboard:\n%s", body)
+	}
+}
+
 func TestCSV(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")

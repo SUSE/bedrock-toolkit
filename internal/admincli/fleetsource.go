@@ -160,6 +160,8 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 		if err != nil {
 			return err
 		}
+		reports = slices.Clone(reports)
+		fleet.UseTrackedSpend(reports, us)
 		row := fleet.SummarizeGroup(g, reports, us, month)
 		if compare != "" {
 			fleet.CompareGroup(&row, g, reports, us, prev, month, compare, now)

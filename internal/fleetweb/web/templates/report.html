@@ -8,6 +8,7 @@
 {{if or (eq .View "user") (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}<label>Product<input name="product" value="{{.Q.Product}}" size="10"></label>{{end}}
 {{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}<label>Month<input type="month" name="month" value="{{.Q.Month}}"></label>{{end}}
 {{if eq .View "month"}}<label>Months<input type="number" name="months" min="1" max="24" value="{{.Q.Months}}"></label>{{end}}
+{{if eq .View "setup"}}<label class="check"><input type="checkbox" name="all" value="1"{{if .Q.All}} checked{{end}}> All setups</label>{{end}}
 {{if eq .View "setup"}}<label>Sort<select name="sort">{{range $s := list "spend" "forecast" "set-up" "onboarded"}}<option{{if eq $s $.Q.Sort}} selected{{end}}>{{$s}}</option>{{end}}</select></label>{{end}}
 <button class="btn ghost" type="submit">Show</button>
 {{if .CSV}}<a class="btn" href="{{.CSV}}" download>⤓ CSV</a>{{end}}

@@ -768,7 +768,11 @@ admin makes a group of its account.
   which is what shows without JavaScript. Static files are content-hashed (`?h=`, immutable
   caching, ETag, gzip). `/api/dashboard` and `/api/setups/...` return the same models as JSON,
   401 when signed out. The sums (forecast, compare, region, model ranking) come from
-  `internal/fleet`, shared with the CLI; `bedrock-admin` doesn't link `internal/fleetweb` (a test
+  `internal/fleet`, shared with the CLI. As in `fleet report`, a report's spend is its setup's tracked
+  spend when the usage file of its month is fresh (`UseTrackedSpend`, applied when the snapshot is
+  built), and `/setups` and the dashboard's setups table hide uninstalled and moved setups of
+  earlier months (`HideRemoved`; **All setups**, `all=1`, shows them), while the sums still count
+  them. `bedrock-admin` doesn't link `internal/fleetweb` (a test
   checks it). Pages render into a buffer, so a template error is a clean 500. The access page
   (`/access`) and the audit log are for global admins. A separate data freshness page was left
   out: each setup's last report and stale badge, and `/healthz`, cover it. The users view needs an account, as `--by user`

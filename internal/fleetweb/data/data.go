@@ -78,6 +78,16 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 		}
 		return s.Reports[i].ID < s.Reports[j].ID
 	})
+	// Like fleet report, a report's spend is its setup's tracked spend when the usage file of the
+	// report's month is fresh, so the pages show the CLI's numbers.
+	own := map[string]*usage.FleetUsage{}
+	for _, r := range s.Reports {
+		k := fleet.Key(r.Account, r.ID)
+		if u := s.Usage[r.Month][k]; u != nil {
+			own[k] = u
+		}
+	}
+	fleet.UseTrackedSpend(s.Reports, own)
 	sort.Slice(s.Groups, func(i, j int) bool { return s.Groups[i].Name < s.Groups[j].Name })
 	sort.Strings(s.Problems)
 	return s

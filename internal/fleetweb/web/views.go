@@ -32,6 +32,8 @@ type query struct {
 	Month    string
 	Months   int
 	Sort     string
+	// All shows the uninstalled and moved setups that the setups view hides, as --all does.
+	All bool
 }
 
 var monthRE = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
@@ -51,7 +53,8 @@ func list(q url.Values, name string) []string {
 // parseQuery reads and checks the filters, as fleet report checks its flags.
 func parseQuery(q url.Values, now time.Time) (query, error) {
 	r := query{By: cmp.Or(q.Get("by"), "setup"), Accounts: list(q, "account"), IDs: list(q, "id"), Group: q.Get("group"),
-		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: cmp.Or(q.Get("sort"), "spend"), Months: 6}
+		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: cmp.Or(q.Get("sort"), "spend"), Months: 6,
+		All: q.Get("all") == "1"}
 	if !slices.Contains(Views, r.By) {
 		return r, fmt.Errorf("unknown view %q", r.By)
 	}
@@ -108,6 +111,9 @@ func (q query) values() url.Values {
 		v.Set("months", strconv.Itoa(q.Months))
 	}
 	set("sort", q.Sort, "spend")
+	if q.All && q.By == "setup" {
+		v.Set("all", "1")
+	}
 	return v
 }
 
@@ -217,6 +223,10 @@ func build(v *data.View, q query, now time.Time) (result, error) {
 func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q query, now time.Time) result {
 	month := now.UTC().Format("2006-01")
 	compare := prevMonth(month)
+	hidden := 0
+	if !q.All {
+		reports, hidden = fleet.HideRemoved(reports, month)
+	}
 	stats := map[string]fleet.SetupStats{}
 	for _, r := range reports {
 		k := fleet.Key(r.Account, r.ID)
@@ -262,13 +272,25 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		res.Tables = append(res.Tables, pt)
 	}
 	if len(reports) == 0 {
+		if hidden > 0 {
+			res.Notes = append(res.Notes, "No installed setups.", hiddenNote(hidden))
+			return res
+		}
 		res.Notes = append(res.Notes, "No reports.")
 		return res
 	}
 	res.Notes = append(res.Notes, fmt.Sprintf("%d installed setups: %s; $%.2f this month.", totals.Setups, totals.Users.Text(), totals.SpendUSD),
 		"SPEND is for MONTH, the month of the last report. FORECAST is the end of this month at the pace of the complete days so far; VS compares this month's tracked spend with last month's through the same day.",
 		"ACTIVE: users who spent at least $0.01 this month, of those onboarded; - when the setup sends no daily usage yet.")
+	if hidden > 0 {
+		res.Notes = append(res.Notes, hiddenNote(hidden))
+	}
 	return res
+}
+
+// hiddenNote says how many removed setups the setups view left out.
+func hiddenNote(n int) string {
+	return fmt.Sprintf("%d uninstalled or moved setups from earlier months are hidden; tick All setups to show them.", n)
 }
 
 func byUser(reports []fleet.Report, q query) result {

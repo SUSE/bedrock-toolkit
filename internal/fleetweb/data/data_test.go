@@ -168,3 +168,24 @@ func TestLoaderKeepsLastSnapshot(t *testing.T) {
 		t.Fatalf("recovery: %v", err)
 	}
 }
+
+func TestBuildUsesTrackedSpend(t *testing.T) {
+	t0 := time.Date(2026, 5, 2, 12, 0, 0, 0, time.UTC)
+	o := func(key, kind, body string) store.Object {
+		return store.Object{Key: key, Kind: kind, Body: []byte(body)}
+	}
+	s := Build([]store.Object{
+		o("1/a.json", store.KindReport, `{"account":"111122223333","id":"a","month":"2026-05","reported_at":"2026-05-02T12:00:00Z","spend_usd":10,"products":[{"product":"rancher","spend_usd":10}]}`),
+		o("1/b.json", store.KindReport, `{"account":"111122223333","id":"b","month":"2026-05","reported_at":"2026-05-02T12:00:00Z","spend_usd":20}`),
+		o("1/a/usage/2026-05.json", store.KindUsage, `{"account":"111122223333","id":"a","month":"2026-05","as_of":"2026-05-02T00:00:00Z","products":[{"product":"rancher","tracked_usd":7.5}]}`),
+		// b's file is from an earlier month, so b keeps its budgets' spend.
+		o("1/b/usage/2026-04.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-04","as_of":"2026-04-30T00:00:00Z","products":[{"product":"rancher","tracked_usd":3}]}`),
+	}, 1, t0)
+	a, b := s.Reports[0], s.Reports[1]
+	if a.SpendUSD != 7.5 || a.SpendFrom != fleet.SpendFromUsage || a.Products[0].SpendUSD != 7.5 {
+		t.Errorf("a: %+v", a)
+	}
+	if b.SpendUSD != 20 || b.SpendFrom != "" {
+		t.Errorf("b: %+v", b)
+	}
+}

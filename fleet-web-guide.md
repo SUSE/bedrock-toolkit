@@ -191,7 +191,8 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
   first five and their move since the month before.
 - Spend by the region users call from (as billed), by product and by group, with the change.
 - The setups, with their status, users, spend, change, forecast and last report; search, sort,
-  CSV, and a link to each setup's page.
+  CSV, and a link to each setup's page. Setups uninstalled or moved before this month are left
+  out of the table, as in `fleet report`, but still count in the sums.
 
 Filters: month, compare months, group, product and the region called from. Every chart has a
 **Table** view with the same numbers, which is also what you see without JavaScript.
@@ -218,7 +219,10 @@ is a 404, the same as one that doesn't exist.
 | `/audit` | Sign-ins, sign-outs and denials (global admins) | |
 
 Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
-months, sort), and all but `/users` download as CSV. A group admin's `group` filter offers only
+months, sort), and all but `/users` download as CSV. Like `fleet report`, `/setups` hides setups
+uninstalled or moved before this month (a note says how many); tick **All setups** (`all=1`, like
+`--all`) to show them, with a `moved to <account>/<id>` status for moved ones. Spend is the setup's
+tracked spend from its daily usage when that is fresh, else its budgets' spend, as in the CLI. A group admin's `group` filter offers only
 their own groups. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
 for the signed-in user, with the same filters; signed out, they answer 401 rather than redirect.
 
