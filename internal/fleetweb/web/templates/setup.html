@@ -1,7 +1,7 @@
 {{define "setup.html"}}{{template "head" .}}{{$p := .Setup}}{{$r := $p.Detail.Report}}{{$st := $p.Detail.Stats}}{{$cmp := $p.Detail.Compare}}
 <div class="titlebar">
 <div><h1>{{$r.ID}} <span class="tag {{$p.Status.Class}}">{{$p.Status.Text}}</span></h1>
-<div class="sub">Account {{$r.Account}} · {{$r.Region}}{{if $p.Groups}} · group {{joinComma $p.Groups}}{{end}} · last report {{$r.ReportedAt.UTC.Format "Jan 2 15:04 UTC"}}</div></div>
+<div class="sub">Account {{acct $r.Account}} · {{$r.Region}}{{if $p.Groups}} · group {{joinComma $p.Groups}}{{end}} · last report {{$r.ReportedAt.UTC.Format "Jan 2 15:04 UTC"}}</div></div>
 <form class="filters" method="get" data-autosubmit>
 <label>Month<select name="month">{{range $p.MonthOptions}}<option value="{{.}}"{{if eq . $p.Detail.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>
 <label>Compare to<select name="compare"><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $p.MonthOptions}}{{if ne . $p.Detail.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>

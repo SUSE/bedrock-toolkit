@@ -122,8 +122,8 @@ $ aws cloudformation describe-stacks --stack-name bedrock-fleet --query 'Stacks[
 
 The service's URL is known only once it exists: deploy again with `BaseUrl=https://<Endpoint>` (or
 your own domain), and register `<BaseUrl>/callback` with your IdP. For a confidential client, put
-its secret in Secrets Manager and pass `OidcClientSecretArn`. The database has deletion protection
-and is snapshotted when the stack deletes it.
+its secret in Secrets Manager and pass `OidcClientSecretArn`. `AccountNames` sets the account
+names. The database has deletion protection and is snapshotted when the stack deletes it.
 
 ### On Kubernetes: Helm
 
@@ -141,7 +141,8 @@ $ helm install fleet deploy/helm/bedrock-fleet \
 ```
 
 On EKS, give the service account the policy with IRSA (`serviceAccount.annotations`) or EKS Pod
-Identity. `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
+Identity. Account names go in `config.accountNames` (quote the IDs in a values file).
+`devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
 [`values.yaml`](deploy/helm/bedrock-fleet/values.yaml) for the rest.
 
 ## Settings
@@ -170,6 +171,7 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_RESYNC_INTERVAL` (`resync_interval`) | `1h` | Event mode's safety re-read; at least `5m` |
 | `BEDROCK_FLEET_LISTEN` (`listen`) | `:8080` | |
 | `BEDROCK_FLEET_DEV_IDP_GROUPS` (`dev_idp_groups`) | | Local sign-in with these IdP groups, instead of OIDC; loopback only |
+| `BEDROCK_FLEET_ACCOUNT_NAMES`, `_FILE` (`account_names`) | | Names shown next to account IDs, as `111122223333=Production,444455556666=Dev` (a file may put one per line, with `#` comments) |
 
 Changing a group's `idp_groups` takes effect within seconds in event mode (minutes in pull mode).
 Someone removed from a group loses it at once; someone added gets it at their next sign-in.

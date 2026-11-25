@@ -45,9 +45,11 @@ type Server struct {
 	}
 	// GlobalIdP are the IdP groups of the global admins.
 	GlobalIdP []string
-	Version   string
-	Now       func() time.Time
-	Log       *slog.Logger
+	// AccountNames are names shown next to account IDs.
+	AccountNames map[string]string
+	Version      string
+	Now          func() time.Time
+	Log          *slog.Logger
 
 	tmpl *template.Template
 	// hashes are the static files' content hashes, for cache-busting URLs.
@@ -246,6 +248,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	vals := r.URL.Query()
 	vals.Set("by", strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "s"))
 	q, err := parseQuery(vals, now)
+	q.names = s.AccountNames
 	pg := s.page(p, v, q, now)
 	if err == nil {
 		pg.Result, err = build(v, q, now)

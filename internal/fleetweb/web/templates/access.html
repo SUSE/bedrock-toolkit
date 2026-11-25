@@ -5,7 +5,7 @@
 {{range $a.GlobalIdP}}<code>{{.}}</code>{{else}}<p class="empty">No IdP group is mapped to global.</p>{{end}}</div>
 <div class="card"><div class="chead"><div><h3>Group admins</h3><div class="hint">Each fleet group's IdP groups (web app) and IAM readers (CLI, through its access point)</div></div></div>
 <div class="scroll"><table><thead><tr><th>Group</th><th>Members</th><th>IdP groups</th><th>IAM readers</th></tr></thead><tbody>
-{{range $a.Groups}}<tr><td><a href="/?group={{.Name}}">{{.Name}}</a></td><td>{{range .Members}}<code>{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td>{{range .IdPGroups}}<code>{{.}}</code>{{else}}<span class="hint">none: no web access</span>{{end}}</td><td>{{range .Readers}}<code>{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
+{{range $a.Groups}}<tr><td><a href="/?group={{.Name}}">{{.Name}}</a></td><td>{{range .Members}}<code>{{acct .}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td>{{range .IdPGroups}}<code>{{.}}</code>{{else}}<span class="hint">none: no web access</span>{{end}}</td><td>{{range .Readers}}<code>{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="empty">No groups yet: <code>bedrock-admin fleet group create</code></td></tr>{{end}}
 </tbody></table></div></div>
 </div>

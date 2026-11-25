@@ -83,12 +83,15 @@ type app struct {
 	st   *fakeStore
 }
 
-func newApp(t *testing.T) *app {
+func newApp(t *testing.T, opts ...func(*Server)) *app {
 	t.Helper()
 	a := &app{data: &fakeData{snap: snapshot()}, st: &fakeStore{}}
 	au := newAuth(t, nil)
 	s := &Server{Auth: au, Data: a.data, Store: a.st, GlobalIdP: []string{"idp-admins"}, Now: func() time.Time { return now }, Log: quiet,
 		Ingest: fakeIngest{ingest.Status{Mode: ingest.ModePull, Queue: "https://sqs.us-west-2.amazonaws.com/111122223333/q", Reason: "denied", LastSyncError: "boom 111122223333"}}}
+	for _, o := range opts {
+		o(s)
+	}
 	a.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(a.srv.Close)
 	return a
@@ -262,6 +265,26 @@ func TestCSV(t *testing.T) {
 	writeCSV(rec, "x.csv", result{CSVHeader: []string{"A", "B"}, CSVRows: [][]string{{"=cmd()", "-1.50"}}})
 	if got := rec.Body.String(); got != "A,B\n'=cmd(),-1.50\n" {
 		t.Errorf("csv injection: %q", got)
+	}
+}
+
+func TestAccountNames(t *testing.T) {
+	a := newApp(t, func(s *Server) { s.AccountNames = map[string]string{"111122223333": "Production"} })
+	c := signIn(t, "idp-admins")
+	for _, path := range []string{"/", "/setups", "/setups/111122223333/a1", "/access"} {
+		if code, body, _ := a.get(t, path, c); code != 200 || !strings.Contains(body, "Production (111122223333") {
+			t.Errorf("%s: %d, no name", path, code)
+		}
+	}
+	if _, body, _ := a.get(t, "/setups?format=csv", c); !strings.HasPrefix(body, "NAME,ACCOUNT,ID") || !strings.Contains(body, "\nProduction,111122223333,a1,") ||
+		!strings.Contains(body, "\n,444455556666,b1,") {
+		t.Errorf("csv:\n%s", body)
+	}
+	if _, body, _ := a.get(t, "/users?account=111122223333", c); !strings.Contains(body, ">Production<") {
+		t.Errorf("users: no name column")
+	}
+	if _, body, _ := a.get(t, "/api/dashboard", c); !strings.Contains(body, `"account_name":"Production"`) {
+		t.Errorf("api: %s", body)
 	}
 }
 

@@ -32,6 +32,10 @@ Parameters:
   OidcGroupsClaim:
     Type: String
     Default: groups
+  AccountNames:
+    Type: String
+    Default: ""
+    Description: Optional names shown next to account IDs, as 111122223333=Production,444455556666=Dev
   VpcId:
     Type: AWS::EC2::VPC::Id
   ServiceSubnetIds:
@@ -213,6 +217,7 @@ Resources:
           - {Name: BEDROCK_FLEET_OIDC_CLIENT_ID, Value: !Ref OidcClientId}
           - {Name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, Value: !Ref OidcGroupsClaim}
           - {Name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, Value: !Ref GlobalIdPGroups}
+          - {Name: BEDROCK_FLEET_ACCOUNT_NAMES, Value: !Ref AccountNames}
         Secrets: !If
           - HasClientSecret
           - - {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}

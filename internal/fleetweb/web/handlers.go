@@ -33,6 +33,9 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	var d dashboard
 	if err == nil {
 		d, err = buildDashboard(v, q, now)
+		for i := range d.Setups {
+			d.Setups[i].AccountName = s.AccountNames[d.Setups[i].Report.Account]
+		}
 	}
 	if api {
 		if err != nil {
@@ -157,6 +160,7 @@ func change(p *float64, upBad bool) map[string]string {
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"title":   func(v string) string { return viewTitles[v] },
+		"acct":    func(v string) string { return accountLabel(s.AccountNames, v) },
 		"list":    func(s ...string) []string { return s },
 		"asset":   s.asset,
 		"dollars": dollars,

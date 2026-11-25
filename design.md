@@ -776,8 +776,9 @@ admin makes a group of its account.
   checks it). Pages render into a buffer, so a template error is a clean 500. The access page
   (`/access`) and the audit log are for global admins. A separate data freshness page was left
   out: each setup's last report and stale badge, and `/healthz`, cover it. The users view needs an account, as `--by user`
-  does, and has no CSV. Months are limited to the last 24, like `--months`. There is no account
-  `NAME` column: the app has no Organizations rights.
+  does, and has no CSV. Months are limited to the last 24, like `--months`. The app has no
+  Organizations rights, so account names, shown as `Production (111122223333)` and as a `NAME`
+  CSV column, come from its settings (`BEDROCK_FLEET_ACCOUNT_NAMES`).
 - **Least privilege**: the app may only `s3:ListBucket` and `s3:GetObject` the bucket, and on its
   queue `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` and
   `sqs:ListQueueTags` (with `sqs:ListQueues` on `*`, which can't be narrowed, to find it). It never
@@ -1044,5 +1045,5 @@ Differences from the original design spec:
 | Data freshness in `usage` | Show how recent the cost export data is in the untracked section |
 | IAM account access manager | Assigns the personal role directly, without role chaining. IT must enable it in the management account; only the trust policy and the user sign-in change. |
 | Exception approvals | Decide who may approve an unpause or a limit raise mid-month, and how |
-| Fleet web app, later | Write actions (group changes) in the app; an account name column, which needs Organizations rights the app doesn't have |
+| Fleet web app, later | Write actions (group changes) in the app |
 | Exact gateway ARN | `bedrock-invoke` allows `gateway/*`. Narrow it to the one gateway if the account hosts others. |

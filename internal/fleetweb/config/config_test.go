@@ -59,3 +59,28 @@ func TestCheck(t *testing.T) {
 		t.Errorf("bad values: %v", err)
 	}
 }
+
+func TestAccountNames(t *testing.T) {
+	m, err := ParseAccountNames("# names\n111122223333=Production, 444455556666 = Dev team\n\n")
+	if err != nil || len(m) != 2 || m["111122223333"] != "Production" || m["444455556666"] != "Dev team" {
+		t.Errorf("got %v, %v", m, err)
+	}
+	for _, bad := range []string{"1111=x", "111122223333", "111122223333="} {
+		if _, err := ParseAccountNames(bad); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "names")
+	_ = os.WriteFile(file, []byte("111122223333=Production\n"), 0o600)
+	base := map[string]string{"BEDROCK_FLEET_BUCKET": "b", "BEDROCK_FLEET_DATABASE_URL": "sqlite:x.db", "BEDROCK_FLEET_BASE_URL": "http://localhost:8080",
+		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_IDP_GROUPS": "a", "BEDROCK_FLEET_LISTEN": "127.0.0.1:8080",
+		"BEDROCK_FLEET_ACCOUNT_NAMES_FILE": file}
+	if c, err := Load(env(base)); err != nil || c.AccountNames["111122223333"] != "Production" {
+		t.Errorf("file: %v %v", c.AccountNames, err)
+	}
+	base["BEDROCK_FLEET_ACCOUNT_NAMES_FILE"], base["BEDROCK_FLEET_ACCOUNT_NAMES"] = "", "12=x"
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "ACCOUNT_NAMES") {
+		t.Errorf("bad env: %v", err)
+	}
+}

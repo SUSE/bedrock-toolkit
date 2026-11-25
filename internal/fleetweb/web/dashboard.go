@@ -230,9 +230,11 @@ type chartData struct {
 
 // setupRow is a row of the setups table.
 type setupRow struct {
-	Report fleet.Report     `json:"report"`
-	Groups []string         `json:"groups,omitempty"`
-	Stats  fleet.SetupStats `json:"stats"`
+	Report fleet.Report `json:"report"`
+	// AccountName is the account's configured name.
+	AccountName string           `json:"account_name,omitempty"`
+	Groups      []string         `json:"groups,omitempty"`
+	Stats       fleet.SetupStats `json:"stats"`
 	// Active is the active of onboarded users this month, "" without usage.
 	Active string `json:"-"`
 	Status status `json:"status"`

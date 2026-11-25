@@ -42,6 +42,11 @@ spec:
             {{- end }}
             - {name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, value: {{ required "config.globalIdPGroups is required" (join "," $c.globalIdPGroups) | quote }}}
             - {name: BEDROCK_FLEET_SESSION_TTL, value: {{ $c.sessionTTL | quote }}}
+            {{- with $c.accountNames }}
+            {{- $names := list }}
+            {{- range $id, $name := . }}{{ $names = append $names (printf "%s=%s" $id $name) }}{{ end }}
+            - {name: BEDROCK_FLEET_ACCOUNT_NAMES, value: {{ join "," $names | quote }}}
+            {{- end }}
             - name: BEDROCK_FLEET_DATABASE_URL
               valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet.secret" . }}, key: database-url}}
             - name: BEDROCK_FLEET_SESSION_SECRET

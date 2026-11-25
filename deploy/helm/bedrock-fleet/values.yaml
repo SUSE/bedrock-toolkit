@@ -23,6 +23,9 @@ config:
     groupsClaim: ""    # default: groups
   globalIdPGroups: []  # required: IdP groups whose members are global admins
   sessionTTL: 8h
+  # Names shown next to account IDs in the app (the app can't read AWS Organizations).
+  accountNames: {}
+    # "111122223333": Production
 
 # A Secret you create, with the keys below. The chart never holds secret values itself.
 #   database-url        postgres://USER:PASSWORD@HOST:5432/fleet?sslmode=require

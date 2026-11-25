@@ -183,7 +183,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if au.Dev() {
 		log.Warn("dev sign-in: no identity provider; anyone who can reach the app is signed in", "groups", cfg.DevIdPGroups)
 	}
-	srv := &web.Server{Auth: au, Data: loader, Ingest: ctl, Store: st, GlobalIdP: cfg.GlobalIdPGroups, Version: version, Log: log}
+	srv := &web.Server{Auth: au, Data: loader, Ingest: ctl, Store: st, GlobalIdP: cfg.GlobalIdPGroups, AccountNames: cfg.AccountNames, Version: version, Log: log}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

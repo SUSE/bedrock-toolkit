@@ -34,6 +34,18 @@ type query struct {
 	Sort     string
 	// All shows the uninstalled and moved setups that the setups view hides, as --all does.
 	All bool
+	// names are the configured account names (not a filter).
+	names map[string]string
+}
+
+// accountLabel is an account ID, or "name (ID)" when it has a configured name; s may be
+// <account>/<id>.
+func accountLabel(names map[string]string, s string) string {
+	id, _, _ := strings.Cut(s, "/")
+	if n := names[id]; n != "" {
+		return n + " (" + s + ")"
+	}
+	return s
 }
 
 var monthRE = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
@@ -254,13 +266,20 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		}
 		stat := setupStatus(r, now)
 		products := strings.Join(fleet.ProductNames(r), ", ")
-		t.Rows = append(t.Rows, []cell{{Text: r.ID, Sub: r.Account, Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
+		t.Rows = append(t.Rows, []cell{{Text: r.ID, Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
 			txt(r.Region), txt(r.Version), txt(products), num(r.Users.Onboarded),
 			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), {Text: forecast, Numeric: true}, vs,
 			txt(ago(now, r.ReportedAt)), {Text: stat.Text, Badge: stat.Class}})
-		res.CSVRows = append(res.CSVRows, []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
+		row := []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
 			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), csvForecast, csvVs, r.Month,
-			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status})
+			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status}
+		if len(q.names) > 0 {
+			row = append([]string{q.names[r.Account]}, row...)
+		}
+		res.CSVRows = append(res.CSVRows, row)
+	}
+	if len(q.names) > 0 {
+		res.CSVHeader = append([]string{"NAME"}, res.CSVHeader...)
 	}
 	res.Tables = append(res.Tables, t)
 	totals := fleet.InstalledTotals(reports, month)
@@ -297,9 +316,16 @@ func byUser(reports []fleet.Report, q query) result {
 	out := fleet.ListUsers(reports, q.Product, nil)
 	res := result{Title: "Users", CSVHeader: []string{"ACCOUNT", "ID", "EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}}
 	t := table{Header: []string{"Account", "ID", "Email", "Product", "Kind", "Set up", "Paused"}}
+	if len(q.names) > 0 {
+		res.CSVHeader = append([]string{"NAME"}, res.CSVHeader...)
+		t.Header = append([]string{"Name"}, t.Header...)
+	}
 	for _, u := range out.Users {
 		product := cmp.Or(u.Product, fleet.NoProduct)
 		row := []string{u.Account, u.ID, u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused)}
+		if len(q.names) > 0 {
+			row = append([]string{q.names[u.Account]}, row...)
+		}
 		cells := make([]cell, len(row))
 		for i, s := range row {
 			cells[i] = txt(s)

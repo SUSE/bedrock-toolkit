@@ -31,9 +31,11 @@ type setting struct {
 // setupPage is the setup page and /api/setups/{account}/{id}.
 type setupPage struct {
 	Detail fleet.SetupDetail `json:"detail"`
-	Groups []string          `json:"groups,omitempty"`
-	Status status            `json:"status"`
-	Charts struct {
+	// AccountName is the account's configured name.
+	AccountName string   `json:"account_name,omitempty"`
+	Groups      []string `json:"groups,omitempty"`
+	Status      status   `json:"status"`
+	Charts      struct {
 		Series   []series      `json:"series"`
 		Forecast *forecastLine `json:"forecast,omitempty"`
 	} `json:"charts"`
@@ -198,6 +200,13 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 		return
 	}
 	sp := buildSetup(v, rep, q, now)
+	if sp.AccountName = s.AccountNames[rep.Account]; sp.AccountName != "" {
+		for i := range sp.Config {
+			if sp.Config[i].Label == "Account" {
+				sp.Config[i].Value = accountLabel(s.AccountNames, rep.Account)
+			}
+		}
+	}
 	if api {
 		writeJSON(w, sp)
 		return

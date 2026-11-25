@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ type Config struct {
 	SessionTTL      time.Duration `yaml:"session_ttl"`
 	// DevIdPGroups replaces the IdP with a local sign-in in these groups: only on the loopback.
 	DevIdPGroups []string `yaml:"dev_idp_groups"`
+	// AccountNames are names shown next to account IDs (account ID -> name). The app has no
+	// Organizations rights, so they are configured.
+	AccountNames map[string]string `yaml:"account_names"`
 }
 
 // OIDC is the identity provider.
@@ -124,6 +128,15 @@ func Load(getenv func(string) string) (Config, error) {
 	secret(&c.SessionSecret, "SESSION_SECRET")
 	dur(&c.SessionTTL, "SESSION_TTL")
 	list(&c.DevIdPGroups, "DEV_IDP_GROUPS")
+	var names string
+	secret(&names, "ACCOUNT_NAMES")
+	if names != "" {
+		m, err := ParseAccountNames(names)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%sACCOUNT_NAMES: %w", prefix, err))
+		}
+		c.AccountNames = m
+	}
 	if err := errors.Join(errs...); err != nil {
 		return c, err
 	}
@@ -177,6 +190,11 @@ func (c Config) Check() error {
 	if c.SessionSecret != "" && len(c.SessionSecret) < 32 {
 		errs = append(errs, fmt.Errorf("%sSESSION_SECRET: at least 32 bytes (openssl rand -base64 48)", prefix))
 	}
+	for id, name := range c.AccountNames {
+		if !accountRE.MatchString(id) || strings.TrimSpace(name) == "" {
+			errs = append(errs, fmt.Errorf("account_names: %q=%q: want a 12-digit account ID and a name", id, name))
+		}
+	}
 	if c.PullInterval < 30*time.Second {
 		errs = append(errs, fmt.Errorf("%sPULL_INTERVAL: at least 30s", prefix))
 	}
@@ -189,6 +207,27 @@ func (c Config) Check() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+var accountRE = regexp.MustCompile(`^\d{12}$`)
+
+// ParseAccountNames reads account=name pairs, separated by commas or new lines; blank lines and
+// lines starting with # are skipped. Names can't hold commas.
+func ParseAccountNames(s string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, item := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '\n' }) {
+		item = strings.TrimSpace(item)
+		if item == "" || strings.HasPrefix(item, "#") {
+			continue
+		}
+		id, name, ok := strings.Cut(item, "=")
+		id, name = strings.TrimSpace(id), strings.TrimSpace(name)
+		if !ok || !accountRE.MatchString(id) || name == "" {
+			return nil, fmt.Errorf("%q: want <12-digit account ID>=<name>", item)
+		}
+		out[id] = name
+	}
+	return out, nil
 }
 
 func loopback(host string) bool {
