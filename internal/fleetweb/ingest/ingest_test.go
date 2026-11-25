@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
 )
@@ -309,6 +310,9 @@ func (q *fakeSQS) ListQueues(_ context.Context, in *sqs.ListQueuesInput, _ ...fu
 func (q *fakeSQS) ListQueueTags(_ context.Context, in *sqs.ListQueueTagsInput, _ ...func(*sqs.Options)) (*sqs.ListQueueTagsOutput, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.tags[aws.ToString(in.QueueUrl)] == nil {
+		return nil, errors.New("AccessDenied")
+	}
 	return &sqs.ListQueueTagsOutput{Tags: q.tags[aws.ToString(in.QueueUrl)]}, nil
 }
 
@@ -367,17 +371,25 @@ func TestConsumerGivesUpAfterFailures(t *testing.T) {
 }
 
 func TestDiscover(t *testing.T) {
+	mine := "https://sqs/111122223333/" + fleet.EventsQueueName(bucket)
 	q := &fakeSQS{tags: map[string]map[string]string{
 		"https://sqs/111122223333/bedrock-events-other": {policy.ReportEventsTag: "other"},
-		"https://sqs/111122223333/bedrock-events-mine":  {policy.ReportEventsTag: bucket},
-		"https://sqs/111122223333/unrelated-queue":      {policy.ReportEventsTag: bucket},
+		// Other buckets' queues whose tags the app may not read: not listed, or skipped.
+		"https://sqs/111122223333/bedrock-events-a": nil,
+		mine + "-x": nil,
+		mine:        {policy.ReportEventsTag: bucket},
+		"https://sqs/111122223333/unrelated-queue": {policy.ReportEventsTag: bucket},
 	}}
 	got, err := Discover(context.Background(), q, bucket)
-	if err != nil || got != "https://sqs/111122223333/bedrock-events-mine" {
+	if err != nil || got != mine {
 		t.Fatalf("Discover = %q, %v", got, err)
 	}
 	if got, err := Discover(context.Background(), q, "none"); err != nil || got != "" {
 		t.Fatalf("Discover(none) = %q, %v", got, err)
+	}
+	delete(q.tags, mine)
+	if got, err := Discover(context.Background(), q, bucket); err == nil || got != "" {
+		t.Fatalf("Discover(unreadable only) = %q, %v; want an error", got, err)
 	}
 }
 
@@ -406,7 +418,7 @@ func TestControllerPullsWithoutQueue(t *testing.T) {
 func TestControllerEventModeFallbackAndRecovery(t *testing.T) {
 	f, s := newS3(), newStore(t)
 	f.put("111122223333/a.json", reportA)
-	queue := "https://sqs/111122223333/bedrock-events-mine"
+	queue := "https://sqs/111122223333/" + fleet.EventsQueueName(bucket)
 	q := &fakeSQS{tags: map[string]map[string]string{queue: {policy.ReportEventsTag: bucket}}}
 	c := &Controller{In: &Ingester{S3: f, Bucket: bucket, Store: s}, SQS: q, Discover: true, Wait: -1, ReceiveRetry: time.Millisecond,
 		PullInterval: 10 * time.Millisecond, ResyncInterval: time.Hour, RetryMin: 50 * time.Millisecond, RetryMax: 100 * time.Millisecond}

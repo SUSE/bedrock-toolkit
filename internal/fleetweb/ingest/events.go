@@ -27,26 +27,33 @@ type SQS interface {
 	ListQueueTags(context.Context, *sqs.ListQueueTagsInput, ...func(*sqs.Options)) (*sqs.ListQueueTagsOutput, error)
 }
 
-// Discover finds the queue fleet init --events made for bucket: a queue named bedrock-events-*
-// tagged bedrock-admin:report-events=<bucket>. It returns "" when there is none.
+// Discover finds the queue fleet init --events made for bucket: the queue named
+// fleet.EventsQueueName(bucket) (or a longer name starting so) tagged
+// bedrock-admin:report-events=<bucket>. It returns "" when there is none. A queue whose tags the app
+// may not read (another bucket's, with a least-privilege role) is skipped; the first such error is
+// returned only when no queue matches.
 func Discover(ctx context.Context, q SQS, bucket string) (string, error) {
 	var token *string
+	var firstErr error
 	for {
-		l, err := q.ListQueues(ctx, &sqs.ListQueuesInput{QueueNamePrefix: aws.String(fleet.EventsQueuePrefix), NextToken: token, MaxResults: aws.Int32(1000)})
+		l, err := q.ListQueues(ctx, &sqs.ListQueuesInput{QueueNamePrefix: aws.String(fleet.EventsQueueName(bucket)), NextToken: token, MaxResults: aws.Int32(1000)})
 		if err != nil {
 			return "", fmt.Errorf("listing SQS queues: %w", err)
 		}
 		for _, u := range l.QueueUrls {
 			t, err := q.ListQueueTags(ctx, &sqs.ListQueueTagsInput{QueueUrl: aws.String(u)})
 			if err != nil {
-				return "", fmt.Errorf("reading the tags of %s: %w", u, err)
+				if firstErr == nil {
+					firstErr = fmt.Errorf("reading the tags of %s: %w", u, err)
+				}
+				continue
 			}
 			if t.Tags[policy.ReportEventsTag] == bucket {
 				return u, nil
 			}
 		}
 		if l.NextToken == nil {
-			return "", nil
+			return "", firstErr
 		}
 		token = l.NextToken
 	}

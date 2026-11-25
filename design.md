@@ -753,7 +753,9 @@ admin makes a group of its account.
   are read (`Classify`), and a body must match its key (`Check`). The `Controller` picks the mode
   at start and re-checks it at run time:
   - *Event mode* when a queue is configured (`BEDROCK_FLEET_QUEUE_URL`), or found by the tag
-    `bedrock-admin:report-events` with the bucket as value (`ListQueues`, `ListQueueTags`), and
+    `bedrock-admin:report-events` with the bucket as value among the queues named for the bucket
+    (`ListQueues` with the prefix `bedrock-events-<bucket>`, `ListQueueTags`; a queue whose tags
+    can't be read is skipped, as other buckets' queues are with a least-privilege role), and
     `GetQueueAttributes` and a receive work. Consumers run on every replica: they long-poll only as
     many messages as they have free workers (8), fetch or delete only the event's key, and delete
     the message after the store changed; a failure leaves it to SQS's retry and, after 5 receives,

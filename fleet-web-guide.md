@@ -50,7 +50,7 @@ The app picks how it keeps up with the bucket when it starts, and shows it at `/
 - **Event mode**, when the bucket sends its events to an SQS queue
   (`bedrock-admin fleet init --events`, see the
   [central admin guide](central-admin-guide.md#send-the-buckets-events-to-the-web-app)) and the
-  app can read it. The app finds the queue by its tag `bedrock-admin:report-events`, or you set
+  app can read it. The app finds the queue by its name and its tag `bedrock-admin:report-events`, or you set
   `BEDROCK_FLEET_QUEUE_URL`. A new report shows within seconds. It still re-reads the whole bucket
   every hour (`BEDROCK_FLEET_RESYNC_INTERVAL`) in case an event was lost.
 - **Pull mode** otherwise: it re-reads the bucket every 5 minutes (`BEDROCK_FLEET_PULL_INTERVAL`),
