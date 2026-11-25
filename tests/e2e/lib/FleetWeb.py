@@ -1,9 +1,11 @@
 """Robot Framework library for the web app's browser tests. Needs no AWS.
 
 It starts moto (a fake S3) in-process, seeds a fleet bucket with a year of reports, usage and
-groups, starts bedrock-fleet serve against it with SQLite and the dev sign-in, and drives the pages
-in headless Chromium with Playwright. Each app instance signs everyone in with fixed IdP groups, so
-a global admin and a group admin are two instances.
+groups, starts bedrock-fleet serve against it with SQLite, and drives the pages in headless Chromium
+with Playwright. With the dev sign-in, each app instance signs everyone in with fixed IdP groups, so
+a global admin and a group admin are two instances. With an identity provider (Keycloak, which
+run.sh web starts; E2E_OIDC_ISSUER), the browser signs in on its login page, and the IdP admin API
+changes users' groups.
 
     python3 lib/FleetWeb.py preview    the same data and two instances, until Ctrl-C (run.sh web-preview)
 """
@@ -21,6 +23,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -194,6 +197,8 @@ class Fleet:
         self.moto = ThreadedMotoServer(ip_address="127.0.0.1", port=port, verbose=False)
         self.moto.start()
         self.endpoint = f"http://127.0.0.1:{port}"
+        # moto keeps its state per process: start empty when an earlier suite used it.
+        urllib.request.urlopen(urllib.request.Request(self.endpoint + "/moto-api/reset", method="POST"), timeout=10).close()
         s3 = boto3.client("s3", region_name=REGION, endpoint_url=self.endpoint,
                           aws_access_key_id="test", aws_secret_access_key="test")
         s3.create_bucket(Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION})
@@ -202,10 +207,12 @@ class Fleet:
             s3.put_object(Bucket=BUCKET, Key=key, Body=json.dumps(body).encode(), ContentType="application/json")
         return len(objs)
 
-    def start_app(self, name, groups, port=0, base=""):
+    def start_app(self, name, groups, port=0, base="", oidc=None):
         """Starts bedrock-fleet serve on 127.0.0.1:port, signing everyone in with groups (comma-separated).
 
-        base is the URL the browser uses, http://127.0.0.1:<port> by default. Returns it.
+        With oidc (a dict of BEDROCK_FLEET_ settings without the prefix), it signs in with that IdP
+        instead, and groups is ignored. base is the URL the browser uses, http://127.0.0.1:<port> by
+        default. Returns it.
         """
         port = port or _free_port()
         base = base or f"http://127.0.0.1:{port}"
@@ -220,6 +227,9 @@ class Fleet:
             "BEDROCK_FLEET_GLOBAL_IDP_GROUPS": GLOBAL_GROUP, "BEDROCK_FLEET_DEV_IDP_GROUPS": groups,
             "BEDROCK_FLEET_DISCOVER_QUEUE": "false", "BEDROCK_FLEET_ACCOUNT_NAMES": ACCOUNT_NAMES,
         })
+        if oidc:
+            del env["BEDROCK_FLEET_DEV_IDP_GROUPS"]
+            env.update({"BEDROCK_FLEET_" + k: v for k, v in oidc.items()})
         log = open(self.work / f"{name}.log", "wb")
         proc = subprocess.Popen([str(BIN / "bedrock-fleet"), "serve"], env=env, stdout=log, stderr=subprocess.STDOUT)
         self.apps[name] = (proc, log, base)
@@ -258,9 +268,14 @@ class FleetWeb:
         self.fleet = None
         self.pw = None
         self.browser = None
-        self.contexts = {}
+        # Browser sessions by name: each its own context (cookies), page and app.
+        self.sessions = {}
         self.page = None
+        self.base = ""
         self.errors = []
+        self.idp = IdP.from_env()
+        # (user, group) pairs removed at the IdP, put back at the end.
+        self.removed = []
 
     # --- the fleet and the app
 
@@ -275,10 +290,41 @@ class FleetWeb:
         """Starts bedrock-fleet serve as `name`, signing everyone in with IdP `groups`. Returns its base URL."""
         return self.fleet.start_app(name, groups)
 
+    def start_web_app_with_the_idp(self, name, client_id, scopes="openid,email,profile", group_refresh="1m"):
+        """Starts bedrock-fleet serve as `name`, signing in with the IdP's client `client_id`. Returns its base URL."""
+        self._need_idp()
+        return self.fleet.start_app(name, "", oidc={
+            "OIDC_ISSUER": self.idp.issuer, "OIDC_CLIENT_ID": client_id, "OIDC_CLIENT_SECRET": IdP.CLIENT_SECRET,
+            "OIDC_SCOPES": scopes, "GROUP_REFRESH": group_refresh})
+
+    def wait_for_the_idp(self, timeout=120):
+        """Waits until the IdP serves the realm's discovery document; skips the suite without an IdP."""
+        self._need_idp()
+        self.idp.wait(float(timeout))
+
+    def _need_idp(self):
+        if not self.idp:
+            from robot.libraries.BuiltIn import BuiltIn
+            BuiltIn().skip("no identity provider: set E2E_OIDC_ISSUER, or use run.sh web, which starts Keycloak")
+
+    def remove_from_idp_group(self, user, group):
+        self.idp.set_group(user, group, False)
+        self.removed.append((user, group))
+
+    def idp_offline_sessions(self, user, client_id):
+        """The number of the user's offline sessions (offline_access refresh tokens) for the client."""
+        return self.idp.offline_sessions(user, client_id)
+
     def stop_everything(self):
-        for c in self.contexts.values():
-            c.close()
-        self.contexts = {}
+        for s in self.sessions.values():
+            s["ctx"].close()
+        self.sessions = {}
+        for user, group in self.removed:
+            try:
+                self.idp.set_group(user, group, True)
+            except Exception as e:  # the IdP may be gone; run.sh starts a fresh one each run
+                print(f"can't put {user} back in {group}: {e}", file=sys.stderr)
+        self.removed = []
         if self.browser:
             self.browser.close()
         if self.pw:
@@ -294,38 +340,102 @@ class FleetWeb:
 
     # --- the browser
 
-    def sign_in_as(self, app, path="/", color_scheme="light"):
-        """Opens a browser session on instance `app` (its own cookies) through the dev sign-in, at path."""
+    def _open_session(self, name, app, color_scheme="light"):
+        """A new browser session `name` (its own cookies) on instance `app`, made current."""
         from playwright.sync_api import sync_playwright
         if not self.pw:
             self.pw = sync_playwright().start()
             self.browser = self.pw.chromium.launch()
-        if app in self.contexts:
-            self.contexts.pop(app).close()
+        if name in self.sessions:
+            self.sessions.pop(name)["ctx"].close()
         ctx = self.browser.new_context(viewport={"width": 1440, "height": 900}, color_scheme=color_scheme,
                                        accept_downloads=True)
         ctx.set_default_timeout(15000)
-        self.contexts[app] = ctx
-        self.page = ctx.new_page()
+        page = ctx.new_page()
+        navs = []
+        page.on("console", lambda m: m.type == "error" and self.errors.append(f"console: {m.text}"))
+        page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
+        page.on("requestfailed", lambda r: self.errors.append(f"request failed: {r.url} {r.failure}"))
+        # Every page request, redirects included (a redirect never commits a page).
+        page.on("request", lambda q: q.is_navigation_request() and q.frame == page.main_frame and navs.append(q.url))
+        self.sessions[name] = {"ctx": ctx, "page": page, "base": self.fleet.apps[app][2], "navs": navs}
+        self.switch_to_session(name)
+
+    def switch_to_session(self, name):
+        s = self.sessions[name]
+        self.page, self.base = s["page"], s["base"]
+
+    def sign_in_as(self, app, path="/", color_scheme="light"):
+        """Opens a browser session on instance `app` (its own cookies) through the dev sign-in, at path."""
         self.errors = []
-        self.page.on("console", lambda m: m.type == "error" and self.errors.append(f"console: {m.text}"))
-        self.page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
-        self.page.on("requestfailed", lambda r: self.errors.append(f"request failed: {r.url} {r.failure}"))
-        self.base = self.fleet.apps[app][2]
+        self._open_session(app, app, color_scheme)
         self.page.goto(f"{self.base}/login?next={urllib.request.quote(path, safe='')}")
         self.page.wait_for_load_state("load")
+
+    def sign_in_with_the_idp(self, session, app, path="/", user=None):
+        """Opens a browser session on instance `app` and signs in as `user` (default: the session's
+        name) on the IdP's login page.
+
+        It opens path signed out, so the app sends the browser to /login and on to the IdP; it fills
+        the credentials there and waits until the IdP sends it back to the app. Returns the URL of
+        the IdP's login page and the status of the app's page it lands on.
+        """
+        self._need_idp()
+        user = user or session
+        self._open_session(session, app)
+        self.page.goto(self.base + path)
+        self.page.locator("#username").wait_for()
+        login = self.page.url
+        if not login.startswith(self.idp.issuer + "/"):
+            raise AssertionError(f"expected the IdP's login page, got {login}")
+        self.page.fill("#username", user)
+        self.page.fill("#password", IdP.PASSWORD)
+        with self.page.expect_navigation(url=lambda u: u.startswith(self.base + "/")) as nav:
+            self.page.click("#kc-login")
+        self.page.wait_for_load_state("load")
+        return login, nav.value.status if nav.value else 0
+
+    def forget_navigations(self):
+        """Forgets the current session's page loads so far (see Visited The IdP)."""
+        self._session()["navs"].clear()
+
+    def visited_the_idp(self):
+        """Whether the current session's browser loaded an IdP page since Forget Navigations."""
+        return any(u.startswith(self.idp.issuer + "/") for u in self._session()["navs"])
+
+    def _session(self):
+        return self.sessions[self.current_session()]
+
+    def current_session(self):
+        return next(n for n, s in self.sessions.items() if s["page"] is self.page)
 
     def go_to(self, path):
         r = self.page.goto(self.base + path)
         self.page.wait_for_load_state("load")
-        return r.status if r else 0
+        return self._back_from_the_idp(r.status if r else 0)
 
     def reload_page(self):
         self.page.reload()
         self.page.wait_for_load_state("load")
+        self._back_from_the_idp(0)
+
+    def _back_from_the_idp(self, status):
+        """Waits out the IdP's single sign-on, whose page sends the browser back to the app by
+        itself, and returns the status of the app's page. A login form there is an error."""
+        if not (self.idp and self.page.url.startswith(self.idp.issuer + "/")):
+            return status
+        try:
+            self.page.wait_for_url(lambda u: u.startswith(self.base + "/") or not u.startswith(self.idp.issuer))
+        except Exception:
+            text = " ".join(self.page.inner_text("body").split())[:300]
+            raise AssertionError(f"the IdP kept the browser at {self.page.url}: {text}") from None
+        self.page.wait_for_load_state("load")
+        return self.page.evaluate("performance.getEntriesByType('navigation')[0].responseStatus")
 
     def current_path(self):
         """The current URL without the base: path and query."""
+        if not self.page.url.startswith(self.base + "/"):
+            raise AssertionError(f"not on the app ({self.base}): {self.page.url}")
         return self.page.url[len(self.base):]
 
     def get_text(self, selector):
@@ -406,6 +516,65 @@ class FleetWeb:
         out = Path(BuiltIn().get_variable_value("${OUTPUT DIR}")) / f"{name}.png"
         self.page.screenshot(path=str(out), full_page=True)
         logger.info(f'<img src="{out.name}" width="720">', html=True)
+
+
+class IdP:
+    """The test identity provider: a Keycloak realm (resources/keycloak/fleet-realm.json) and its admin API."""
+
+    PASSWORD = "e2e-password"
+    CLIENT_SECRET = "e2e-client-secret"
+
+    def __init__(self, issuer, admin_user, admin_password):
+        self.issuer = issuer.rstrip("/")
+        self.server, _, self.realm = self.issuer.rpartition("/realms/")
+        self.admin = (admin_user, admin_password)
+
+    @classmethod
+    def from_env(cls):
+        issuer = os.environ.get("E2E_OIDC_ISSUER")
+        if not issuer:
+            return None
+        return cls(issuer, os.environ.get("E2E_OIDC_ADMIN_USER", "admin"), os.environ.get("E2E_OIDC_ADMIN_PASSWORD", "admin"))
+
+    def wait(self, timeout):
+        deadline = time.time() + timeout
+        while True:
+            try:
+                if _get(self.issuer + "/.well-known/openid-configuration", 5)[0] == 200:
+                    return
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError(f"the identity provider at {self.issuer} isn't ready after {timeout:.0f} s")
+            time.sleep(1)
+
+    def _call(self, method, path, body=None):
+        form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli",
+                                       "username": self.admin[0], "password": self.admin[1]}).encode()
+        with urllib.request.urlopen(f"{self.server}/realms/master/protocol/openid-connect/token", form, timeout=10) as r:
+            token = json.load(r)["access_token"]
+        req = urllib.request.Request(f"{self.server}/admin/realms/{self.realm}{path}", method=method,
+                                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+                                     data=None if body is None else json.dumps(body).encode())
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = r.read()
+        return json.loads(data) if data else None
+
+    def _one(self, path, what):
+        found = self._call("GET", path)
+        if len(found) != 1:
+            raise AssertionError(f"IdP: want one {what}, found {len(found)}")
+        return found[0]["id"]
+
+    def set_group(self, user, group, member):
+        uid = self._one(f"/users?username={urllib.parse.quote(user)}&exact=true", f"user {user}")
+        gid = self._one(f"/groups?search={urllib.parse.quote(group)}&exact=true", f"group {group}")
+        self._call("PUT" if member else "DELETE", f"/users/{uid}/groups/{gid}")
+
+    def offline_sessions(self, user, client_id):
+        uid = self._one(f"/users?username={urllib.parse.quote(user)}&exact=true", f"user {user}")
+        cid = self._one(f"/clients?clientId={urllib.parse.quote(client_id)}", f"client {client_id}")
+        return len(self._call("GET", f"/users/{uid}/offline-sessions/{cid}"))
 
 
 async def _forward(listen_port, target_port):

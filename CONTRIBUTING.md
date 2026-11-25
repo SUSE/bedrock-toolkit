@@ -69,7 +69,7 @@ CI (`.github/workflows/ci.yml`) runs `go generate`, `go vet`, `golangci-lint` an
 `go test -race ./...` on pull requests and on `main`. Its `ci` job passes only if every other CI job
 passed; add a new job to its `needs`. It does not run the end-to-end tests. Run
 them by hand with `tests/e2e/run.sh`, as described in [tests/e2e/README.md](tests/e2e/README.md).
-Every suite except `cli` and `web` (the web app in a browser, on a fake S3) uses a real AWS account.
+Every suite except `cli` and `web` (the web app in a browser, on a fake S3 with a local Keycloak) uses a real AWS account.
 
 Dependabot (`.github/dependabot.yml`) opens PRs only for security updates, not routine version bumps.
 When CI passes on a Dependabot PR's latest commit and every update in it is a patch version,
