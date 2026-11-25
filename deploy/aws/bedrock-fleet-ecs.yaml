@@ -304,7 +304,7 @@ Resources:
                 Condition:
                   StringEquals: {iam:PassedToService: ecs-tasks.amazonaws.com}
               - Effect: Allow
-                Action: ec2:DescribeSubnets
+                Action: [ec2:DescribeSubnets, ec2:DescribeRouteTables]
                 Resource: "*"
 
   SetupFunction:
@@ -336,8 +336,9 @@ Resources:
 
           def run(p, context):
               subnets = p["Subnets"]
-              # Like Express Mode: a public IP in public subnets, to pull the image.
-              public = any(s.get("MapPublicIpOnLaunch") for s in ec2.describe_subnets(SubnetIds=subnets)["Subnets"])
+              # Like Express Mode: a public IP in public subnets (a default route to an internet
+              # gateway), to pull the image. Private subnets need a NAT gateway or VPC endpoints.
+              public = any(is_public(s) for s in ec2.describe_subnets(SubnetIds=subnets)["Subnets"])
               out = ecs.run_task(cluster=p["Cluster"], taskDefinition=p["TaskDefinition"], launchType="FARGATE", count=1,
                                  networkConfiguration={"awsvpcConfiguration": {"subnets": subnets, "securityGroups": [p["SecurityGroup"]],
                                                                                "assignPublicIp": "ENABLED" if public else "DISABLED"}})
@@ -354,6 +355,16 @@ Resources:
               code = task["containers"][0].get("exitCode")
               if code != 0:
                   raise Exception("db setup-iam failed (exit code %s, %s): see the log group %s" % (code, task.get("stoppedReason", ""), p["LogGroup"]))
+
+          def is_public(subnet):
+              if subnet.get("MapPublicIpOnLaunch"):
+                  return True
+              tables = ec2.describe_route_tables(Filters=[{"Name": "association.subnet-id", "Values": [subnet["SubnetId"]]}])["RouteTables"]
+              if not tables:
+                  tables = ec2.describe_route_tables(Filters=[{"Name": "vpc-id", "Values": [subnet["VpcId"]]},
+                                                              {"Name": "association.main", "Values": ["true"]}])["RouteTables"]
+              return any(r.get("DestinationCidrBlock") == "0.0.0.0/0" and r.get("GatewayId", "").startswith("igw-")
+                         for t in tables for r in t["Routes"])
 
   DatabaseSetup:
     Type: Custom::BedrockFleetDatabaseSetup
