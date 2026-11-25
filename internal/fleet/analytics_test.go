@@ -123,6 +123,10 @@ func TestSummarizeFleet(t *testing.T) {
 	if !StatsOf(reports[1], nil, nil, "2026-05", "", Pick{}, now).Stale {
 		t.Fatal("q is stale")
 	}
+	// A setup without a usage file for the compare month compares with nothing spent.
+	if st := StatsOf(reports[0], cur[Key("111122223333", "p")], nil, "2026-05", "2026-04", Pick{}, now); st.CompareUSD == nil || *st.CompareUSD != 0 {
+		t.Fatalf("no compare file: %+v", st)
+	}
 }
 
 func TestRankModels(t *testing.T) {

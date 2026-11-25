@@ -159,6 +159,9 @@ func UsageByDay(us map[string]*usage.FleetUsage, month string, pick Pick, now ti
 	by := map[string]*DayUsage{}
 	var oldest time.Time
 	for _, u := range us {
+		if u == nil {
+			continue
+		}
 		if t, err := time.Parse(time.RFC3339, u.AsOf); err == nil && (oldest.IsZero() || t.Before(oldest)) {
 			oldest = t
 		}
