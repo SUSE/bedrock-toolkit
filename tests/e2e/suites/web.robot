@@ -1,0 +1,223 @@
+*** Settings ***
+Documentation       The web app in a browser, with no AWS: bedrock-fleet serve reads a fake S3 bucket
+...                 (moto) seeded with a year of reports, usage and groups, and stores it in SQLite. The
+...                 dev sign-in stands in for the identity provider, so a global admin and a group admin
+...                 are two app instances with different IdP groups. Headless Chromium (Playwright)
+...                 loads the pages; every test fails on a console error, such as a CSP violation.
+...                 The numbers themselves are covered by the Go unit tests.
+Library             ../lib/FleetWeb.py
+Library             String
+Library             Collections
+Suite Setup         Start The Fleet
+Suite Teardown      Stop Everything
+Test Teardown       No Browser Errors
+Test Tags           web
+
+
+*** Variables ***
+${GLOBAL_GROUP}     fleet-admins
+${GROUP_IDP}        fleet-platform
+
+
+*** Test Cases ***
+Signed Out Requests Go To The Sign-In
+    [Documentation]    Pages redirect to the sign-in and keep where they were going; the health checks are open.
+    ${status}    ${location}=    Get Without Session    /users?month=2026-01
+    Should Be Equal As Integers    ${status}    302
+    Should Be Equal    ${location}    /login?next=%2Fusers%3Fmonth%3D2026-01
+    ${status}    ${location}=    Get Without Session    /readyz
+    Should Be Equal As Integers    ${status}    200
+    ${status}    ${location}=    Get Without Session    /api/dashboard
+    Should Be Equal As Integers    ${status}    401
+
+The Dashboard Shows Cards And Charts
+    Sign In As    global
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /
+    ${h1}=    Get Text    h1
+    Should Be Equal    ${h1}    Fleet overview
+    ${scope}=    Get Text    .pill.scope
+    Should Be Equal    ${scope}    Global admin · all setups
+    ${kpis}=    Count Elements    .card.kpi
+    Should Be Equal As Integers    ${kpis}    5
+    ${spend}=    Get Text    .card.kpi >> nth=0 >> .val
+    Should Match Regexp    ${spend}    ^\\$[0-9,]+$
+    ${charts}=    Charts Should Render
+    Should Be Equal As Integers    ${charts}    3
+    IF    ${{ datetime.datetime.now(datetime.timezone.utc).day > 1 }}
+        # The forecast needs a complete day of the month.
+        ${spend_chart}=    Get Text    [data-chart="spend"] .plot
+        Should Match Regexp    ${spend_chart}    forecast \\$[0-9,]+
+    END
+    ${rows}=    Count Elements    table#setups tbody tr
+    Should Be Equal As Integers    ${rows}    4    the four installed setups; the removed two are hidden
+    Page Should Contain    platform
+    ${admin}=    Count Elements    aside nav a[href="/access"]
+    Should Be Equal As Integers    ${admin}    1
+    Take Screenshot    dashboard
+
+Months Compare On The Dashboard
+    [Documentation]    Comparing with two earlier months adds a series per month to the spend chart and
+    ...    keeps the choice in the URL.
+    Sign In As    global
+    @{months}=    Option Values    select[name="month"]
+    ${prev}=    Set Variable    ${months}[1]
+    ${prev2}=    Set Variable    ${months}[2]
+    Select And Wait For Navigation    select[name="compare"] >> nth=0    ${prev}
+    ${path}=    Current Path
+    Should Contain    ${path}    compare=${prev}
+    Select And Wait For Navigation    select[name="compare"] >> nth=1    ${prev2}
+    ${path}=    Current Path
+    Should Contain    ${path}    compare=${prev}
+    Should Contain    ${path}    compare=${prev2}
+    ${delta}=    Get Text    .card.kpi >> nth=0 >> .delta
+    Should Contain    ${delta}    vs
+    Charts Should Render
+    ${series}=    Count Elements    [data-chart="spend"] .fallback thead th.num
+    Should Be Equal As Integers    ${series}    3    this month and the two compared
+    ${regions}=    Get Text    .grid.c3 .card >> nth=0 >> .hint
+    Should Contain    ${regions}    vs
+
+Filters Stay In The URL
+    Sign In As    global
+    Select And Wait For Navigation    select[name="call_region"]    us-east-1
+    ${path}=    Current Path
+    Should Contain    ${path}    call_region=us-east-1
+    ${picked}=    Run JavaScript    document.querySelector('select[name="call_region"]').value
+    Should Be Equal    ${picked}    us-east-1
+    Go To    /users
+    Fill    input[name="account"]    444455556666
+    Click And Wait For Navigation    form.filters button[type="submit"]
+    ${path}=    Current Path
+    Should Contain    ${path}    account=444455556666
+    ${value}=    Get Attribute    input[name="account"]    value
+    Should Be Equal    ${value}    444455556666
+    @{emails}=    Get Texts    table#t0 tbody tr td:first-child
+    Should Not Be Empty    ${emails}
+    FOR    ${email}    IN    @{emails}
+        Should Start With    ${email}    eu
+    END
+
+A Setup Has Its Own Page
+    Sign In As    global
+    Click And Wait For Navigation    table#setups a[href^="/setups/111122223333/dev"]
+    ${path}=    Current Path
+    Should Start With    ${path}    /setups/111122223333/dev
+    ${h1}=    Get Text    h1
+    Should Start With    ${h1}    dev
+    ${charts}=    Charts Should Render
+    Should Be Equal As Integers    ${charts}    1
+    Page Should Contain    us-west-2
+    Take Screenshot    setup
+
+The Regions And Models Pages
+    Sign In As    global    /regions
+    ${sub}=    Get Text    .titlebar .sub
+    Should Contain    ${sub}    Called from region
+    ${table}=    Get Text    table#t0
+    Should Contain    ${table}    us-east-1
+    Should Contain    ${table}    eu-central-1
+    Go To    /models
+    ${table}=    Get Text    table#t0
+    Should Contain    ${table}    claude-sonnet-4-5
+    ${current}=    Get Attribute    aside nav a[aria-current="page"]    href
+    Should Be Equal    ${current}    /models
+
+All Setups Shows The Removed Ones
+    Sign In As    global    /setups
+    ${notes}=    Get Text    ul.notes
+    Should Contain    ${notes}    2 uninstalled or moved setups from earlier months are hidden
+    ${table}=    Get Text    table#t0
+    Should Not Contain    ${table}    euold
+    Click    input[name="all"]
+    Click And Wait For Navigation    form.filters button[type="submit"]
+    ${path}=    Current Path
+    Should Contain    ${path}    all=1
+    ${table}=    Get Text    table#t0
+    Should Contain    ${table}    euold
+    Should Contain    ${table}    apacold
+
+CSV Export Follows The Filters
+    Sign In As    global    /setups?account=111122223333
+    ${csv}    ${name}=    Download    form.filters a[download]
+    Should End With    ${name}    .csv
+    @{lines}=    Split To Lines    ${csv}
+    Length Should Be    ${lines}    3    a header and the account's two setups
+    Should Contain    ${lines}[1]    111122223333
+    Should Contain    ${lines}[2]    111122223333
+    Go To    /
+    ${csv}    ${name}=    Download    .titlebar a[download]
+    @{lines}=    Split To Lines    ${csv}
+    Length Should Be    ${lines}    5    a header and the four installed setups
+
+The Theme Toggle Remembers Dark
+    Sign In As    global
+    ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
+    Should Be Equal    ${theme}    ${None}
+    Click    \#theme
+    ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
+    Should Be Equal    ${theme}    dark
+    Reload Page
+    ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
+    Should Be Equal    ${theme}    dark
+    ${bg}=    Run JavaScript    getComputedStyle(document.body).backgroundColor
+    ${light}=    Evaluate    ['rgb(255, 255, 255)']
+    Should Not Contain    ${light}    ${bg}
+    Charts Should Render
+    Take Screenshot    dashboard-dark
+
+A Group Admin Sees Only Their Group
+    Sign In As    group
+    ${scope}=    Get Text    .pill.scope
+    Should Be Equal    ${scope}    Group admin · platform-team
+    ${admin}=    Count Elements    aside nav a[href="/access"], aside nav a[href="/audit"]
+    Should Be Equal As Integers    ${admin}    0
+    @{accounts}=    Get Texts    table#setups tbody tr td:nth-child(2)
+    Length Should Be    ${accounts}    2
+    FOR    ${acc}    IN    @{accounts}
+        Should Contain    ${acc}    111122223333
+    END
+    Charts Should Render
+    Take Screenshot    group-dashboard
+    ${status}=    Go To    /setups?account=444455556666
+    Should Be Equal As Integers    ${status}    400    another group's account is refused, not shown empty
+    ${err}=    Get Text    .notice.error
+    Should Contain    ${err}    444455556666
+    ${status}=    Go To    /setups/444455556666/eu
+    Should Be Equal As Integers    ${status}    404
+    ${status}=    Go To    /access
+    Should Be Equal As Integers    ${status}    403
+    ${status}=    Go To    /audit
+    Should Be Equal As Integers    ${status}    403
+    No Browser Errors Except Status Pages
+
+Sign Out Ends The Session
+    [Documentation]    Sign out (a CSRF-checked POST) drops the session cookie. With the dev sign-in,
+    ...    the next page signs in again at once; with an identity provider it would ask.
+    Sign In As    global
+    @{cookies}=    Cookie Names
+    Should Not Be Empty    ${cookies}
+    Click And Wait For Navigation    form[action="/logout"] button
+    ${path}=    Current Path
+    Should Start With    ${path}    /signed-out
+    ${h1}=    Get Text    h1
+    Should Be Equal    ${h1}    Signed out
+    @{after}=    Cookie Names
+    FOR    ${c}    IN    @{cookies}
+        Should Not Contain    ${after}    ${c}
+    END
+
+
+*** Keywords ***
+Start The Fleet
+    ${n}=    Start Fake Fleet
+    Log    seeded ${n} objects
+    Start Web App    global    ${GLOBAL_GROUP}
+    Start Web App    group    ${GROUP_IDP}
+
+No Browser Errors Except Status Pages
+    [Documentation]    The 400, 403 and 404 pages log the failed load as a console error; nothing else may.
+    ${errors}=    Pop Browser Errors
+    FOR    ${e}    IN    @{errors}
+        Should Match Regexp    ${e}    status of 40[034]
+    END

@@ -82,6 +82,9 @@ go run ./cmd/bedrock-fleet
 Open <http://localhost:8080>. With `BEDROCK_FLEET_DEV_IDP_GROUPS=fleet-team-a` instead you see what
 `team-a`'s admins see.
 
+To look around without AWS, `tests/e2e/run.sh web-preview` serves a year of sample data from a fake
+bucket: a global admin on <http://127.0.0.1:8088> and a group admin on <http://localhost:8089>.
+
 ### With Docker
 
 ```bash

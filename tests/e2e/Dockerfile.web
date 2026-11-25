@@ -1,0 +1,13 @@
+# The web suite's image: Playwright's image, with its browsers and their system libraries, plus
+# Robot Framework, boto3 and moto (a fake S3). Built and run by run.sh web. Needs no AWS.
+FROM mcr.microsoft.com/playwright/python:v1.65.2-noble
+
+COPY requirements-web.txt /tmp/requirements-web.txt
+RUN pip install --no-cache-dir --break-system-packages -r /tmp/requirements-web.txt \
+    && python3 -c "import robot, moto, playwright; print('robot', robot.__version__, 'moto', moto.__version__)"
+
+RUN mkdir -p -m 1777 /home/e2e
+ENV HOME=/home/e2e \
+    E2E_IN_CONTAINER=1 \
+    PYTHONDONTWRITEBYTECODE=1
+WORKDIR /work/tests/e2e

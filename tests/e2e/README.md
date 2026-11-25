@@ -1,7 +1,8 @@
 # End-to-end tests
 
 Robot Framework suites that run the real `bedrock-admin` and `bedrock` binaries (built for Linux)
-against a real AWS account, in a container. They cover only what needs real binaries and real
+against a real AWS account, in a container, and the `bedrock-fleet` web app in a browser against a
+fake S3. They cover only what needs real binaries and real
 AWS. Config validation, flags, the `plan` diff, the Parquet reader and report formatting are
 covered by the Go unit tests (`go test ./...`).
 
@@ -13,6 +14,7 @@ behavior, and `user-access` and `billing` before a release.
 - [Running](#running)
 - [Suites](#suites)
 - [Safety](#safety)
+- [`web-preview`](#web-preview)
 - [`billing`: phased](#billing-phased)
 
 ## Running
@@ -23,10 +25,12 @@ You need Docker (or `E2E_RUNTIME=podman`). Go is optional: without it, the CLIs 
 ```bash
 cd tests/e2e
 ./run.sh cli                 # no AWS: smoke test of the built binaries
+./run.sh web                 # no AWS: the web app in headless Chromium, on a fake S3
+./run.sh web-preview         # no AWS: the same app and data to click through (below)
 cp config/example.py config/$USER.py   # then fill it in
 bedrock-admin login --profile <ADMIN_PROFILE>
 ./run.sh account             # or users, user-access, iam-user, usage
-./run.sh fast                # every suite but billing and web-search
+./run.sh fast                # every AWS suite but billing and web-search
 ./run.sh web-search          # opt-in: REGION us-east-1, eu-west-1 or ap-northeast-1
 ./run.sh users --test "Pause*"     # any robot option works after the suite
 ./run.sh shell               # a shell in the container
@@ -36,7 +40,7 @@ Reports go to `results/<suite>-<UTC time>/report.html`, and `results/latest` poi
 `~/.aws` is mounted, so the container shares your SSO sign-in. The user CLI writes to a copy of your AWS config in the run's
 directory, never to `~/.aws/config`.
 
-Every suite except `cli` applies its own setup, with id `e2e<run id>` (6 hex digits), next to any
+Every suite except `cli` and `web` applies its own setup, with id `e2e<run id>` (6 hex digits), next to any
 other setup in the account: its own deny policy, budget actions role, monthly Lambda and schedule,
 cost export and bucket `bedrock-cur-<account>-<id>`, and personal roles `bedrock-user-<id>-<name>`.
 At the end it removes its users and uninstalls the setup with `--delete-data`. `KEEP_SETUP = True`
@@ -53,6 +57,7 @@ leaves it in place to look at after a failure. A run stops at its start when app
 | `iam-user` | admin | A user with an IAM user's access key instead of SSO: apply tags the IAM user `owner`, `product` and `bedrock-admin:id`, attaches the Step 1.9 policy and adds it to the pause action; `bedrock setup --source-profile` reads the email from the tag and writes a working profile; direct calls with the key denied, even when the key has its own Bedrock Allow (`AmazonBedrockFullAccess`); a pause denies the key and the personal role, despite that Allow, and unpause lifts it; removing `iam_user` releases the IAM user. The run creates and deletes its own IAM user. |
 | `usage` | admin | `usage` on fixture cost export files and a snapshot uploaded to the setup's bucket: totals, tracked and untracked spend, a past month from its snapshot, `--months`, and one person. The Lambda's daily run writes each user's usage file from the fixture, a personal role reads its own file but not another's and gets "not found" for its own missing file, and offboarding deletes the user's files. |
 | `web-search` | admin; SSO optional | Opt-in. Turning `web_search` on creates the setup's gateway `bedrock-web-search-<id>` and its role, and gives a personal role the gateway rights; the role can search, the pause denies it and unpause restores it. With SSO: `bedrock doctor`'s web search check, and the MCP server `bedrock claude` prints, run through `uvx mcp-proxy-for-aws`, and for a profile in another region, the same gateway with its region. Turning it off removes the rights, the gateway and its role. Needs REGION `us-east-1`, `eu-west-1` or `ap-northeast-1`; a run costs a few cents. |
+| `web` | nothing | The web app in headless Chromium (Playwright), in its own image (`Dockerfile.web`). `bedrock-fleet serve` reads a moto S3 bucket seeded with a year of reports, usage (regions, models) and three groups (`lib/FleetWeb.py`), stores it in SQLite and signs in with the dev sign-in; a global admin and a `platform-team` group admin are two instances. Signed-out requests redirect to the sign-in; the dashboard's cards and charts; comparing two months; filters kept in the URL; a setup's page; the regions and models pages; All setups showing removed setups; CSV export following the filters; the dark theme remembered; the group admin seeing only their group's setups, another account refused and no Access or Sign-ins; sign out dropping the session. Every test fails on a browser console error, so a CSP violation or a chart error fails it. Screenshots are in the report. |
 | `billing` | admin | Everything that waits for AWS billing, in phases (below), and the "called from region" of cross-region inference in the cost export. |
 
 ## Safety
@@ -64,8 +69,20 @@ leaves it in place to look at after a failure. A run stops at its start when app
 - Org-level settings are shared: the cost allocation tag activation and the `bedrock-admin block` permission set
   policies. The suites only read them.
 - Use a dedicated test account anyway if you can.
-- Every suite except `cli` creates real AWS resources, and `user-access`, `iam-user` and `billing` make paid
+- Every suite except `cli` and `web` creates real AWS resources, and `user-access`, `iam-user` and `billing` make paid
   model calls. A full `billing` run costs about $4.
+
+## `web-preview`
+
+`./run.sh web-preview` starts the `web` suite's fake bucket and two app instances in the web image
+and keeps them running until Ctrl-C:
+
+- global admin: <http://127.0.0.1:8088/>
+- group admin of `platform-team`: <http://localhost:8089/>
+
+The two use different host names so their session cookies don't mix in one browser: switch role by
+switching tab. The dev sign-in signs you in at once, so Sign out only shows the signed-out page.
+The ports are published on the host's loopback only.
 
 ## `billing`: phased
 

@@ -1,0 +1,6 @@
+# The web suite's image (Dockerfile.web). playwright must match the base image's browsers.
+playwright==1.65.2
+robotframework>=7.0
+boto3>=1.40
+# The fake S3 the web app reads.
+moto[s3,server]>=5.1
