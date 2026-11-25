@@ -505,7 +505,7 @@ func (a *Auth) refreshGroups(ctx context.Context, p *Principal) ([]string, strin
 	if err != nil {
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) && (re.ErrorCode == "invalid_grant" || re.Response != nil && re.Response.StatusCode < 500 && re.Response.StatusCode != http.StatusTooManyRequests) {
-			return nil, "", ErrSignIn
+			return nil, "", fmt.Errorf("%w: the IdP refused the refresh token: %w", ErrSignIn, err)
 		}
 		return nil, "", err
 	}
@@ -513,8 +513,11 @@ func (a *Auth) refreshGroups(ctx context.Context, p *Principal) ([]string, strin
 	found := false
 	if raw, _ := tok.Extra("id_token").(string); raw != "" {
 		idt, err := prov.Verifier(&oidc.Config{ClientID: a.cfg.ClientID}).Verify(ctx, raw)
-		if err != nil || idt.Subject != p.Subject {
-			return nil, "", ErrSignIn
+		if err != nil {
+			return nil, "", fmt.Errorf("%w: the refreshed ID token: %w", ErrSignIn, err)
+		}
+		if idt.Subject != p.Subject {
+			return nil, "", fmt.Errorf("%w: the refreshed ID token is for another subject", ErrSignIn)
 		}
 		var all map[string]any
 		if idt.Claims(&all) == nil {
@@ -528,11 +531,12 @@ func (a *Auth) refreshGroups(ctx context.Context, p *Principal) ([]string, strin
 		}
 		var all map[string]any
 		if ui.Subject != p.Subject || ui.Claims(&all) != nil {
-			return nil, "", ErrSignIn
+			return nil, "", fmt.Errorf("%w: the userinfo is for another subject or unreadable", ErrSignIn)
 		}
 		if groups, found = groupsClaim(all, a.cfg.GroupsClaim); !found {
-			// Without the claim, only a new sign-in can tell the groups.
-			return nil, "", ErrSignIn
+			// Some IdPs leave out an empty claim, others send it only at sign-in: only a new
+			// sign-in can tell, and it denies access when the claim is missing there too.
+			return nil, "", fmt.Errorf("%w: no %q claim in the ID token or userinfo", ErrSignIn, a.cfg.GroupsClaim)
 		}
 	}
 	rt := ""
@@ -572,8 +576,29 @@ func Remote(r *http.Request) string {
 }
 
 func (a *Auth) oauth(p *oidc.Provider) *oauth2.Config {
-	return &oauth2.Config{ClientID: a.cfg.ClientID, ClientSecret: a.cfg.ClientSecret, Endpoint: p.Endpoint(),
+	ep := p.Endpoint()
+	ep.AuthStyle = a.authStyle(p)
+	return &oauth2.Config{ClientID: a.cfg.ClientID, ClientSecret: a.cfg.ClientSecret, Endpoint: ep,
 		RedirectURL: a.origin + "/callback", Scopes: a.cfg.Scopes}
+}
+
+// authStyle is how the client authenticates at the token endpoint, from the IdP's discovery
+// document. Left to auto-detect, oauth2 sends a failed request again the other way, which uses an
+// authorization code or a rotating refresh token twice: the IdP then rejects the second and hides
+// why it refused the first, and may revoke what the code gave (RFC 6749, section 4.1.2).
+func (a *Auth) authStyle(p *oidc.Provider) oauth2.AuthStyle {
+	if a.cfg.ClientSecret == "" {
+		return oauth2.AuthStyleInParams
+	}
+	var d struct {
+		Methods []string `json:"token_endpoint_auth_methods_supported"`
+	}
+	_ = p.Claims(&d)
+	// client_secret_basic is the default when the IdP doesn't say (OpenID Connect Discovery 1.0).
+	if len(d.Methods) > 0 && !slices.Contains(d.Methods, "client_secret_basic") && slices.Contains(d.Methods, "client_secret_post") {
+		return oauth2.AuthStyleInParams
+	}
+	return oauth2.AuthStyleInHeader
 }
 
 // oidcProvider discovers the IdP on first use, and again after a failure, so the app starts while

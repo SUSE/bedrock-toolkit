@@ -40,6 +40,12 @@ type idp struct {
 	down bool
 	// refreshes counts the refresh grants.
 	refreshes int
+	// methods are the token endpoint's client authentication methods it announces.
+	methods []string
+	// refuseCode makes the code grant fail; tokenCalls records each token request's client
+	// authentication ("basic" or "post") and grant type.
+	refuseCode bool
+	tokenCalls []string
 }
 
 func newIdP(t *testing.T) *idp {
@@ -54,8 +60,12 @@ func newIdP(t *testing.T) *idp {
 	t.Cleanup(p.srv.Close)
 	iss := p.srv.URL
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": iss, "authorization_endpoint": iss + "/authorize",
-			"token_endpoint": iss + "/token", "jwks_uri": iss + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"}})
+		d := map[string]any{"issuer": iss, "authorization_endpoint": iss + "/authorize",
+			"token_endpoint": iss + "/token", "jwks_uri": iss + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"}}
+		if p.methods != nil {
+			d["token_endpoint_auth_methods_supported"] = p.methods
+		}
+		_ = json.NewEncoder(w).Encode(d)
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
@@ -72,6 +82,11 @@ func newIdP(t *testing.T) *idp {
 		_ = r.ParseForm()
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		how := "post"
+		if _, _, ok := r.BasicAuth(); ok {
+			how = "basic"
+		}
+		p.tokenCalls = append(p.tokenCalls, how+" "+r.PostForm.Get("grant_type"))
 		invalid := func() {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
@@ -92,6 +107,11 @@ func newIdP(t *testing.T) *idp {
 		} else {
 			q, ok := p.codes[r.PostForm.Get("code")]
 			delete(p.codes, r.PostForm.Get("code"))
+			if p.refuseCode {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"not_allowed"}`))
+				return
+			}
 			sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 			if !ok || q.Get("code_challenge_method") != "S256" || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") {
 				invalid()
@@ -259,6 +279,39 @@ func TestOIDCSignInAndOut(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
 		t.Fatalf("after logout: %s %s", resp.Status, resp.Header.Get("Location"))
+	}
+}
+
+func TestOIDCClientAuthStyle(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		methods []string
+		secret  string
+		refuse  bool
+		want    []string
+	}{
+		{name: "default basic", secret: "s", want: []string{"basic authorization_code"}},
+		{name: "post only", methods: []string{"client_secret_post", "private_key_jwt"}, secret: "s", want: []string{"post authorization_code"}},
+		{name: "both", methods: []string{"client_secret_post", "client_secret_basic"}, secret: "s", want: []string{"basic authorization_code"}},
+		{name: "public client", want: []string{"post authorization_code"}},
+		// A refused code isn't sent again the other way: the IdP's own error is what the admin sees.
+		{name: "refused once", secret: "s", refuse: true, want: []string{"basic authorization_code"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newIdP(t)
+			p.methods, p.refuseCode = tc.methods, tc.refuse
+			p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
+			ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", ClientSecret: tc.secret})
+			who, resp := me(t, client(t), ap.srv.URL+"/")
+			if (who != nil) == tc.refuse {
+				t.Fatalf("signed in: %v, %s", who != nil, resp.Status)
+			}
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if !slices.Equal(p.tokenCalls, tc.want) {
+				t.Fatalf("token requests %q, want %q", p.tokenCalls, tc.want)
+			}
+		})
 	}
 }
 

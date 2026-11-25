@@ -283,7 +283,9 @@ Changes in the IdP (someone added to or removed from an IdP group) take effect w
 `BEDROCK_FLEET_GROUP_REFRESH`, without signing out. The app checks the groups with the IdP's
 refresh token when the IdP gives one: most need the `offline_access` scope for that (add it to
 `BEDROCK_FLEET_OIDC_SCOPES` and allow the refresh token grant for the client). Without a refresh
-token the app sends the browser back through the IdP, which is usually silent.
+token the app sends the browser back through the IdP, which is usually silent. If a refresh
+brings back no groups claim (some IdPs leave out an empty one), the app also sends the browser
+back through the IdP, and a sign-in without the claim is refused.
 
 ## Pages
 
@@ -355,7 +357,12 @@ Health, for load balancers and monitoring, without signing in:
   `BEDROCK_FLEET_GROUP_REFRESH`; losing them all ends the session.
 - Every page and CSV is filtered on the server by the caller's groups, checked again on each
   request against the current groups.
-- Sign-out needs a CSRF token; there's nothing else to change.
+- Sign-out needs a CSRF token; there's nothing else to change. It ends the app's session only, not
+  the IdP's: while the IdP's session lasts, signing in again needs no password. Sign out of the
+  IdP too on a shared computer.
+- The client authenticates to the token endpoint with `client_secret_basic`, or
+  `client_secret_post` when the IdP's discovery lists only that, and sends each code or refresh
+  token once: it doesn't retry the other way, which some IdPs treat as a replayed code.
 - Pages send a strict Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no inline
   script or style, no other origin), `X-Frame-Options: DENY` and HSTS over https. The charts use
   [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0), built into the binary and
