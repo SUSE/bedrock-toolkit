@@ -21,7 +21,7 @@ is in the [README](README.md).
 | `deploy/` | The fleet web app's container image (`docker/`), Helm chart (`helm/bedrock-fleet/`) and ECS Express Mode stack (`aws/`) |
 | `tests/e2e/` | Robot Framework suites that run the real binaries against a real AWS account, by hand. See [tests/e2e/README.md](tests/e2e/README.md). |
 | `tests/fixtures/` | Synthetic cost export Parquet files and a snapshot, used by the unit tests and the `usage` suite |
-| `.github/workflows/` | `ci.yml` (vet, lint, unit tests, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
+| `.github/workflows/` | `ci.yml` (vet, lint, unit tests, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag), `image.yml` (the web app's image to GHCR on `main` and `v*` tags) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
 | `.github/scripts/` | `check-commits.sh` (the commit check, also run by hand before a push) and `pr-triage.sh` (the failed-checks comment) |
 | `.github/dependabot.yml` | Security updates only, for Go modules, Actions and the e2e image |
 
@@ -105,7 +105,10 @@ check workflow there.
 
 To release, push a `v*` tag. `.github/workflows/release.yml` runs GoReleaser
 (`.goreleaser.yaml`), which builds both CLIs and attaches the archives and checksums to the GitHub
-release.
+release, and `.github/workflows/image.yml` pushes the web app's image to
+`ghcr.io/suse/bedrock-toolkit/bedrock-fleet` with the same tag. After the first push, a maintainer
+makes the package public once (the package's settings, Change visibility); GHCR creates it
+private.
 
 > Account IDs, names, emails, bucket names and resource IDs in this repository are placeholders
 > (for example account `111122223333` and `achen@example.com`). Replace them with your own values.

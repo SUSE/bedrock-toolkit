@@ -14,7 +14,8 @@ build: generate
 
 # The fleet web app's container image (deploy/docker/Dockerfile).
 image:
-	docker build -f deploy/docker/Dockerfile --build-arg VERSION=$$(git describe --tags --always --dirty) -t bedrock-fleet .
+	docker build -f deploy/docker/Dockerfile --build-arg VERSION=$$(git describe --tags --always --dirty) \
+		--build-arg BUILDPLATFORM=$$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}') -t bedrock-fleet .
 
 test: generate
 	go test ./...
