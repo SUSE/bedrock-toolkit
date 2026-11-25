@@ -142,7 +142,8 @@ func findReportBuckets(ctx context.Context, c *awsx.Clients) ([]reportBucket, er
 		}(b)
 	}
 	wg.Wait()
-	if first != nil {
+	// Another bucket that can't be read (a network error, say) doesn't hide the tagged one.
+	if first != nil && len(found) == 0 {
 		return nil, first
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].Name < found[j].Name })
