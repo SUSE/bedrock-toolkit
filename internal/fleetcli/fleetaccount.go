@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"cmp"
@@ -29,9 +29,9 @@ is for an admin of several accounts or setups. An account can have several setup
 
 The central admin (the profile of the report bucket's account) manages them:
 
-  bedrock-admin fleet account set <target>      map IdP groups to the account or setup, or change them
-  bedrock-admin fleet account list              the bucket's account admins
-  bedrock-admin fleet account remove <target>   stop the account's (or setup's) admins seeing it
+  bedrock-fleet account set <target>      map IdP groups to the account or setup, or change them
+  bedrock-fleet account list              the bucket's account admins
+  bedrock-fleet account remove <target>   stop the account's (or setup's) admins seeing it
 
 The mapping is one file per account in the bucket, _accounts/<account-id>.json, that the web app
 reads. It has no access point: in the CLI, an account's admin runs bedrock-admin usage in the
@@ -93,7 +93,7 @@ func editAccount(old *fleet.AccountAdmin, account, id string, name *string, add,
 		if old == nil {
 			return want, fmt.Errorf("pass --idp-group: %s has no admins yet", target)
 		}
-		return want, fmt.Errorf("that leaves account %s without IdP groups: remove it with bedrock-admin fleet account remove %s", account, account)
+		return want, fmt.Errorf("that leaves account %s without IdP groups: remove it with bedrock-fleet account remove %s", account, account)
 	}
 	return want, want.Check()
 }
@@ -205,9 +205,9 @@ account ID (--name "" removes it; the web app's account_names setting wins over 
 It writes _accounts/<account-id>.json to the report bucket; the web app picks it up at its next
 sync, and people already signed in at their next group check. It asks before changing anything
 unless --yes is given; --dry-run only shows what it would do.`,
-		Example: `  bedrock-admin fleet account set 111122223333 --idp-group bedrock-team-a-admins --name team-a
-  bedrock-admin fleet account set 111122223333/dev --idp-group bedrock-dev-team
-  bedrock-admin fleet account set 111122223333 --remove-idp-group bedrock-old-admins`,
+		Example: `  bedrock-fleet account set 111122223333 --idp-group bedrock-team-a-admins --name team-a
+  bedrock-fleet account set 111122223333/dev --idp-group bedrock-dev-team
+  bedrock-fleet account set 111122223333 --remove-idp-group bedrock-old-admins`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -265,8 +265,8 @@ or per setup, see it in the web app any more (from its next sync; signed-in peop
 group check). With <account-id>/<id>, it removes only that setup's own admins. The setups and
 reports stay. It asks before changing anything unless --yes is given; --dry-run only shows what it
 would do.`,
-		Example: `  bedrock-admin fleet account remove 111122223333/dev
-  bedrock-admin fleet account remove 111122223333`,
+		Example: `  bedrock-fleet account remove 111122223333/dev
+  bedrock-fleet account remove 111122223333`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -330,7 +330,7 @@ groups that see the whole account, and those that see one setup (as <id>: <group
 				return a.writeJSON(FleetAccountsJSON{Accounts: nonNil(accounts), Problems: problems})
 			}
 			if len(accounts) == 0 {
-				a.printf("No account admins in s3://%s: add them with bedrock-admin fleet account set.\n", rb.Name)
+				a.Printf("No account admins in s3://%s: add them with bedrock-fleet account set.\n", rb.Name)
 				return nil
 			}
 			writeTabs(a, []string{"ACCOUNT", "NAME", "IDP GROUPS", "SETUPS"}, accountRows(accounts))

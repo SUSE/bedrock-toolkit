@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"context"
@@ -49,7 +49,7 @@ func (a *App) fleetSource(ctx context.Context, c *awsx.Clients, bucket, region, 
 		if !owner {
 			return a.savedGroupSource(ctx, c, group)
 		}
-		a.info("Using report bucket %s in %s.\n", rb.Name, rb.Region)
+		a.Info("Using report bucket %s in %s.\n", rb.Name, rb.Region)
 		return groupScope(ctx, &fleetSource{S3: c.S3In(rb.Region), Bucket: rb.Name, Scope: fleet.All}, group)
 	}
 	got, exists, err := c.BucketRegion(ctx, bucket)
@@ -74,11 +74,11 @@ func (a *App) fleetSource(ctx context.Context, c *awsx.Clients, bucket, region, 
 	case !awsx.IsAccessDenied(err):
 		return nil, fmt.Errorf("listing s3://%s: %w", bucket, err)
 	case group != "":
-		return nil, fmt.Errorf("may not read the groups of bucket %s: a group's admin runs bedrock-admin fleet group use <access point ARN>, then fleet report --group %s without --bucket", bucket, group)
+		return nil, fmt.Errorf("may not read the groups of bucket %s: a group's admin runs bedrock-fleet group use <access point ARN>, then fleet report --group %s without --bucket", bucket, group)
 	}
 	return nil, fmt.Errorf("may not read s3://%s: only the central admin reads the whole bucket.\n"+
 		"  Setup admin: bedrock-admin usage shows your setup's users and spend.\n"+
-		"  Fleet view of several setups: ask the central admin for a group, then run bedrock-admin fleet group use <access point ARN>", bucket)
+		"  Fleet view of several setups: ask the central admin for a group, then run bedrock-fleet group use <access point ARN>", bucket)
 }
 
 // groupScope narrows a full read of the bucket to group's members, as its readers see them.
@@ -91,7 +91,7 @@ func groupScope(ctx context.Context, src *fleetSource, group string) (*fleetSour
 		return nil, err
 	}
 	if g == nil {
-		return nil, fmt.Errorf("no group %s in s3://%s (bedrock-admin fleet group list shows them)", group, src.Bucket)
+		return nil, fmt.Errorf("no group %s in s3://%s (bedrock-fleet group list shows them)", group, src.Bucket)
 	}
 	src.Scope, src.Group = g.Scope(), g
 	return src, nil
@@ -108,20 +108,20 @@ func (a *App) savedGroupSource(ctx context.Context, c *awsx.Clients, group strin
 	}
 	if group == "" {
 		return nil, fmt.Errorf("no report bucket in account %s, and no saved group.\n"+
-			"  Central admin: create the bucket with bedrock-admin fleet init.\n"+
-			"  Group admin: save your group with bedrock-admin fleet group use <access point ARN>.\n"+
+			"  Central admin: create the bucket with bedrock-fleet init.\n"+
+			"  Group admin: save your group with bedrock-fleet group use <access point ARN>.\n"+
 			"  Setup admin: bedrock-admin usage shows your setup's users and spend", c.Account)
 	}
 	sg, ok := saved.find(group)
 	if !ok {
-		return nil, fmt.Errorf("group %s isn't saved: run bedrock-admin fleet group use <access point ARN> (the central admin gives it)", group)
+		return nil, fmt.Errorf("group %s isn't saved: run bedrock-fleet group use <access point ARN> (the central admin gives it)", group)
 	}
 	g, err := a.readSavedGroup(ctx, c, sg)
 	if err != nil {
 		return nil, err
 	}
 	_, region, _, _ := fleet.GroupFromAccessPoint(sg.AccessPoint)
-	a.info("Showing group %s.\n", g.Name)
+	a.Info("Showing group %s.\n", g.Name)
 	return &fleetSource{S3: c.S3In(region), Bucket: sg.AccessPoint, Scope: g.Scope(), Group: &g}, nil
 }
 
@@ -130,7 +130,7 @@ func (a *App) completeGroups(cmd *cobra.Command, _ []string, _ string) ([]string
 	names := a.savedGroupNames()
 	ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
 	defer cancel()
-	if c, err := a.fleetClients(ctx, ""); err == nil {
+	if c, err := a.ProfileClients(ctx, ""); err == nil {
 		if found, err := findReportBuckets(ctx, c); err == nil && len(found) == 1 {
 			if more, err := fleet.ListGroupNames(ctx, c.S3In(found[0].Region), found[0].Name); err == nil {
 				names = append(names, more...)
@@ -211,7 +211,7 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 			return err
 		}
 		if len(saved.Groups) == 0 {
-			return errors.New("--by group: no report bucket in this account and no saved groups (bedrock-admin fleet group use <access point ARN>)")
+			return errors.New("--by group: no report bucket in this account and no saved groups (bedrock-fleet group use <access point ARN>)")
 		}
 		for _, sg := range saved.Groups {
 			g, err := a.readSavedGroup(ctx, c, sg)
@@ -252,7 +252,7 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 func writeFleetByGroup(a *App, groups []FleetGroupRowJSON, now time.Time) error {
 	if len(groups) == 0 {
 		if a.fleetFormat != "csv" {
-			a.printf("No groups yet.\n")
+			a.Printf("No groups yet.\n")
 		}
 		return nil
 	}
@@ -292,10 +292,10 @@ func writeFleetByGroup(a *App, groups []FleetGroupRowJSON, now time.Time) error 
 			append([]string{note, "ACTIVE: users who spent at least $0.01 this month; empty when no setup of the group sends daily usage yet."}, more...))
 	}
 	writeTabs(a, header, rows)
-	a.printf("\n%s\nACTIVE: users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet.\n",
+	a.Printf("\n%s\nACTIVE: users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet.\n",
 		strings.TrimSpace(note))
 	for _, m := range more {
-		a.printf("%s\n", m)
+		a.Printf("%s\n", m)
 	}
 	return nil
 }

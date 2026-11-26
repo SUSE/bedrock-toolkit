@@ -32,7 +32,7 @@ and snapshots, is kept unless --delete-data is given. It asks first unless --yes
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			cfg, err := a.load()
+			cfg, err := a.Load()
 			if err != nil {
 				return err
 			}
@@ -78,12 +78,12 @@ and snapshots, is kept unless --delete-data is given. It asks first unless --yes
 				if it.Apply == nil {
 					continue
 				}
-				a.info("- Step %s %s\n", it.Step, it.Target)
+				a.Info("- Step %s %s\n", it.Step, it.Target)
 				if err := it.Apply(ctx); err != nil {
 					return fmt.Errorf("removing %s: %w", it.Target, err)
 				}
 			}
-			a.info("Uninstalled.\n")
+			a.Info("Uninstalled.\n")
 			a.sendReport(ctx, cfg, c, fleet.StatusUninstalled, fleet.SourceUninstall, "")
 			return nil
 		},
@@ -120,7 +120,7 @@ func (a *App) confirmRemoval(cmd string, items []*plan.Item) error {
 		}
 		if !ok {
 			it.Apply = nil
-			a.info("Keeping %s.\n", it.Target)
+			a.Info("Keeping %s.\n", it.Target)
 		}
 	}
 	return nil
@@ -146,7 +146,7 @@ func (a *App) doctorCmd() *cobra.Command {
 
 func (a *App) doctor(ctx context.Context) []Check {
 	var out []Check
-	cfg, err := a.load()
+	cfg, err := a.Load()
 	if err != nil {
 		return append(out, Check{Name: "config", Detail: err.Error(), Fix: "fix the file, or create one with bedrock-admin configure"})
 	}
@@ -154,7 +154,7 @@ func (a *App) doctor(ctx context.Context) []Check {
 	c, err := a.clients(ctx, cfg)
 	if err != nil {
 		fix := "bedrock-admin login"
-		if p := a.profile(cfg); p != "" {
+		if p := a.ProfileFor(cfg); p != "" {
 			fix += " --profile " + p
 		}
 		return append(out, Check{Name: "credentials", Detail: err.Error(), Fix: fix})
@@ -227,7 +227,7 @@ func (a *App) exportData(ctx context.Context, cfg *config.Config, c *awsx.Client
 		return ch
 	}
 	sort.Strings(keys)
-	age := a.now().Sub(newest)
+	age := a.Time().Sub(newest)
 	ch.Detail = fmt.Sprintf("%d files, newest %s (%s ago)", len(keys), newest.UTC().Format("2006-01-02 15:04 UTC"), age.Round(time.Hour))
 	if age > 48*time.Hour {
 		ch.Fix = "AWS refreshes the export daily; check the export's status in the Billing console (Data Exports)"

@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"context"
@@ -35,17 +35,17 @@ reports, the central admin sees every report.
 
 The central admin (the profile of the report bucket's account) manages groups:
 
-  bedrock-admin fleet group add <group>      create a group, or add members, readers and IdP groups
-  bedrock-admin fleet group remove <group>   delete a group, or remove members, readers or IdP groups
-  bedrock-admin fleet group list             the bucket's groups
-  bedrock-admin fleet group show <group>     one group, and the command its readers run
+  bedrock-fleet group add <group>      create a group, or add members, readers and IdP groups
+  bedrock-fleet group remove <group>   delete a group, or remove members, readers or IdP groups
+  bedrock-fleet group list             the bucket's groups
+  bedrock-fleet group show <group>     one group, and the command its readers run
 
 A group is a file in the bucket, _groups/<group>.json, and an S3 access point, bedrock-<group>,
 whose policy lets its readers (IAM role or user ARNs) read its members' reports and nothing else.
 
 A group's admin (a reader) runs, once:
 
-  bedrock-admin fleet group use <access point ARN>
+  bedrock-fleet group use <access point ARN>
 
 which checks they may read it and saves it, so plain fleet report shows their group. fleet group
 list then shows the groups they saved and whether they may still read them.`,
@@ -78,7 +78,7 @@ func accessPoints(c *awsx.Clients, region string) accessPointAPI {
 
 // ownerBucket connects to the report bucket's account; the bucket must exist.
 func (a *App) ownerBucket(ctx context.Context, bucket, region string) (*awsx.Clients, reportBucket, error) {
-	c, err := a.fleetClients(ctx, region)
+	c, err := a.ProfileClients(ctx, region)
 	if err != nil {
 		return nil, reportBucket{}, err
 	}
@@ -101,7 +101,7 @@ func checkDelegation(ctx context.Context, s3c *s3.Client, bucket string) error {
 	if err == nil && hasStatement(aws.ToString(p.Policy), policy.DelegateToAccessPointsSid) {
 		return nil
 	}
-	return fmt.Errorf("the policy of bucket %s doesn't let fleet groups read yet: run bedrock-admin fleet init first", bucket)
+	return fmt.Errorf("the policy of bucket %s doesn't let fleet groups read yet: run bedrock-fleet init first", bucket)
 }
 
 func hasStatement(doc, sid string) bool {
@@ -161,7 +161,7 @@ func (a *App) applyPlan(ctx context.Context, p *plan.Plan, command string) (bool
 		if it.Apply == nil {
 			continue
 		}
-		a.info("- %s\n", it.Target)
+		a.Info("- %s\n", it.Target)
 		if err := it.Apply(ctx); err != nil {
 			return true, err
 		}
@@ -397,9 +397,9 @@ reports as sent, with users' emails where a setup sends them (include_emails).
 
 It needs a bucket that fleet init has set up for groups. It asks before changing anything unless
 --yes is given; --dry-run only shows what it would do.`,
-		Example: `  bedrock-admin fleet group add team-a --member 111122223333 --member 444455556666/mlm1 \
+		Example: `  bedrock-fleet group add team-a --member 111122223333 --member 444455556666/mlm1 \
     --reader arn:aws:iam::444455556666:role/team-a-admin
-  bedrock-admin fleet group add team-a --idp-group bedrock-team-a`,
+  bedrock-fleet group add team-a --idp-group bedrock-team-a`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -462,13 +462,13 @@ It needs a bucket that fleet init has set up for groups. It asks before changing
 // printGroupUse prints what the group's readers do to read it.
 func (a *App) printGroupUse(g fleet.Group) {
 	if len(g.Readers) == 0 {
-		a.info("\nGroup %s has no readers yet: add them with --reader.\n", g.Name)
+		a.Info("\nGroup %s has no readers yet: add them with --reader.\n", g.Name)
 		return
 	}
-	a.info("\nThe readers of group %s (%s) allow these in their IAM policy:\n\n"+
+	a.Info("\nThe readers of group %s (%s) allow these in their IAM policy:\n\n"+
 		"  s3:GetObject on %s/object/*\n  s3:ListBucket on %s\n\n"+
-		"then run, once:\n\n  bedrock-admin fleet group use %s\n\n"+
-		"and see the group with bedrock-admin fleet report.\n", g.Name, strings.Join(g.Readers, ", "), g.AccessPoint, g.AccessPoint, g.AccessPoint)
+		"then run, once:\n\n  bedrock-fleet group use %s\n\n"+
+		"and see the group with bedrock-fleet report.\n", g.Name, strings.Join(g.Readers, ", "), g.AccessPoint, g.AccessPoint, g.AccessPoint)
 }
 
 func (a *App) fleetGroupRemoveCmd() *cobra.Command {
@@ -481,8 +481,8 @@ func (a *App) fleetGroupRemoveCmd() *cobra.Command {
 (so its readers can't read any more) and its file. With them, it removes just those from the group
 and updates the access point's policy. The setups' reports stay. It asks before changing anything
 unless --yes is given; --dry-run only shows what it would do.`,
-		Example: `  bedrock-admin fleet group remove team-a --reader arn:aws:iam::444455556666:role/team-a-admin
-  bedrock-admin fleet group remove team-a`,
+		Example: `  bedrock-fleet group remove team-a --reader arn:aws:iam::444455556666:role/team-a-admin
+  bedrock-fleet group remove team-a`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -519,7 +519,7 @@ unless --yes is given; --dry-run only shows what it would do.`,
 					return fmt.Errorf("group %s has no %s", name, strings.Join(missing, ", "))
 				}
 				if len(g.Members) == 0 {
-					return fmt.Errorf("that leaves group %s without members: remove the group with bedrock-admin fleet group remove %s", name, name)
+					return fmt.Errorf("that leaves group %s without members: remove the group with bedrock-fleet group remove %s", name, name)
 				}
 				g.AccessPoint = policy.AccessPointARN(rb.Region, c.Account, fleet.AccessPointName(name))
 				want = &g
@@ -604,7 +604,7 @@ group use, which one fleet report shows by default, and whether they may still r
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			c, err := a.fleetClients(ctx, region)
+			c, err := a.ProfileClients(ctx, region)
 			if err != nil {
 				return err
 			}
@@ -622,7 +622,7 @@ group use, which one fleet report shows by default, and whether they may still r
 					return a.writeJSON(FleetGroupsJSON{Groups: nonNil(groups), Problems: problems})
 				}
 				if len(groups) == 0 {
-					a.printf("No groups in s3://%s: create one with bedrock-admin fleet group add.\n", rb.Name)
+					a.Printf("No groups in s3://%s: create one with bedrock-fleet group add.\n", rb.Name)
 					return nil
 				}
 				rows := make([][]string, len(groups))
@@ -649,9 +649,9 @@ group use, which one fleet report shows by default, and whether they may still r
 				return a.writeJSON(FleetGroupsJSON{Saved: out})
 			}
 			if len(out) == 0 {
-				a.printf("No report bucket in account %s and no saved groups.\n"+
-					"A group's admin saves their group with: bedrock-admin fleet group use <access point ARN>\n"+
-					"(the central admin gives it; bedrock-admin fleet group show <group> prints it).\n", c.Account)
+				a.Printf("No report bucket in account %s and no saved groups.\n"+
+					"A group's admin saves their group with: bedrock-fleet group use <access point ARN>\n"+
+					"(the central admin gives it; bedrock-fleet group show <group> prints it).\n", c.Account)
 				return nil
 			}
 			rows := make([][]string, len(out))
@@ -665,7 +665,7 @@ group use, which one fleet report shows by default, and whether they may still r
 			writeTabs(a, []string{"GROUP", "DEFAULT", "READABLE", "ACCESS POINT"}, rows)
 			for _, s := range out {
 				if s.Error != "" {
-					a.printf("\n%s: %s\n", s.Name, s.Error)
+					a.Printf("\n%s: %s\n", s.Name, s.Error)
 				}
 			}
 			return nil
@@ -690,7 +690,7 @@ fleet group use (a group's admin), and for the central admin the command its rea
 			if err := fleet.CheckGroupName(name); err != nil {
 				return err
 			}
-			c, err := a.fleetClients(ctx, region)
+			c, err := a.ProfileClients(ctx, region)
 			if err != nil {
 				return err
 			}
@@ -715,7 +715,7 @@ fleet group use (a group's admin), and for the central admin the command its rea
 				}
 				sg, ok := saved.find(name)
 				if !ok {
-					return fmt.Errorf("group %s isn't saved: run bedrock-admin fleet group use <access point ARN> first", name)
+					return fmt.Errorf("group %s isn't saved: run bedrock-fleet group use <access point ARN> first", name)
 				}
 				if g, err = a.readSavedGroup(ctx, c, sg); err != nil {
 					return err
@@ -730,10 +730,10 @@ fleet group use (a group's admin), and for the central admin the command its rea
 				}
 				return strings.Join(s, "\n  ")
 			}
-			a.printf("Group %s\nAccess point: %s\nMembers:\n  %s\nReaders:\n  %s\nIdP groups:\n  %s\n",
+			a.Printf("Group %s\nAccess point: %s\nMembers:\n  %s\nReaders:\n  %s\nIdP groups:\n  %s\n",
 				g.Name, g.AccessPoint, none(g.Members), none(g.Readers), none(g.IdPGroups))
 			if !g.UpdatedAt.IsZero() {
-				a.printf("Updated: %s\n", g.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"))
+				a.Printf("Updated: %s\n", g.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"))
 			}
 			if owner {
 				a.printGroupUse(g)
@@ -755,8 +755,8 @@ the central admin gives you; fleet group add and show print it) and saves it in
 ~/.config/bedrock-admin/fleet-groups.json as the default: plain fleet report then shows the group.
 With the name of a group already saved, it makes that one the default. fleet report --group
 <group> shows another saved group.`,
-		Example: `  bedrock-admin fleet group use arn:aws:s3:eu-west-1:111122223333:accesspoint/bedrock-team-a
-  bedrock-admin fleet group use team-b`,
+		Example: `  bedrock-fleet group use arn:aws:s3:eu-west-1:111122223333:accesspoint/bedrock-team-a
+  bedrock-fleet group use team-b`,
 		Args: cobra.ExactArgs(1),
 		ValidArgsFunction: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			return a.savedGroupNames(), cobra.ShellCompDirectiveNoFileComp
@@ -778,7 +778,7 @@ With the name of a group already saved, it makes that one the default. fleet rep
 				}
 				sg = savedGroup{Name: name, AccessPoint: args[0]}
 			}
-			c, err := a.fleetClients(ctx, "")
+			c, err := a.ProfileClients(ctx, "")
 			if err != nil {
 				return err
 			}
@@ -790,7 +790,7 @@ With the name of a group already saved, it makes that one the default. fleet rep
 			if err := a.saveSavedGroups(saved); err != nil {
 				return err
 			}
-			a.printf("Saved group %s (%d members) as the default: bedrock-admin fleet report shows it.\n", g.Name, len(g.Members))
+			a.Printf("Saved group %s (%d members) as the default: bedrock-fleet report shows it.\n", g.Name, len(g.Members))
 			return nil
 		},
 	}
@@ -807,7 +807,7 @@ func (a *App) readSavedGroup(ctx context.Context, c *awsx.Clients, sg savedGroup
 	switch {
 	case awsx.IsAccessDenied(err) || awsx.IsNotFound(err):
 		return g, fmt.Errorf("%s can't read group %s through %s: ask the central admin to add it as a reader "+
-			"(bedrock-admin fleet group add %s --reader <its role ARN>), and allow s3:GetObject on %s/object/* "+
+			"(bedrock-fleet group add %s --reader <its role ARN>), and allow s3:GetObject on %s/object/* "+
 			"and s3:ListBucket on the access point in its IAM policy", c.CallerArn, sg.Name, sg.AccessPoint, sg.Name, sg.AccessPoint)
 	case err != nil:
 		return g, fmt.Errorf("reading group %s through %s: %w", sg.Name, sg.AccessPoint, err)

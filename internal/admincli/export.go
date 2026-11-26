@@ -49,7 +49,7 @@ Only users with this id are exported.
 			if region != "" {
 				base.Region = region
 			}
-			c, err := a.connect(ctx, base, base.Region, base.Account)
+			c, err := a.Connect(ctx, base, base.Region, base.Account)
 			if err != nil {
 				return err
 			}
@@ -64,7 +64,7 @@ Only users with this id are exported.
 			if err != nil {
 				return err
 			}
-			a.printf("# Exported from account %s by bedrock-admin export on %s.\n", c.Account, a.now().UTC().Format("2006-01-02"))
+			a.Printf("# Exported from account %s by bedrock-admin export on %s.\n", c.Account, a.Time().UTC().Format("2006-01-02"))
 			_, err = a.Out.Write(b)
 			return err
 		},

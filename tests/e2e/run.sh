@@ -44,9 +44,9 @@ arch() {
 build_clis() {
   local goarch build
   goarch=$(arch)
-  build="go generate ./... && for c in bedrock-admin bedrock bedrock-fleet-web; do
+  build="go generate ./... && for c in bedrock-admin bedrock bedrock-fleet bedrock-fleet-web; do
     CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -o tests/e2e/bin/\$c ./cmd/\$c || exit 1; done"
-  echo "Building bedrock-admin, bedrock and bedrock-fleet-web for linux/$goarch"
+  echo "Building bedrock-admin, bedrock, bedrock-fleet and bedrock-fleet-web for linux/$goarch"
   if command -v go >/dev/null; then
     (cd "$repo" && sh -c "$build")
   else

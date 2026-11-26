@@ -157,7 +157,7 @@ func (a *App) configure(cmd *cobra.Command, f configureFlags) error {
 	if err := os.WriteFile(path, out, 0o644); err != nil {
 		return err
 	}
-	a.printf("Wrote %s. Next: add users: entries, then run bedrock-admin plan and bedrock-admin apply.\n", path)
+	a.Printf("Wrote %s. Next: add users: entries, then run bedrock-admin plan and bedrock-admin apply.\n", path)
 	return nil
 }
 
@@ -183,7 +183,7 @@ func (a *App) profileHint(c *config.Config) {
 	if err != nil {
 		return
 	}
-	name := a.profile(c)
+	name := a.ProfileFor(c)
 	switch {
 	case name != "" && file.Profile(name) == nil:
 		_, _ = fmt.Fprintf(a.Err, "No profile %s in %s: create it with bedrock-admin configure sso --profile-name %s.\n\n", name, path, name)
@@ -198,7 +198,7 @@ func (a *App) fillFromAWS(ctx context.Context, c *config.Config) {
 	if c.Account != "" && c.Region != "" {
 		return
 	}
-	cfg, err := awsx.Load(ctx, a.profile(c), c.Region)
+	cfg, err := awsx.Load(ctx, a.ProfileFor(c), c.Region)
 	if err != nil {
 		return
 	}
@@ -220,7 +220,7 @@ func (a *App) fillFromAWS(ctx context.Context, c *config.Config) {
 
 // fillSSO uses the start URL and SSO region of the admin's SSO profile as the users' sign-in.
 func (a *App) fillSSO(c *config.Config) {
-	profile := a.profile(c)
+	profile := a.ProfileFor(c)
 	if profile == "" {
 		profile = os.Getenv("AWS_PROFILE")
 	}

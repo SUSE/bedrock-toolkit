@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"errors"
@@ -158,7 +158,7 @@ func compareNote(compare string, through int) string {
 
 func writeCompareNote(a *App, compare string, through int) {
 	if compare != "" {
-		a.printf("%s\n", compareNote(compare, through))
+		a.Printf("%s\n", compareNote(compare, through))
 	}
 }
 
@@ -213,11 +213,11 @@ func fleetSummaryLines(s fleet.Summary, now time.Time) []string {
 
 func writeFleetSummary(a *App, s fleet.Summary, now time.Time) {
 	lines := fleetSummaryLines(s, now)
-	a.printf("%s\n", lines[0])
+	a.Printf("%s\n", lines[0])
 	for _, l := range lines[1:] {
-		a.printf("  %s\n", l)
+		a.Printf("  %s\n", l)
 	}
-	a.printf("\n")
+	a.Printf("\n")
 }
 
 // fleetSetupStats is the summary and each setup's stats (by Key) of the setups view.
@@ -275,14 +275,14 @@ func writeFleetRegions(a *App, q fleetQuery, reports []fleet.Report, us, prev ma
 	if a.sharing() {
 		return a.writeShare(title, []shareTable{{Header: rows[0], Rows: rows[1:]}}, notes)
 	}
-	a.printf("%s\n\n", title)
+	a.Printf("%s\n\n", title)
 	if len(out.Regions) == 0 && len(out.CompareRegions) == 0 {
-		a.printf("No tracked spend.\n")
+		a.Printf("No tracked spend.\n")
 		writeOldDefaultProduct(a, reports)
 		return nil
 	}
 	usage.WriteTable(a.Out, rows, bars)
-	a.printf("\n%s\n", strings.Join(notes, "\n"))
+	a.Printf("\n%s\n", strings.Join(notes, "\n"))
 	return nil
 }
 
@@ -395,13 +395,13 @@ func writeFleetModels(a *App, out FleetModelsJSON) error {
 	if a.sharing() {
 		return a.writeShare(title, []shareTable{{Header: rows[0], Rows: rows[1:]}}, notes)
 	}
-	a.printf("%s\n\n", title)
+	a.Printf("%s\n\n", title)
 	if len(out.Ranking.Models) == 0 {
-		a.printf("No tracked spend.\n")
+		a.Printf("No tracked spend.\n")
 		return nil
 	}
 	usage.WriteTable(a.Out, rows, bars)
-	a.printf("\n%s\n", strings.Join(notes, "\n"))
+	a.Printf("\n%s\n", strings.Join(notes, "\n"))
 	return nil
 }
 

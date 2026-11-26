@@ -31,7 +31,7 @@ func (a *App) pauseCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			cfg, err := a.load()
+			cfg, err := a.Load()
 			if err != nil {
 				return err
 			}
@@ -62,7 +62,7 @@ func (a *App) pauseCmd() *cobra.Command {
 			out := PauseJSON{Email: u.Email, Role: u.RoleName, Before: before, Result: "paused"}
 			if a.DryRun {
 				out.Result = "dry-run"
-				a.info("Would attach bedrock-deny to %s%s and tag it with the reason.\n", u.RoleName, iamUserSuffix(iamUsers))
+				a.Info("Would attach bedrock-deny to %s%s and tag it with the reason.\n", u.RoleName, iamUserSuffix(iamUsers))
 			} else {
 				if err := env.Pause.Pause(ctx, u.RoleName, iamUsers, awsx.Identity(c.CallerArn), reason); err != nil {
 					return err
@@ -77,7 +77,7 @@ func (a *App) pauseCmd() *cobra.Command {
 				return cli.WriteJSON(a.Out, out)
 			}
 			if !a.DryRun {
-				a.printf("Paused %s by hand. Model calls now fail with an explicit deny.\nUndo: bedrock-admin unpause %s\n", u.Email, u.Email)
+				a.Printf("Paused %s by hand. Model calls now fail with an explicit deny.\nUndo: bedrock-admin unpause %s\n", u.Email, u.Email)
 			}
 			return nil
 		},
@@ -98,7 +98,7 @@ cap, raise limit_usd in the file and run apply instead.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			cfg, err := a.load()
+			cfg, err := a.Load()
 			if err != nil {
 				return err
 			}
@@ -142,20 +142,20 @@ cap, raise limit_usd in the file and run apply instead.`,
 			if a.JSON {
 				return cli.WriteJSON(a.Out, out)
 			}
-			now := a.now()
+			now := a.Time()
 			switch res {
 			case "dry-run":
-				a.printf("%s is %s; unpause would change that only if paused.\n", u.Email, before.Text(now))
+				a.Printf("%s is %s; unpause would change that only if paused.\n", u.Email, before.Text(now))
 			case pause.NotPaused:
-				a.printf("%s is not paused (%s). Nothing changed.\n", u.Email, before.Text(now))
+				a.Printf("%s is not paused (%s). Nothing changed.\n", u.Email, before.Text(now))
 			case pause.RemovedManual:
-				a.printf("Removed the pause by hand of %s. Access restored.\n", u.Email)
+				a.Printf("Removed the pause by hand of %s. Access restored.\n", u.Email)
 			case pause.TurnedOff:
-				a.printf("Unpaused %s. Their pause is off until %s, so spending is not capped this month.\n"+
+				a.Printf("Unpaused %s. Their pause is off until %s, so spending is not capped this month.\n"+
 					"To keep a cap instead, raise limit_usd in %s and run bedrock-admin apply.\n",
 					u.Email, pause.NextMonth(now).Format("Jan 2"), cfg.Path)
 			case pause.StillPausedByAWS:
-				a.printf("Removed the pause by hand of %s, but AWS Budgets has also paused them (over the limit), so they\n"+
+				a.Printf("Removed the pause by hand of %s, but AWS Budgets has also paused them (over the limit), so they\n"+
 					"are still paused. Run unpause again to turn the pause off until the 1st, or raise limit_usd.\n", u.Email)
 			default:
 				return errors.New("unexpected result " + string(res))

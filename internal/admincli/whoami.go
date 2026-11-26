@@ -30,8 +30,8 @@ admin profile: --profile, then $AWS_PROFILE, then profile: in bedrock.yaml. It w
 bedrock.yaml; with one, it warns when the profile is for another account.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, _ := a.load()
-			profile := a.profile(cfg)
+			cfg, _ := a.Load()
+			profile := a.ProfileFor(cfg)
 			arn, err := a.callerArn(cmd.Context(), profile)
 			if err != nil {
 				return err
@@ -52,9 +52,9 @@ bedrock.yaml; with one, it warns when the profile is for another account.`,
 				}
 				return cli.Exit(cli.Problem)
 			}
-			a.printf("Profile:  %s\nAccount:  %s\nIdentity: %s\nARN:      %s\n", w.Profile, w.Account, w.Identity, w.ARN)
+			a.Printf("Profile:  %s\nAccount:  %s\nIdentity: %s\nARN:      %s\n", w.Profile, w.Account, w.Identity, w.ARN)
 			if w.ConfigAccount != "" {
-				a.printf("\nNote: bedrock.yaml (id %s) is for account %s: use that account's admin profile.\n", cfg.ID, cfg.Account)
+				a.Printf("\nNote: bedrock.yaml (id %s) is for account %s: use that account's admin profile.\n", cfg.ID, cfg.Account)
 				return cli.Exit(cli.Problem)
 			}
 			return nil

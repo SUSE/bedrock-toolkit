@@ -51,7 +51,7 @@ onboards them: for a user who lost them or hasn't set up yet.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			cfg, err := a.load()
+			cfg, err := a.Load()
 			if err != nil {
 				return err
 			}
@@ -65,7 +65,7 @@ onboards them: for a user who lost them or hasn't set up yet.`,
 			}
 			out := UsersView(cfg, got)
 			if commands {
-				AddCommands(&out, cfg, c.Account, a.profileRegion(ctx, cfg))
+				AddCommands(&out, cfg, c.Account, a.ProfileRegion(ctx, cfg))
 			}
 			if a.JSON {
 				return cli.WriteJSON(a.Out, out)

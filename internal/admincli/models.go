@@ -72,7 +72,7 @@ pick another region in bedrock setup; use --region to see what they get there.
 				cfg.Region = region
 			}
 			if cfg.Region == "" {
-				cfg.Region = a.profileRegion(ctx, cfg)
+				cfg.Region = a.ProfileRegion(ctx, cfg)
 			}
 			if cfg.Region == "" {
 				if findErr != nil {
@@ -80,7 +80,7 @@ pick another region in bedrock setup; use --region to see what they get there.
 				}
 				return fmt.Errorf("%s has no region: pass --region", path)
 			}
-			c, err := a.connect(ctx, cfg, cfg.Region, cfg.Account)
+			c, err := a.Connect(ctx, cfg, cfg.Region, cfg.Account)
 			if err != nil {
 				return err
 			}

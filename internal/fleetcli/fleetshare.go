@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"encoding/csv"
@@ -28,12 +28,12 @@ func (a *App) writeShare(title string, tables []shareTable, notes []string) erro
 		_ = w.WriteAll(tables[0].Rows)
 		return w.Error()
 	}
-	a.printf("## %s\n", title)
+	a.Printf("## %s\n", title)
 	for _, t := range tables {
 		if t.Title != "" {
-			a.printf("\n### %s\n", t.Title)
+			a.Printf("\n### %s\n", t.Title)
 		}
-		a.printf("\n")
+		a.Printf("\n")
 		writeMarkdownRow(a, t.Header)
 		sep := make([]string, len(t.Header))
 		for i := range sep {
@@ -49,9 +49,9 @@ func (a *App) writeShare(title string, tables []shareTable, notes []string) erro
 	}
 	for i, n := range notes {
 		if i == 0 {
-			a.printf("\n")
+			a.Printf("\n")
 		}
-		a.printf("- %s\n", n)
+		a.Printf("- %s\n", n)
 	}
 	return nil
 }
@@ -61,7 +61,7 @@ func writeMarkdownRow(a *App, cells []string) {
 	for i, c := range cells {
 		esc[i] = strings.ReplaceAll(c, "|", `\|`)
 	}
-	a.printf("| %s |\n", strings.Join(esc, " | "))
+	a.Printf("| %s |\n", strings.Join(esc, " | "))
 }
 
 // numeric tells whether column i holds numbers (or nothing) in every non-empty cell, to right-align it.

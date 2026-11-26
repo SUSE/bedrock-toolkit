@@ -23,6 +23,14 @@ builds:
     ldflags: ["-s -w -X main.version={{ .Version }}"]
     goos: [darwin, linux, windows]
     goarch: [amd64, arm64]
+  - id: bedrock-fleet
+    main: ./cmd/bedrock-fleet
+    binary: bedrock-fleet
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
 
   - id: bedrock-fleet-web
     main: ./cmd/bedrock-fleet-web
@@ -44,6 +52,13 @@ archives:
   - id: bedrock
     ids: [bedrock]
     name_template: "bedrock_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+  - id: bedrock-fleet
+    ids: [bedrock-fleet]
+    name_template: "bedrock-fleet_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
     format_overrides:
       - goos: windows

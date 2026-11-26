@@ -37,7 +37,7 @@ is given. It asks first unless --yes is given.
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			cfg, err := a.load()
+			cfg, err := a.Load()
 			if err != nil {
 				return err
 			}
@@ -97,13 +97,13 @@ is given. It asks first unless --yes is given.
 					if it.Apply == nil || !it.Op.Pending() {
 						continue
 					}
-					a.info("- %s %s\n", symbol(it.Op), itemLabel(it))
+					a.Info("- %s %s\n", symbol(it.Op), itemLabel(it))
 					if err := it.Apply(ctx); err != nil {
 						return fmt.Errorf("removing %s: %w; run move again", itemLabel(it), err)
 					}
 				}
 			}
-			a.info("Moved: id %s is uninstalled.\n", from)
+			a.Info("Moved: id %s is uninstalled.\n", from)
 			a.sendReport(ctx, old, c, fleet.StatusMoved, fleet.SourceMove, cfg.ID)
 			return nil
 		},

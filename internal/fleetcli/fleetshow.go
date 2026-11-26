@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"fmt"
@@ -25,9 +25,9 @@ model, and its users with their spend, limit and forecast.
 It reads what fleet report reads: the central admin any setup, a group admin the setups of their
 group (--group picks another saved group). --month shows an earlier month's usage; the
 configuration and users are always the latest report's.`,
-		Example: `  bedrock-admin fleet show 111122223333/team-a
-  bedrock-admin fleet show 111122223333/team-a --month 2026-04 --compare 2026-03
-  bedrock-admin fleet show 111122223333/team-a --json`,
+		Example: `  bedrock-fleet show 111122223333/team-a
+  bedrock-fleet show 111122223333/team-a --month 2026-04 --compare 2026-03
+  bedrock-fleet show 111122223333/team-a --json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, now := cmd.Context(), time.Now().UTC()
@@ -46,7 +46,7 @@ configuration and users are always the latest report's.`,
 			if q.Compare == "" {
 				q.Compare = prevMonth(q.Month)
 			}
-			c, err := a.fleetClients(ctx, region)
+			c, err := a.ProfileClients(ctx, region)
 			if err != nil {
 				return err
 			}
@@ -113,7 +113,7 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 	if r.Defaults.LimitUSD > 0 {
 		limit = fmt.Sprintf("$%.2f a month, paused at %d%%", r.Defaults.LimitUSD, r.Defaults.PauseAtPercent)
 	}
-	a.printf("%s\n", title)
+	a.Printf("%s\n", title)
 	writeTabs(a, nil, [][]string{
 		{"  Status", fmt.Sprintf("%s, reported %s (%s)", status, ago(now, r.ReportedAt), r.Source)},
 		{"  Region", cmpOr(r.Region, "-")},
@@ -125,9 +125,9 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 		{"  Users", r.Users.Text()},
 		{"  Budget spend", fmt.Sprintf("$%.2f in %s", r.SpendUSD, cmpOr(r.Month, "-"))},
 	})
-	a.printf("\n")
+	a.Printf("\n")
 	if !d.Stats.HasUsage {
-		a.printf("No daily usage from this setup for %s.\n", d.Month)
+		a.Printf("No daily usage from this setup for %s.\n", d.Month)
 	} else {
 		spend := fmt.Sprintf("%s: $%.2f tracked", monthName(d.Month), d.Stats.TrackedUSD)
 		if d.Stats.ForecastUSD != nil {
@@ -144,9 +144,9 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 			}
 			spend += fmt.Sprintf("; %s: $%.2f (%s)", label, *d.Stats.CompareUSD, changeText(d.Stats.ChangePercent))
 		}
-		a.printf("%s\n\n", spend)
+		a.Printf("%s\n\n", spend)
 		writeShowDays(a, d)
-		a.printf("\n")
+		a.Printf("\n")
 		var rows [][]string
 		for _, p := range d.Products {
 			rows = append(rows, []string{p.Product, fmt.Sprint(p.ActiveUsers), usd(p.TrackedUSD)})
@@ -160,11 +160,11 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 			for _, x := range s.rows {
 				rows = append(rows, []string{x.Key, fmt.Sprint(x.ActiveUsers), usd(x.TrackedUSD)})
 			}
-			a.printf("\n")
+			a.Printf("\n")
 			writeTabs(a, []string{s.head, "ACTIVE", "SPEND (USD)"}, rows)
 		}
 	}
-	a.printf("\n")
+	a.Printf("\n")
 	switch {
 	case len(d.Users) > 0:
 		var rows [][]string
@@ -180,13 +180,13 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 				usd(u.SpendUSD), limit, usdOr(u.ForecastUSD, "-")})
 		}
 		writeTabs(a, []string{"EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED", "CALLED FROM", "SPEND (USD)", "LIMIT (USD)", "FORECAST (USD)"}, rows)
-		a.printf("\n%s.\n", countUsers(len(rows)))
+		a.Printf("\n%s.\n", countUsers(len(rows)))
 	case d.NotListed != "":
-		a.printf("Users not listed: %s.\n", d.NotListed)
+		a.Printf("Users not listed: %s.\n", d.NotListed)
 	default:
-		a.printf("No users.\n")
+		a.Printf("No users.\n")
 	}
-	a.printf("SPEND by day, product, region and model is tracked spend from the daily usage; the users' SPEND is their budget's.\n")
+	a.Printf("SPEND by day, product, region and model is tracked spend from the daily usage; the users' SPEND is their budget's.\n")
 	return nil
 }
 
@@ -217,6 +217,6 @@ func writeShowDays(a *App, d fleet.SetupDetail) {
 	}
 	writeTabs(a, header, rows)
 	if slices.ContainsFunc(d.Days, func(d fleet.DayUsage) bool { return d.Partial }) {
-		a.printf("* still being billed; AWS adds spend up to a day late.\n")
+		a.Printf("* still being billed; AWS adds spend up to a day late.\n")
 	}
 }

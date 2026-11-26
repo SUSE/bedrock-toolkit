@@ -1,9 +1,9 @@
 #!/bin/sh
-# Installs bedrock and/or bedrock-admin from the GitHub release.
+# Installs bedrock, bedrock-admin and/or bedrock-fleet from the GitHub release.
 #
 #   curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | sh -s -- bedrock
 #
-# Arguments: bedrock, bedrock-admin, or both (default: bedrock).
+# Arguments: bedrock, bedrock-admin, bedrock-fleet, or several (default: bedrock).
 # Environment: VERSION (a tag such as v1.2.0; default: the latest release),
 # INSTALL_DIR (default: /usr/local/bin when writable, else ~/.local/bin).
 # Needs only sh, curl, tar and sha256sum (or shasum).
@@ -27,8 +27,8 @@ esac
 [ $# -gt 0 ] || set -- bedrock
 for c in "$@"; do
   case "$c" in
-    bedrock | bedrock-admin) ;;
-    *) die "unknown CLI '$c': use bedrock or bedrock-admin" ;;
+    bedrock | bedrock-admin | bedrock-fleet) ;;
+    *) die "unknown CLI '$c': use bedrock, bedrock-admin or bedrock-fleet" ;;
   esac
 done
 

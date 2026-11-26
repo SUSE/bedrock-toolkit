@@ -147,7 +147,7 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 	if err := checkUsageFlags(f, email); err != nil {
 		return err
 	}
-	now := a.now().UTC()
+	now := a.Time().UTC()
 	thisMonth := now.Format("2006-01")
 	months, err := usageMonths(f, thisMonth)
 	if err != nil {
@@ -155,7 +155,7 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 	}
 	sec := usage.Sections{Tracked: f.tracked || !f.untracked, Untracked: f.untracked || !f.tracked, ByProduct: f.by == "product"}
 
-	cfg, err := a.load()
+	cfg, err := a.Load()
 	if err != nil {
 		return err
 	}
@@ -178,9 +178,9 @@ func (a *App) usage(ctx context.Context, f usageFlags, email string) error {
 		switch {
 		case files > 0:
 		case month == thisMonth:
-			a.info("No cost export files under %s yet. The first ones arrive within 24 h of creating the export.\n", src.Where(month))
+			a.Info("No cost export files under %s yet. The first ones arrive within 24 h of creating the export.\n", src.Where(month))
 		default:
-			a.info("No cost export files under %s (the export may not have existed in %s).\n", src.Where(month), month)
+			a.Info("No cost export files under %s (the export may not have existed in %s).\n", src.Where(month), month)
 		}
 		var us []usage.User
 		note := ""

@@ -55,11 +55,11 @@ that). To remove a leftover setup:
 			}
 			if base.Region == "" {
 				// setups calls only global services (STS, IAM, Budgets): any region works.
-				if l, err := awsx.Load(ctx, a.profile(base), ""); err == nil && l.Region == "" {
+				if l, err := awsx.Load(ctx, a.ProfileFor(base), ""); err == nil && l.Region == "" {
 					base.Region = "us-east-1"
 				}
 			}
-			c, err := a.connect(ctx, base, base.Region, base.Account)
+			c, err := a.Connect(ctx, base, base.Region, base.Account)
 			if err != nil {
 				return err
 			}
@@ -67,8 +67,8 @@ that). To remove a leftover setup:
 			if err != nil {
 				return fmt.Errorf("listing setups: %w", err)
 			}
-			a.info("Reading %d setups...\n", len(infos))
-			got, err := fleet.CollectSetups(ctx, infos, func(id string) *pause.Manager { return users.NewPause(c, id) }, c.IAM, a.now())
+			a.Info("Reading %d setups...\n", len(infos))
+			got, err := fleet.CollectSetups(ctx, infos, func(id string) *pause.Manager { return users.NewPause(c, id) }, c.IAM, a.Time())
 			if err != nil {
 				return err
 			}
@@ -83,7 +83,7 @@ that). To remove a leftover setup:
 
 // profileLabel names the profile in use, for headers.
 func (a *App) profileLabel(cfg *config.Config) string {
-	if p := a.profile(cfg); p != "" {
+	if p := a.ProfileFor(cfg); p != "" {
 		return "profile " + p
 	}
 	if p := os.Getenv("AWS_PROFILE"); p != "" {

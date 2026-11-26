@@ -357,7 +357,7 @@ class BedrockE2E:
         if str(rc) != "any" and r.rc != int(rc):
             raise Failure(f"{cmd}: exit {r.rc}, expected {rc}\n{r.stdout}\n{r.stderr}")
 
-    def admin(self, *args, rc=0, config="", stdin="", output="stdout"):
+    def admin(self, *args, rc=0, config="", stdin="", output="stdout", binary="bedrock-admin"):
         """Runs bedrock-admin -f <run config> args. Checks the exit code (rc=any to skip).
 
         config=none runs it without -f. Returns stdout, parsed JSON when --json is given, or the
@@ -366,12 +366,13 @@ class BedrockE2E:
         if not self.offline:
             env["AWS_PROFILE"] = self._settings()["ADMIN_PROFILE"]
         env.pop("BEDROCK_ADMIN_CONFIG", None)
-        cmd = [str(BIN / "bedrock-admin")]
+        cmd = [str(BIN / binary)]
         if config is not None and str(config).lower() != "none":
             cmd += ["-f", config or self.write_config()]
         cmd += [str(a) for a in args]
-        r = self._exec(cmd, env, stdin, "bedrock-admin " + " ".join(str(a) for a in args))
-        self._check_rc(r, rc, "bedrock-admin " + " ".join(str(a) for a in args))
+        label = binary + " " + " ".join(str(a) for a in args)
+        r = self._exec(cmd, env, stdin, label)
+        self._check_rc(r, rc, label)
         if output == "result":
             return r
         if "--json" in args and output == "stdout":
@@ -1000,9 +1001,13 @@ class BedrockE2E:
                     raise Failure(f"can't assume {arn}: {e}")
                 time.sleep(5)
 
-    def admin_as(self, kind, *args, rc=0, output="stdout"):
-        """Runs bedrock-admin (without -f) as the fleet role of kind, with its own empty home, so
-        fleet group use saves to the role's own file."""
+    def fleet(self, *args, rc=0, config="", stdin="", output="stdout"):
+        """Runs bedrock-fleet -f <run config> args, like admin."""
+        return self.admin(*args, rc=rc, config=config, stdin=stdin, output=output, binary="bedrock-fleet")
+
+    def fleet_as(self, kind, *args, rc=0, output="stdout"):
+        """Runs bedrock-fleet (without -f) as the fleet role of kind, with its own empty home, so
+        group use saves to the role's own file."""
         cr = self._fleet_session(kind)
         env = self._env()
         for k in [k for k in env if k.startswith("AWS_")]:
@@ -1016,8 +1021,8 @@ class BedrockE2E:
                     "AWS_CONFIG_FILE": empty, "AWS_SHARED_CREDENTIALS_FILE": empty, "HOME": str(home)})
         env.pop("BEDROCK_ADMIN_CONFIG", None)
         env.pop("XDG_CONFIG_HOME", None)
-        label = f"bedrock-admin ({kind}) " + " ".join(str(a) for a in args)
-        r = self._exec([str(BIN / "bedrock-admin")] + [str(a) for a in args], env, "", label)
+        label = f"bedrock-fleet ({kind}) " + " ".join(str(a) for a in args)
+        r = self._exec([str(BIN / "bedrock-fleet")] + [str(a) for a in args], env, "", label)
         self._check_rc(r, rc, label)
         if output == "result":
             return r

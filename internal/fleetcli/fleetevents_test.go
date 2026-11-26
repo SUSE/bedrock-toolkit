@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"context"

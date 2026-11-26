@@ -40,14 +40,14 @@ func (a *App) accountEnv(cfg *config.Config, c *awsx.Clients, out io.Writer) *ac
 // buildPlan observes the account and the users.
 func (a *App) buildPlan(ctx context.Context, cfg *config.Config, c *awsx.Clients, noDelete bool) (*plan.Plan, error) {
 	p := &plan.Plan{Header: fmt.Sprintf("%s: id %s, account %s, %s, %d users", cfg.Path, cfg.ID, c.Account, cfg.Region, len(cfg.Users))}
-	a.info("Reading the account setup...\n")
+	a.Info("Reading the account setup...\n")
 	acct := a.accountEnv(cfg, c, a.Err)
 	items, err := acct.Plan(ctx)
 	if err != nil {
 		return nil, err
 	}
 	p.Add(items...)
-	a.info("Reading %d users...\n", len(cfg.Users))
+	a.Info("Reading %d users...\n", len(cfg.Users))
 	uitems, err := a.usersEnv(ctx, cfg, c).Plan(ctx, noDelete)
 	if err != nil {
 		return nil, err
@@ -64,7 +64,7 @@ func (a *App) otherIdleSetups(ctx context.Context, cfg *config.Config, c *awsx.C
 	if err != nil {
 		return nil
 	}
-	now := a.now()
+	now := a.Time()
 	var old []fleet.SetupInfo
 	for _, s := range infos {
 		if s.ID != cfg.ID && fleet.Idle(s.Created, time.Time{}, now) {
@@ -74,7 +74,7 @@ func (a *App) otherIdleSetups(ctx context.Context, cfg *config.Config, c *awsx.C
 	if len(old) == 0 {
 		return nil
 	}
-	a.info("Reading %d other setups...\n", len(old))
+	a.Info("Reading %d other setups...\n", len(old))
 	got, err := fleet.CollectSetups(ctx, old, func(id string) *pause.Manager { return users.NewPause(c, id) }, c.IAM, now)
 	if err != nil {
 		return nil
@@ -97,7 +97,7 @@ func (a *App) planCmd() *cobra.Command {
 		Short: "Show what apply would change (read-only; exit 2 when there are changes)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := a.load()
+			cfg, err := a.Load()
 			if err != nil {
 				return err
 			}
@@ -158,7 +158,7 @@ Exit 2 when something is still pending afterwards (for example a conflict, or a 
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			cfg, err := a.load()
+			cfg, err := a.Load()
 			if err != nil {
 				return err
 			}
@@ -280,17 +280,17 @@ func (a *App) apply(ctx context.Context, p *plan.Plan) error {
 			return err
 		}
 	} else {
-		a.printf("\n%s\n", out.Summary)
+		a.Printf("\n%s\n", out.Summary)
 		if len(failed) > 0 {
-			a.printf("\nFailed:\n")
+			a.Printf("\nFailed:\n")
 			for _, f := range failed {
-				a.printf("  %s\n    %s\n", f.label, f.err)
+				a.Printf("  %s\n    %s\n", f.label, f.err)
 			}
 		}
 		if len(out.Pending) > 0 {
-			a.printf("\nPending:\n")
+			a.Printf("\nPending:\n")
 			for _, it := range out.Pending {
-				a.printf("  %s\n    %s\n", itemLabel(it), it.Status)
+				a.Printf("  %s\n    %s\n", itemLabel(it), it.Status)
 			}
 		}
 		var warned []*plan.Item
@@ -300,18 +300,18 @@ func (a *App) apply(ctx context.Context, p *plan.Plan) error {
 			}
 		}
 		if len(warned) > 0 {
-			a.printf("\nWarnings:\n")
+			a.Printf("\nWarnings:\n")
 			for _, it := range warned {
-				a.printf("  %s: %s\n", itemLabel(it), it.Status)
+				a.Printf("  %s: %s\n", itemLabel(it), it.Status)
 				for _, w := range it.Warnings {
-					a.printf("    %s\n", w)
+					a.Printf("    %s\n", w)
 				}
 			}
 		}
 		if len(out.SetupCommands) > 0 {
-			a.printf("\nSend each new user their commands (IAM users also need their access key):\n")
+			a.Printf("\nSend each new user their commands (IAM users also need their access key):\n")
 			for _, s := range out.SetupCommands {
-				a.printf("  %s: %s\n", s.Email, s.Command)
+				a.Printf("  %s: %s\n", s.Email, s.Command)
 			}
 		}
 	}

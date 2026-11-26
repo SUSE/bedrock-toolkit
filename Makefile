@@ -10,6 +10,7 @@ build: generate
 	mkdir -p bin
 	go build -o bin/bedrock-admin ./cmd/bedrock-admin
 	go build -o bin/bedrock ./cmd/bedrock
+	go build -o bin/bedrock-fleet ./cmd/bedrock-fleet
 	go build -o bin/bedrock-fleet-web ./cmd/bedrock-fleet-web
 
 # The fleet web app's container image (deploy/docker/Dockerfile).

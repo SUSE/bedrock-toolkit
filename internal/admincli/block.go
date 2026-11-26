@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -40,6 +41,8 @@ bedrock-admin block apply. bedrock-admin block status shows the result.`,
 	return cmd
 }
 
+var accountRe = regexp.MustCompile(`^\d{12}$`)
+
 func (a *App) blockPolicyCmd() *cobra.Command {
 	var out, acct, adminPS string
 	cmd := &cobra.Command{
@@ -50,7 +53,7 @@ instructions for your AWS Organizations admin. It changes nothing in AWS.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if acct == "" {
-				c, err := a.fleetClients(cmd.Context(), "")
+				c, err := a.ProfileClients(cmd.Context(), "")
 				if err != nil {
 					return err
 				}
@@ -61,7 +64,7 @@ instructions for your AWS Organizations admin. It changes nothing in AWS.`,
 			if err := os.WriteFile(out, []byte(policy.Block(adminPS)), 0o644); err != nil {
 				return err
 			}
-			a.printf("%s", account.Instructions(out, acct, adminPS))
+			a.Printf("%s", account.Instructions(out, acct, adminPS))
 			return nil
 		},
 	}
@@ -97,7 +100,7 @@ the one an existing deny leaves out, else BedrockAdmin. A deny applied by an SCP
 the account: status shows "no" for it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := a.fleetClients(cmd.Context(), "")
+			c, err := a.ProfileClients(cmd.Context(), "")
 			if err != nil {
 				return err
 			}
@@ -197,7 +200,7 @@ It asks before changing anything unless --yes is given; --dry-run only shows wha
 			if method == "scp" && (len(userSets) > 0 || ssoRegion != "" || instance != "") {
 				return errors.New("--user-permission-set, --sso-region and --instance-arn are for --method permission-set")
 			}
-			c, err := a.fleetClients(ctx, ssoRegion)
+			c, err := a.ProfileClients(ctx, ssoRegion)
 			if err != nil {
 				return err
 			}
@@ -266,12 +269,12 @@ func (a *App) applyBlock(ctx context.Context, p *plan.Plan) error {
 		if it.Apply == nil {
 			continue
 		}
-		a.info("- %s\n", it.Target)
+		a.Info("- %s\n", it.Target)
 		if err := it.Apply(ctx); err != nil {
 			return err
 		}
 	}
-	a.info("Done. The setup admin can check it with bedrock-admin block status.\n")
+	a.Info("Done. The setup admin can check it with bedrock-admin block status.\n")
 	return nil
 }
 

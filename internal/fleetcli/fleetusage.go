@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"fmt"
@@ -84,29 +84,29 @@ func writeFleetUsage(a *App, q fleetQuery, reports []fleet.Report, us, prev map[
 	if a.sharing() {
 		return writeFleetUsageShare(a, q, title, asOf, out)
 	}
-	a.printf("%s (%d setups, %s)\n", title, len(out.Setups), asOf)
+	a.Printf("%s (%d setups, %s)\n", title, len(out.Setups), asOf)
 	if len(us) == 0 {
-		a.printf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC once applied with this version.\n", month)
+		a.Printf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC once applied with this version.\n", month)
 		writeNoData(a, out.NoData)
 		return nil
 	}
 	if q.By == "product" {
 		rows, bars := fleetProductRows(out, q.Product == "", true)
 		usage.WriteTable(a.Out, rows, bars)
-		a.printf("ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.\n")
+		a.Printf("ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.\n")
 		writeCompareNote(a, out.Compare, out.CompareThrough)
 	} else {
 		rows, bars, partial := fleetDayRows(out, true)
 		usage.WriteTable(a.Out, rows, bars)
 		if out.ForecastUSD != nil && month == now.Format("2006-01") {
-			a.printf("Forecast for the end of %s: $%.2f, at the pace of the complete days.\n", monthName(month), *out.ForecastUSD)
+			a.Printf("Forecast for the end of %s: $%.2f, at the pace of the complete days.\n", monthName(month), *out.ForecastUSD)
 		}
-		a.printf("ACTIVE: users who spent at least $0.01 that day. SPEND is tracked spend of personal roles.\n")
+		a.Printf("ACTIVE: users who spent at least $0.01 that day. SPEND is tracked spend of personal roles.\n")
 		if out.Compare != "" {
-			a.printf("%s: that month's cumulative spend on the same day of the month.\n", strings.ToUpper(shortMonth(out.Compare)))
+			a.Printf("%s: that month's cumulative spend on the same day of the month.\n", strings.ToUpper(shortMonth(out.Compare)))
 		}
 		if partial {
-			a.printf("* still being billed: AWS adds spend up to a day late.\n")
+			a.Printf("* still being billed: AWS adds spend up to a day late.\n")
 		}
 	}
 	writeNoData(a, out.NoData)
@@ -199,7 +199,7 @@ func fleetDayRows(out FleetUsageJSON, text bool) (rows [][]string, bars []string
 
 func writeNoData(a *App, names []string) {
 	if len(names) > 0 {
-		a.printf("No daily data from %s (older version, reporting off, or the daily run hasn't happened yet).\n", strings.Join(names, ", "))
+		a.Printf("No daily data from %s (older version, reporting off, or the daily run hasn't happened yet).\n", strings.Join(names, ", "))
 	}
 }
 
@@ -243,7 +243,7 @@ func writeFleetMonths(a *App, q fleetQuery, months []string, reports []fleet.Rep
 			"PARTIAL: the current month, still being billed.",
 		})
 	}
-	a.printf("%s\n\n", title)
+	a.Printf("%s\n\n", title)
 	top, partial := 0.0, false
 	for _, m := range out.Months {
 		top = max(top, m.TrackedUSD)
@@ -262,10 +262,10 @@ func writeFleetMonths(a *App, q fleetQuery, months []string, reports []fleet.Rep
 		bars = append(bars, usage.Bar(m.TrackedUSD, top, fleetBarWidth))
 	}
 	usage.WriteTable(a.Out, rows, bars)
-	a.printf("\nACTIVE: users who spent at least $0.01 in the month, of those onboarded; - when no setup sent daily usage that month.\n")
-	a.printf("SPEND is tracked spend of personal roles. Setups send daily usage from v1.2.0 on.\n")
+	a.Printf("\nACTIVE: users who spent at least $0.01 in the month, of those onboarded; - when no setup sent daily usage that month.\n")
+	a.Printf("SPEND is tracked spend of personal roles. Setups send daily usage from v1.2.0 on.\n")
 	if partial {
-		a.printf("* this month, still being billed.\n")
+		a.Printf("* this month, still being billed.\n")
 	}
 	writeOldDefaultProduct(a, reports)
 	return nil

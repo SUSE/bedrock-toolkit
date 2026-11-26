@@ -131,9 +131,9 @@ Export Then Plan Shows No Changes
 
 Fleet Init Creates The Central Report Bucket
     [Documentation]    --accounts, so the run needs no AWS Organizations permission.
-    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
+    Fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
     ...    --yes    config=none
-    ${out}=    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ${out}=    Fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
     ...    --accounts    ${ACCOUNT}    --dry-run    config=none
     Should Contain    ${out}    No changes
 
@@ -141,12 +141,12 @@ Fleet Finds The Tagged Bucket Without --bucket
     [Documentation]    Lists and reads the tags of every bucket in the account. With -f the run's file
     ...    gives the region the admin profile lacks. Another run's report bucket in the same account
     ...    makes the choice ambiguous; then the error must list this one.
-    ${r}=    Admin    fleet    init    --accounts    ${ACCOUNT}    --dry-run    rc=any    output=result
+    ${r}=    Fleet    init    --accounts    ${ACCOUNT}    --dry-run    rc=any    output=result
     Should Contain    ${r.stdout}${r.stderr}    ${N}[report_bucket]
     IF    ${r.rc} == 0    Should Contain    ${r.stdout}    No changes
 
 Fleet Init Refuses The Setup's Cost Export Bucket
-    ${r}=    Admin    fleet    init    --bucket    ${N}[bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
+    ${r}=    Fleet    init    --bucket    ${N}[bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
     ...    --dry-run    config=none    rc=any    output=result
     Should Not Be Equal As Integers    ${r.rc}    0
 
@@ -173,32 +173,32 @@ The Lambda Sends The Daily Report And Usage
     Should Be Equal    ${u}[month]    ${report}[month]
 
 Fleet Report Shows The Setup
-    ${f}=    Admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --json
+    ${f}=    Fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --json
     ...    config=none
     ${mine}=    Evaluate    [r for r in $f["reports"] if r["account"] == $ACCOUNT and r["id"] == $ID]
     Length Should Be    ${mine}    1
     Should Be Equal    ${mine}[0][product]    ${PRODUCT}
     Should Not Contain    ${f}    problems
-    ${p}=    Admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --by    product
+    ${p}=    Fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --by    product
     ...    --json    config=none
     Should Contain    ${p}[setups]    ${ACCOUNT}/${ID}
     # The month view reads the usage files the daily Lambda wrote to the run's own report bucket.
-    ${m}=    Admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --by    month
+    ${m}=    Fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --by    month
     ...    --months    1    --json    config=none
     Length Should Be    ${m}[months]    1
     Should Be Equal As Integers    ${m}[months][0][setups]    1
     Should Be True    ${m}[months][0][partial]
-    ${d}=    Admin    fleet    show    ${ACCOUNT}/${ID}    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ${d}=    Fleet    show    ${ACCOUNT}/${ID}    --bucket    ${N}[report_bucket]    --region    ${REGION}
     ...    --json    config=none
     Should Be Equal    ${d}[report][id]    ${ID}
     Should Be True    ${d}[stats][has_usage]
 
 Fleet Init --events Sends The Bucket's Events To A Queue
-    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
+    Fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
     ...    --events    --yes    config=none
     Report Events Queue Should Exist
     # Without the flag, fleet init keeps the queue.
-    ${out}=    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ${out}=    Fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
     ...    --accounts    ${ACCOUNT}    --dry-run    config=none
     Should Contain    ${out}    No changes
 
@@ -222,7 +222,7 @@ The Web App Finds The Queue And Shows A New Report
     Wait Until Keyword Succeeds    1 min    3 s    Fleet Web Should List    ${RUN}w
 
 The Web App Falls Back To Pull Without The Queue
-    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
+    Fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}    --accounts    ${ACCOUNT}
     ...    --events\=false    --yes    config=none
     Report Events Queue Should Not Exist
     Wait Until Keyword Succeeds    3 min    5 s    Fleet Web Mode Should Be    pull
@@ -236,55 +236,55 @@ Fleet Group Add Creates The Access Point
     ${other}=    Put Other Report    ${RUN}x
     Set Suite Variable    ${OTHER_KEY}    ${other}
     ${reader}=    Create Fleet Role    reader
-    ${r}=    Admin    fleet    group    add    ${RUN}    --member    ${ACCOUNT}/${ID}    --reader    ${reader}
+    ${r}=    Fleet    group    add    ${RUN}    --member    ${ACCOUNT}/${ID}    --reader    ${reader}
     ...    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes    config=none    output=result
-    Should Contain    ${r.stdout}${r.stderr}    bedrock-admin fleet group use arn:aws:s3:${REGION}:${ACCOUNT}:accesspoint/bedrock-${RUN}
-    ${g}=    Admin    fleet    group    show    ${RUN}    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    Should Contain    ${r.stdout}${r.stderr}    bedrock-fleet group use arn:aws:s3:${REGION}:${ACCOUNT}:accesspoint/bedrock-${RUN}
+    ${g}=    Fleet    group    show    ${RUN}    --bucket    ${N}[report_bucket]    --region    ${REGION}
     ...    --json    config=none
     Should Be Equal    ${g}[members]    ${{ [$ACCOUNT + "/" + $ID] }}
     Set Suite Variable    ${GROUP_AP}    ${g}[access_point]
-    ${again}=    Admin    fleet    group    add    ${RUN}    --member    ${ACCOUNT}/${ID}
+    ${again}=    Fleet    group    add    ${RUN}    --member    ${ACCOUNT}/${ID}
     ...    --bucket    ${N}[report_bucket]    --region    ${REGION}    --dry-run    config=none
     Should Contain    ${again}    No changes
-    ${init}=    Admin    fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ${init}=    Fleet    init    --bucket    ${N}[report_bucket]    --region    ${REGION}
     ...    --accounts    ${ACCOUNT}    --dry-run    config=none
     Should Contain    ${init}    No changes
-    ${byg}=    Admin    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --by    group
+    ${byg}=    Fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --by    group
     ...    --json    config=none
     ${row}=    Evaluate    [x for x in $byg["groups"] if x["group"] == $RUN][0]
     Should Be Equal As Integers    ${row}[setups]    1
 
 The Group's Reader Reads Only The Group
     Allow Group Reader    ${GROUP_AP}
-    ${use}=    Admin As    reader    fleet    group    use    ${GROUP_AP}
+    ${use}=    Fleet As    reader    group    use    ${GROUP_AP}
     Should Contain    ${use}    Saved group ${RUN}
-    ${f}=    Admin As    reader    fleet    report    --json
+    ${f}=    Fleet As    reader    report    --json
     ${keys}=    Evaluate    sorted(r["account"] + "/" + r["id"] for r in $f["reports"])
     Should Be Equal    ${keys}    ${{ [$ACCOUNT + "/" + $ID] }}
-    ${p}=    Admin As    reader    fleet    report    --by    product    --json
+    ${p}=    Fleet As    reader    report    --by    product    --json
     Should Contain    ${p}[setups]    ${ACCOUNT}/${ID}
-    ${d}=    Admin As    reader    fleet    show    ${ACCOUNT}/${ID}    --json
+    ${d}=    Fleet As    reader    show    ${ACCOUNT}/${ID}    --json
     Should Be Equal    ${d}[report][id]    ${ID}
-    ${l}=    Admin As    reader    fleet    group    list    --json
+    ${l}=    Fleet As    reader    group    list    --json
     Should Be True    ${l}[saved][0][readable]
 
 The Group's Reader Is Denied Outside The Group
     Read Through Access Point Should Be Denied    reader    ${GROUP_AP}    ${OTHER_KEY}
-    ${r}=    Admin As    reader    fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
+    ${r}=    Fleet As    reader    report    --bucket    ${N}[report_bucket]    --region    ${REGION}
     ...    --group    ${RUN}x    rc=any    output=result
     Should Not Be Equal As Integers    ${r.rc}    0
-    ${w}=    Admin As    reader    fleet    group    add    ${RUN}    --member    ${ACCOUNT}
+    ${w}=    Fleet As    reader    group    add    ${RUN}    --member    ${ACCOUNT}
     ...    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes    rc=any    output=result
     Should Not Be Equal As Integers    ${w.rc}    0
 
 Fleet Group Remove Deletes The Access Point
-    Admin    fleet    group    remove    ${RUN}    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes
+    Fleet    group    remove    ${RUN}    --bucket    ${N}[report_bucket]    --region    ${REGION}    --yes
     ...    config=none
-    ${l}=    Admin    fleet    group    list    --bucket    ${N}[report_bucket]    --region    ${REGION}    --json
+    ${l}=    Fleet    group    list    --bucket    ${N}[report_bucket]    --region    ${REGION}    --json
     ...    config=none
     ${names}=    Evaluate    [g["name"] for g in $l.get("groups", [])]
     Should Not Contain    ${names}    ${RUN}
-    ${gone}=    Admin As    reader    fleet    group    list    --json
+    ${gone}=    Fleet As    reader    group    list    --json
     Should Not Be True    ${gone}[saved][0][readable]
 
 Export Keeps The Report Settings

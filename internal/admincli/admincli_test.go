@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	btypes "github.com/aws/aws-sdk-go-v2/service/bedrock/types"
 
+	"github.com/SUSE/bedrock-toolkit/internal/cliapp"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
 	"github.com/SUSE/bedrock-toolkit/internal/sso"
@@ -97,8 +98,8 @@ func TestLegacyBlockWarns(t *testing.T) {
 		"models: [us.anthropic.claude-sonnet-4-5-20250929-v1:0]\ndefaults: {limit_usd: 50}\nblock_direct_calls: {enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := &App{File: f, Err: &bytes.Buffer{}}
-	if _, err := a.load(); err != nil {
+	a := &App{Base: &cliapp.Base{File: f, Err: &bytes.Buffer{}}}
+	if _, err := a.Load(); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(a.Err.(*bytes.Buffer).String(), "bedrock-admin block") {

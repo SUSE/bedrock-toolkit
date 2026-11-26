@@ -1,4 +1,4 @@
-package admincli
+package fleetcli
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	s3ctypes "github.com/aws/aws-sdk-go-v2/service/s3control/types"
 	"github.com/aws/smithy-go"
 
+	"github.com/SUSE/bedrock-toolkit/internal/cliapp"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/plan"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
@@ -251,7 +252,7 @@ func TestHasStatement(t *testing.T) {
 }
 
 func TestSavedGroups(t *testing.T) {
-	a := &App{GroupsFile: filepath.Join(t.TempDir(), "cfg", "fleet-groups.json")}
+	a := &App{Base: &cliapp.Base{}, GroupsFile: filepath.Join(t.TempDir(), "cfg", "fleet-groups.json")}
 	s, err := a.loadSavedGroups()
 	if err != nil || len(s.Groups) != 0 {
 		t.Fatal(s, err)
@@ -293,7 +294,7 @@ func TestWriteFleetByGroup(t *testing.T) {
 		t.Fatalf("%+v", row)
 	}
 	var out bytes.Buffer
-	a := &App{Out: &out}
+	a := &App{Base: &cliapp.Base{Out: &out}}
 	if err := writeFleetByGroup(a, []FleetGroupRowJSON{row, {Group: "team-b", Members: []string{"3"}, Setups: 1, SpendUSD: 20}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -318,14 +319,14 @@ func TestFleetGroupFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"fleet", "group", "add", "Team"}, "group name"},
-		{[]string{"fleet", "group", "add", "team-a"}, "--member"},
-		{[]string{"fleet", "group", "add", "team-a", "--member", "1"}, "12-digit"},
-		{[]string{"fleet", "group", "add", "team-a", "--reader", "arn:aws:iam::111122223333:role/*"}, "reader"},
-		{[]string{"fleet", "group", "use", "team-z"}, "isn't saved"},
-		{[]string{"fleet", "report", "--by", "group", "--group", "team-a"}, "--group"},
-		{[]string{"fleet", "report", "--by", "group", "--product", "x"}, "--product"},
-		{[]string{"fleet", "report", "--group", "Team"}, "group name"},
+		{[]string{"group", "add", "Team"}, "group name"},
+		{[]string{"group", "add", "team-a"}, "--member"},
+		{[]string{"group", "add", "team-a", "--member", "1"}, "12-digit"},
+		{[]string{"group", "add", "team-a", "--reader", "arn:aws:iam::111122223333:role/*"}, "reader"},
+		{[]string{"group", "use", "team-z"}, "isn't saved"},
+		{[]string{"report", "--by", "group", "--group", "team-a"}, "--group"},
+		{[]string{"report", "--by", "group", "--product", "x"}, "--product"},
+		{[]string{"report", "--group", "Team"}, "group name"},
 	} {
 		t.Setenv("HOME", t.TempDir())
 		if code, _, errs := run(t, c.args...); code == 0 || !strings.Contains(errs, c.want) {

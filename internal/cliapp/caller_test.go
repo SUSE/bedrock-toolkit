@@ -1,4 +1,4 @@
-package admincli
+package cliapp
 
 import (
 	"context"

@@ -37,7 +37,7 @@ func (a *App) sendReport(ctx context.Context, cfg *config.Config, c *awsx.Client
 	if cfg.Report.Emails() {
 		what = "with emails"
 	}
-	a.info("Sent the central report to s3://%s/%s (%s).\n", cfg.Report.Bucket, fleet.Key(c.Account, cfg.ID), what)
+	a.Info("Sent the central report to s3://%s/%s (%s).\n", cfg.Report.Bucket, fleet.Key(c.Account, cfg.ID), what)
 }
 
 // applied reports whether apply changed or checked everything without a failure (pending items such

@@ -1,4 +1,4 @@
-package admincli
+package cliapp
 
 import (
 	"context"
@@ -13,9 +13,9 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
 )
 
-// connect is awsx.New for bedrock-admin: it refuses a Bedrock user's own credentials.
-func (a *App) connect(ctx context.Context, cfg *config.Config, region, account string) (*awsx.Clients, error) {
-	c, err := awsx.New(ctx, a.profile(cfg), region, account)
+// Connect is awsx.New for the admin CLIs: it refuses a Bedrock user's own credentials.
+func (a *Base) Connect(ctx context.Context, cfg *config.Config, region, account string) (*awsx.Clients, error) {
+	c, err := awsx.New(ctx, a.ProfileFor(cfg), region, account)
 	if err != nil {
 		return nil, err
 	}
