@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import os
 import random
+import re
 import secrets
 import signal
 import socket
@@ -495,6 +496,26 @@ class FleetWeb:
 
     def fill(self, selector, value):
         self.page.locator(selector).first.fill(value)
+
+    def table_column(self, header, table="table#t0"):
+        """The cell texts under the header that starts with the given text, top to bottom."""
+        return self.page.locator(table).first.evaluate("""(t, h) => {
+            const i = [...t.tHead.rows[0].cells].findIndex(c => c.innerText.trim().startsWith(h));
+            if (i < 0) throw new Error('no column ' + h);
+            return [...t.tBodies[0].rows].filter(r => r.cells.length > i).map(r => r.cells[i].innerText.trim());
+        }""", header)
+
+    def numbers_should_be_sorted(self, values, direction="desc"):
+        """Checks money/number texts are in order; '-' and '—' (no value) must come last."""
+        def num(v):
+            m = re.search(r"-?[\d,]+(?:\.\d+)?", v.replace("$", ""))
+            return None if v in ("", "-", "—") or not m else float(m.group().replace(",", ""))
+        nums = [num(v) for v in values]
+        have = [n for n in nums if n is not None]
+        if nums[:len(have)] != have:
+            raise AssertionError(f"missing values are not last: {values}")
+        if have != sorted(have, reverse=direction == "desc"):
+            raise AssertionError(f"not sorted {direction}: {values}")
 
     def option_values(self, selector):
         return self.page.locator(selector + " option").evaluate_all("os => os.map(o => o.value)")

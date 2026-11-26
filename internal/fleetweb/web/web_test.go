@@ -291,7 +291,7 @@ func TestAccountNames(t *testing.T) {
 func TestBadFilters(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
-	for _, path := range []string{"/setups?sort=name", "/products?month=2026-13", "/products?month=2027-01", "/months?months=99", "/products?product=nope",
+	for _, path := range []string{"/products?month=2026-13", "/products?month=2027-01", "/months?months=99", "/products?product=nope",
 		"/setups?account=12", "/?month=2026-13", "/?month=2027-01", "/?compare=2026-05", "/?call_region=nowhere",
 		"/?compare=2026-01&compare=2026-02&compare=2026-03&compare=2026-04&compare=2025-01&compare=2025-02&compare=2025-03&compare=2025-04&compare=2025-05&compare=2025-06&compare=2025-07&compare=2025-08&compare=2025-09",
 		"/api/dashboard?month=2026-13"} {

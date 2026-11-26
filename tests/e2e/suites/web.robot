@@ -181,6 +181,54 @@ Filter Controls Line Up And Buttons Are Readable In Both Themes
     END
     No Browser Errors
 
+Column Headers Sort The Tables
+    Sign In As    global    /setups
+    ${active}=    Get Attribute    table#t0 th:has-text("Spend")    aria-sort
+    Should Be Equal    ${active}    descending    spend, largest first, is the default
+    @{spend}=    Table Column    Spend
+    Numbers Should Be Sorted    ${spend}    desc
+    Click And Wait For Navigation    table#t0 th a.sorter:has-text("Setup")
+    ${path}=    Current Path
+    Should Contain    ${path}    sort=setup
+    @{ids}=    Table Column    Setup
+    ${sorted}=    Evaluate    sorted($ids, key=str.lower)
+    Lists Should Be Equal    ${ids}    ${sorted}    text sorts A to Z first
+    Click And Wait For Navigation    table#t0 th a.sorter:has-text("Setup")
+    ${path}=    Current Path
+    Should Contain    ${path}    dir=desc
+    @{desc}=    Table Column    Setup
+    ${reversed}=    Evaluate    sorted($ids, key=str.lower, reverse=True)
+    Lists Should Be Equal    ${desc}    ${reversed}
+    ${csv}    ${name}=    Download    form.filters a[download]
+    @{lines}=    Split To Lines    ${csv}
+    ${rows}=    Get Length    ${lines}
+    FOR    ${i}    IN RANGE    1    ${rows}
+        ${id}=    Evaluate    $desc[$i - 1].splitlines()[0]    # the cell is the ID over its account
+        Should Contain    ${lines}[${i}]    ,${id},    the CSV follows the table's order
+    END
+    Click And Wait For Navigation    form.filters button[type="submit"]
+    ${path}=    Current Path
+    Should Contain    ${path}    dir=desc    the filters keep the order
+    Go To    /regions
+    Click And Wait For Navigation    table#t0 th a.sorter:has-text("Spend")
+    @{spend}=    Table Column    Spend
+    Numbers Should Be Sorted    ${spend}    desc
+    Click And Wait For Navigation    table#t0 th a.sorter:has-text("Spend")
+    @{spend}=    Table Column    Spend
+    Numbers Should Be Sorted    ${spend}    asc
+    ${status}=    Go To    /setups?sort=nope
+    Should Be Equal As Integers    ${status}    400
+    Go To    /
+    Click    table#setups th:has-text("Users")
+    @{users}=    Table Column    Users    table#setups
+    Numbers Should Be Sorted    ${users}    desc    # the dashboard sorts in the page, numbers largest first
+    Sign In As    group    /setups?sort=setup&dir=desc
+    @{ids}=    Table Column    Setup
+    FOR    ${id}    IN    @{ids}
+        Should Contain    ${id}    111122223333    a group admin's sorted table is still only their group
+    END
+    No Browser Errors Except Status Pages
+
 A Group Admin Sees Only Their Group
     Sign In As    group
     ${scope}=    Get Text    .pill.scope

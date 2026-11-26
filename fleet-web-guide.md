@@ -367,6 +367,17 @@ tracked spend from its daily usage when that is fresh, else its budgets' spend, 
 their own groups. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
 for the signed-in user, with the same filters; signed out, they answer 401 rather than redirect.
 
+Click a column header to sort a report page's table by it; click it again to flip the order. The
+order is in the URL (`sort=<column>&dir=asc|desc`), so the filters, CSV export and bookmarks keep
+it, and it works without JavaScript. `sort` is the column's header in lower case with spaces as
+dashes and units left out (`spend`, `set-up`, `region`, `vs` for the change column); an unknown
+column is a 400 that lists the page's columns. Numbers sort largest first and text A to Z unless
+`dir` says otherwise; cells with no value (`-`) go last either way, and ties keep the page's
+order. **Active** (`3/9`) sorts by the active users, not the share. `/setups` sorts by spend by
+default; the CLI's `fleet report --sort` keys (`spend`, `forecast`, `set-up`, `onboarded`) work
+the same here, and the other columns are web-only. The dashboard's setups, a setup's users, and
+the access and audit tables sort in the page instead.
+
 Charts and the access and audit pages are web-only, and changes (groups, setups) stay in the CLI.
 
 Health, for load balancers and monitoring, without signing in:

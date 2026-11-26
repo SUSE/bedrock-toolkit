@@ -212,7 +212,13 @@
     t.querySelectorAll("th.sortable").forEach(function (th, col) {
       th.tabIndex = 0;
       function sort() {
-        var dir = th.getAttribute("aria-sort") === "descending" ? "ascending" : "descending";
+        var cur = th.getAttribute("aria-sort"), dir;
+        if (cur) dir = cur === "descending" ? "ascending" : "descending";
+        else {
+          // First click: numbers largest first, text A to Z, as on the server-sorted pages.
+          var first = rows.map(key).filter(function (v) { return v !== "" && v !== "—" && v !== "-"; })[0];
+          dir = typeof first === "number" ? "descending" : "ascending";
+        }
         t.querySelectorAll("th").forEach(function (x) { x.removeAttribute("aria-sort"); });
         th.setAttribute("aria-sort", dir);
         function key(r) {
@@ -225,7 +231,8 @@
         }
         rows.sort(function (a, b) {
           var x = key(a), y = key(b), r;
-          if (x === "" || x === "—") r = 1; else if (y === "" || y === "—") r = -1;
+          var xm = x === "" || x === "—" || x === "-", ym = y === "" || y === "—" || y === "-";
+          if (xm || ym) r = (xm ? 1 : 0) - (ym ? 1 : 0);
           else r = (x < y ? -1 : x > y ? 1 : 0) * (dir === "ascending" ? 1 : -1);
           return r;
         });

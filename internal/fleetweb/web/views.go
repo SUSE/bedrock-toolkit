@@ -32,6 +32,8 @@ type query struct {
 	Month    string
 	Months   int
 	Sort     string
+	// Dir is asc or desc; empty is the column's default.
+	Dir string
 	// All shows the uninstalled and moved setups that the setups view hides, as --all does.
 	All bool
 	// names are the configured account names (not a filter).
@@ -65,10 +67,16 @@ func list(q url.Values, name string) []string {
 // parseQuery reads and checks the filters, as fleet report checks its flags.
 func parseQuery(q url.Values, now time.Time) (query, error) {
 	r := query{By: cmp.Or(q.Get("by"), "setup"), Accounts: list(q, "account"), IDs: list(q, "id"), Group: q.Get("group"),
-		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: cmp.Or(q.Get("sort"), "spend"), Months: 6,
+		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: q.Get("sort"), Dir: q.Get("dir"), Months: 6,
 		All: q.Get("all") == "1"}
 	if !slices.Contains(Views, r.By) {
 		return r, fmt.Errorf("unknown view %q", r.By)
+	}
+	if r.By == "setup" {
+		r.Sort = cmp.Or(r.Sort, "spend")
+	}
+	if err := checkSort(q); err != nil {
+		return r, err
 	}
 	cur := now.UTC().Format("2006-01")
 	if r.Month == "" {
@@ -89,9 +97,6 @@ func parseQuery(q url.Values, now time.Time) (query, error) {
 			return r, fmt.Errorf("months: 1 to %d", data.Months)
 		}
 		r.Months = n
-	}
-	if err := fleet.SortReports(nil, r.Sort, nil); err != nil {
-		return r, err
 	}
 	if r.Group != "" {
 		if err := fleet.CheckGroupName(r.Group); err != nil {
@@ -122,7 +127,8 @@ func (q query) values() url.Values {
 	if q.Months != 6 {
 		v.Set("months", strconv.Itoa(q.Months))
 	}
-	set("sort", q.Sort, "spend")
+	set("sort", q.Sort, map[bool]string{true: "spend"}[q.By == "setup"])
+	set("dir", q.Dir, "")
 	if q.All && q.By == "setup" {
 		v.Set("all", "1")
 	}
@@ -141,6 +147,8 @@ type cell struct {
 	// Href links the text; Sub is a second, muted line.
 	Href string
 	Sub  string
+	// SortNum is the value the cell sorts by when its text doesn't say it (a time).
+	SortNum *float64
 }
 
 type table struct {
@@ -149,6 +157,9 @@ type table struct {
 	Rows   [][]cell
 	// Foot is a totals row.
 	Foot []cell
+	// sorted is the 1-based column the rows are sorted by (0: the view's order); desc its direction.
+	sorted int
+	desc   bool
 }
 
 // result is a view: its tables, notes, and the CSV of its main table (plain numbers).
@@ -193,6 +204,16 @@ func usageOf(us map[string]*usage.FleetUsage, reports []fleet.Report) map[string
 	return out
 }
 
+// reported is how long ago t was, sorting by t.
+func reported(now, t time.Time) cell {
+	c := txt(ago(now, t))
+	if !t.IsZero() {
+		v := float64(t.Unix())
+		c.SortNum = &v
+	}
+	return c
+}
+
 func ago(now, t time.Time) string {
 	if t.IsZero() {
 		return "-"
@@ -209,8 +230,8 @@ func ago(now, t time.Time) string {
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
 
-// build makes the view q asks for, from what the admin may see.
-func build(v *data.View, q query, now time.Time) (result, error) {
+// buildView makes the view q asks for, from what the admin may see.
+func buildView(v *data.View, q query, now time.Time) (result, error) {
 	reports, groups, err := scope(v, q)
 	if err != nil {
 		return result{}, err
@@ -232,6 +253,15 @@ func build(v *data.View, q query, now time.Time) (result, error) {
 	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
 }
 
+// build makes the view and sorts its main table as q asks.
+func build(v *data.View, q query, now time.Time) (result, error) {
+	res, err := buildView(v, q, now)
+	if err != nil {
+		return res, err
+	}
+	return res, sortTable(&res, q)
+}
+
 func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q query, now time.Time) result {
 	month := now.UTC().Format("2006-01")
 	compare := prevMonth(month)
@@ -245,7 +275,9 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		stats[k] = fleet.StatsOf(r, us[k], prev[k], month, compare, fleet.Pick{}, now)
 	}
 	reports = slices.Clone(reports)
-	_ = fleet.SortReports(reports, q.Sort, stats)
+	if fleet.SortReports(reports, q.Sort, stats) != nil { // a column key: sortTable sorts
+		_ = fleet.SortReports(reports, "spend", stats)
+	}
 	res := result{Title: "Fleet report, " + now.UTC().Format("January 2, 2006"),
 		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "FORECAST (USD)", "VS " + compare, "MONTH", "REPORTED", "STATUS"}}
 	t := table{Header: []string{"Setup", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Forecast", "vs " + shortMonth(compare), "Reported", "Status"}}
@@ -269,7 +301,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		t.Rows = append(t.Rows, []cell{{Text: r.ID, Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
 			txt(r.Region), txt(r.Version), txt(products), num(r.Users.Onboarded),
 			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), {Text: forecast, Numeric: true}, vs,
-			txt(ago(now, r.ReportedAt)), {Text: stat.Text, Badge: stat.Class}})
+			reported(now, r.ReportedAt), {Text: stat.Text, Badge: stat.Class}})
 		row := []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
 			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), csvForecast, csvVs, r.Month,
 			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status}
