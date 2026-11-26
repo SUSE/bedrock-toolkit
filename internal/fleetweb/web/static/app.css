@@ -219,6 +219,9 @@ tbody tr:hover td{background:var(--panel2)}
 tfoot td{font-weight:600;border-top:1px solid var(--line)}
 .n,td.num,th.num{text-align:right;white-space:nowrap}
 td.key{white-space:nowrap;max-width:28ch;overflow:hidden;text-overflow:ellipsis}
+/* IDs, IdP groups and ARNs as chips: one line each, cut with an ellipsis (full value in the title);
+   chips wrap between each other, never inside. */
+.chips code{white-space:nowrap;word-break:normal;max-width:36ch;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 /* In a narrow card, the key column takes what the numbers leave and cuts with an ellipsis. */
 table.fit td.key{max-width:0;width:100%}
 table.fit td.num,table.fit th{white-space:nowrap}

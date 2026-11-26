@@ -460,11 +460,20 @@
     // same control focused and at the same scroll position.
     var back = null;
     try { back = JSON.parse(sessionStorage.getItem("refilter") || "null"); sessionStorage.removeItem("refilter"); } catch (e) {}
+    // Empty fields (an "All" option, a cleared date) stay out of the URL: /audit?event=denied, not
+    // /audit?event=denied&role=&person=. Without JS the form submits them all, which also works.
+    function go(f) {
+      var q = new URLSearchParams();
+      new FormData(f).forEach(function (v, k) { if (v !== "") q.append(k, v); });
+      var qs = q.toString();
+      location.assign((f.getAttribute("action") || location.pathname) + (qs ? "?" + qs : ""));
+    }
     document.querySelectorAll("form[data-autosubmit]").forEach(function (f) {
+      f.addEventListener("submit", function (e) { e.preventDefault(); go(f); });
       f.querySelectorAll("select, input:not([type=hidden])").forEach(function (c) {
         c.addEventListener("change", function () {
           try { sessionStorage.setItem("refilter", JSON.stringify({ path: location.pathname, name: c.name, y: window.scrollY })); } catch (e) {}
-          f.requestSubmit ? f.requestSubmit() : f.submit();
+          go(f);
         });
         if (back && back.path === location.pathname && c.name === back.name) {
           c.focus({ preventScroll: true });

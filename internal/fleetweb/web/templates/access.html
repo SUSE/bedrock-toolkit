@@ -3,10 +3,10 @@
 {{template "notices" .}}
 <div class="grid c12">
 <div class="card"><div class="chead"><div><h3>Global admins</h3><div class="hint">IdP groups that see every setup</div></div></div>
-{{range $a.GlobalIdP}}<code>{{.}}</code>{{else}}<p class="empty">No IdP group is mapped to global.</p>{{end}}</div>
+<div class="chips">{{range $a.GlobalIdP}}<code title="{{.}}">{{.}}</code>{{else}}<p class="empty">No IdP group is mapped to global.</p>{{end}}</div></div>
 <div class="card"><div class="chead"><div><h3>Group admins</h3><div class="hint">Each fleet group's IdP groups (web app) and IAM readers (CLI, through its access point)</div></div></div>
 <div class="scroll"><table id="access-groups" data-table><thead><tr><th class="sortable">Group</th><th class="sortable">Members</th><th class="sortable">IdP groups</th><th class="sortable">IAM readers</th></tr></thead><tbody>
-{{range $a.Groups}}<tr><td><a href="/?group={{.Name}}">{{.Name}}</a></td><td>{{range .Members}}<code>{{acct .}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td>{{range .IdPGroups}}<code>{{.}}</code>{{else}}<span class="hint">none: no web access</span>{{end}}</td><td>{{range .Readers}}<code>{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
+{{range $a.Groups}}<tr><td class="key" title="{{.Name}}"><a href="/?group={{.Name}}">{{.Name}}</a></td><td class="chips">{{range .Members}}<code title="{{acct .}}">{{acct .}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td class="chips">{{range .IdPGroups}}<code title="{{.}}">{{.}}</code>{{else}}<span class="hint">none: no web access</span>{{end}}</td><td class="chips">{{range .Readers}}<code title="{{.}}">{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="empty">No groups yet: <code>bedrock-admin fleet group create</code></td></tr>{{end}}
 </tbody></table></div></div>
 </div>

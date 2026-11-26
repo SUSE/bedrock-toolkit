@@ -606,7 +606,7 @@ Sign-Ins Filter And Page
     Go To    /audit
     Select And Wait For Navigation    select[name="event"]    denied
     ${path}=    Current Path
-    Should Start With    ${path}    /audit?event=denied&
+    Should Be Equal    ${path}    /audit?event=denied    empty filters stay out of the URL
     @{tags}=    Get Texts    table#audit-t tbody td:nth-child(2)
     Length Should Be    ${tags}    50
     FOR    ${t}    IN    @{tags}
@@ -617,6 +617,8 @@ Sign-Ins Filter And Page
     ${tip}=    Get Attribute    table#audit-t tbody td:nth-child(6) >> nth=0    title
     Should Contain    ${tip}    forwarded for    the raw addresses are in the tooltip
     Select And Wait For Navigation    select[name="role"]    group
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /audit?event=denied&role=group
     ${empty}=    Get Text    table#audit-t tbody td.empty
     Should Be Equal    ${empty}    No sign-ins match these filters.
     Go To    /audit?role=group
@@ -634,7 +636,13 @@ Sign-Ins Filter And Page
     END
     ${status}=    Go To    /audit?event=nope
     Should Be Equal As Integers    ${status}    400
+    Set Viewport Size    1107    800
     Go To    /access
+    ${wrapped}=    Run JavaScript    [...document.querySelectorAll('.chips code, #access-groups td.key a')].filter(c => c.getClientRects().length > 1 || c.getBoundingClientRect().height > 30).length
+    Should Be Equal As Integers    ${wrapped}    0    account IDs, IdP groups and group names stay on one line
+    ${cut}=    Run JavaScript    [...document.querySelectorAll('.chips code')].filter(c => c.scrollWidth > c.clientWidth && c.title !== c.textContent).length
+    Should Be Equal As Integers    ${cut}    0    a cut chip has its full value in the tooltip
+    Set Viewport Size    1440    900
     Click And Wait For Navigation    table#access-people a[href="/audit?person=mallory%40example.com"]
     ${person}=    Run JavaScript    document.querySelector('select[name="person"]').value
     Should Be Equal    ${person}    mallory@example.com

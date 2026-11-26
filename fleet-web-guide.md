@@ -417,6 +417,7 @@ and every list's empty choice is **All**. A list longer than 50 is a
 text box that suggests the values as you type. A filter applies as soon as it changes (a text box
 when you leave it or press Enter); without JavaScript, a **Show** button applies them. The URL
 parameters are unchanged, so links and bookmarks with several accounts (`account=a,b`) still work.
+Filters left at **All** stay out of the URL (`/audit?event=denied`, not `?event=denied&role=`).
 The pages have no download button; `fleet report --format csv` is the main export. For scripts,
 adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
 same filters and order, for the signed-in user.
