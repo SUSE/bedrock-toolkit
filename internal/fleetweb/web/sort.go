@@ -82,8 +82,13 @@ func sortTable(res *result, q query) error {
 			}
 		}
 	}
+	timeTable := len(t.Header) > 0 && (t.Header[0] == "Date" || t.Header[0] == "Month")
 	if q.Sort == "" {
-		return nil
+		if !timeTable {
+			return nil
+		}
+		// Time tables list the newest first unless sorted otherwise.
+		col, q.Dir = 0, "desc"
 	}
 	if col < 0 {
 		return fmt.Errorf("sort: no column %q here; use one of %s", q.Sort, strings.Join(keys, ", "))

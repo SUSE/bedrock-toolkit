@@ -73,7 +73,7 @@ Months Compare On The Dashboard
     ${delta}=    Get Text    .card.kpi >> nth=0 >> .delta
     Should Contain    ${delta}    vs
     Charts Should Render
-    ${series}=    Count Elements    [data-chart="spend"] .fallback thead th.num
+    ${series}=    Count Elements    [data-chart="spend"] .fallback thead th.num:has-text("cumulative")
     Should Be Equal As Integers    ${series}    3    this month and the two compared
     ${regions}=    Get Text    .grid.c3 .card >> nth=0 >> .hint
     Should Contain    ${regions}    vs
@@ -368,6 +368,47 @@ Column Headers Sort The Tables
         Should Contain    ${id}    111122223333    a group admin's sorted table is still only their group
     END
     No Browser Errors Except Status Pages
+
+Time Tables List The Newest First
+    [Documentation]    The chart tables and the day and month pages list the newest period first; the charts stay
+    ...    oldest to newest, and the model names in the ranking table stay on one line.
+    Sign In As    global
+    ${trend}=    Run Javascript    [...document.querySelectorAll('[data-chart=trend] tbody tr')].map(r => r.cells[0].dataset.v)
+    ${sorted}=    Evaluate    sorted($trend, reverse=True)
+    Should Be Equal    ${trend}    ${sorted}
+    ${now}=    Evaluate    datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m')    modules=datetime
+    Should Be Equal    ${trend}[0]    ${now}    the current month on top
+    ${days}=    Run Javascript    [...document.querySelectorAll('[data-chart=spend] tbody tr')].map(r => +r.cells[0].textContent)
+    ${sorted}=    Evaluate    sorted($days, reverse=True)
+    Should Be Equal    ${days}    ${sorted}
+    ${sort}=    Get Attribute    [data-chart=trend] th >> nth=0    aria-sort
+    Should Be Equal    ${sort}    descending
+    # The ranking: periods newest first, left to right; rows by the newest period's rank.
+    ${heads}=    Run Javascript    [...document.querySelectorAll('table[data-for="monthly-rank"] thead th')].slice(1).map(c => c.textContent.trim())
+    ${chart}=    Run Javascript    JSON.parse(document.getElementById('dash-data').textContent).monthly.periods
+    ${short}=    Evaluate    [__import__('datetime').date(int(m[:4]), int(m[5:]), 1).strftime('%b %Y') for m in reversed($chart)]
+    Should Be Equal    ${heads}    ${short}
+    ${ranks}=    Run Javascript    [...document.querySelectorAll('table[data-for="monthly-rank"] tbody tr')].map(r => r.cells[1].textContent.trim()).filter(v => v !== '—').map(v => +v.slice(1))
+    ${sorted}=    Evaluate    sorted($ranks)
+    Should Be Equal    ${ranks}    ${sorted}
+    Should Be Equal As Integers    ${ranks}[0]    1
+    # The table view follows the period and metric; long model names don't wrap.
+    Click    [data-chart=rank] .seg[data-view] button[data-v=table]
+    Click    [data-chart=rank] .seg[data-metric] button[data-v=spend]
+    ${shown}=    Run Javascript    [...document.querySelectorAll('[data-chart=rank] table[data-for]')].filter(t => !t.hidden).map(t => t.dataset.for)
+    Should Be Equal    ${shown}    ${{['monthly-spend']}}
+    ${wrap}=    Run Javascript    getComputedStyle(document.querySelector('table[data-for="monthly-spend"] tbody td')).whiteSpace + ' ' + getComputedStyle(document.querySelector('table[data-for="monthly-spend"] tbody td')).position
+    Should Be Equal    ${wrap}    nowrap sticky
+    Go To    /months
+    ${months}=    Table Column    Month
+    ${sorted}=    Evaluate    sorted($months, reverse=True)
+    Should Be Equal    ${months}    ${sorted}
+    ${sort}=    Get Attribute    table#t0 th >> nth=0    aria-sort
+    Should Be Equal    ${sort}    descending
+    Go To    /days
+    ${dates}=    Table Column    Date
+    ${sorted}=    Evaluate    sorted($dates, reverse=True)
+    Should Be Equal    ${dates}    ${sorted}
 
 Dashboard Cards Link To Their Rows
     [Documentation]    Each card opens the page and filter behind its number; a group admin stays in scope.

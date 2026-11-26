@@ -174,6 +174,10 @@
           card.classList.toggle("as-table", st.view === "table");
           if (st.view === "chart") chart.resize();
         } else draw();
+        // The rank chart's table follows its period and metric.
+        card.querySelectorAll("table[data-for]").forEach(function (t) {
+          t.hidden = t.getAttribute("data-for") !== (st.period || "monthly") + "-" + (st.metric || "rank");
+        });
       });
     });
   }

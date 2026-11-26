@@ -51,6 +51,49 @@ func TestSortTable(t *testing.T) {
 	}
 }
 
+func TestTimeTablesNewestFirst(t *testing.T) {
+	for _, tc := range []struct{ sort, dir, want string }{
+		{"", "", "2026-11 2026-10 2026-09"}, // no sort: newest first, shown as sorted descending
+		{"month", "asc", "2026-09 2026-10 2026-11"},
+		{"spend", "", "2026-10 2026-09 2026-11"},
+	} {
+		r := result{Tables: []table{{Header: []string{"Month", "Spend (USD)"}, Rows: [][]cell{
+			{txt("2026-09"), {Text: "2", Numeric: true}}, {txt("2026-10"), {Text: "3", Numeric: true}}, {txt("2026-11"), {Text: "1", Numeric: true}},
+		}}}, CSVRows: [][]string{{"2026-09"}, {"2026-10"}, {"2026-11"}}}
+		if err := sortTable(&r, query{Sort: tc.sort, Dir: tc.dir}); err != nil {
+			t.Fatal(err)
+		}
+		var got, csv []string
+		for i, row := range r.Tables[0].Rows {
+			got, csv = append(got, row[0].Text), append(csv, r.CSVRows[i][0])
+		}
+		if strings.Join(got, " ") != tc.want || strings.Join(csv, " ") != tc.want {
+			t.Errorf("sort=%s dir=%s: rows %v, csv %v, want %s", tc.sort, tc.dir, got, csv, tc.want)
+		}
+		if tc.sort == "" && (r.Tables[0].sorted != 1 || !r.Tables[0].desc) {
+			t.Errorf("no sort: sorted %d desc %v, want the month column descending", r.Tables[0].sorted, r.Tables[0].desc)
+		}
+	}
+}
+
+func TestForecastOn(t *testing.T) {
+	f := &forecastLine{FromDay: 10, From: 100, ToDay: 30, To: 300, Daily: 10}
+	for _, tc := range []struct {
+		day  int
+		cum  bool
+		want float64
+		ok   bool
+	}{{10, true, 0, false}, {11, true, 110, true}, {20, true, 200, true}, {30, true, 300, true}, {31, true, 0, false}, {15, false, 10, true}} {
+		got := forecastOn(f, tc.day, tc.cum)
+		if (got != nil) != tc.ok || (got != nil && *got != tc.want) {
+			t.Errorf("forecastOn(day %d, cumulative %v) = %v, want %v (%v)", tc.day, tc.cum, got, tc.want, tc.ok)
+		}
+	}
+	if forecastOn(nil, 12, true) != nil {
+		t.Error("no forecast: want nil")
+	}
+}
+
 func TestSortedPages(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")

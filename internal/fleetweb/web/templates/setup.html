@@ -35,8 +35,8 @@
 <div class="chead"><div><h3>Daily spend</h3><div class="hint">{{short $p.Detail.Month}}{{if $cmp}} vs {{short $cmp}} · bars: {{short $p.Detail.Month}}, line: {{short $cmp}}{{end}}{{if $p.Charts.Forecast}} · outlined: forecast{{end}}</div></div>
 <div class="tools"><span class="seg" data-mode><button type="button" data-v="daily" aria-pressed="true">Daily</button><button type="button" data-v="cumulative" aria-pressed="false">Cumulative</button></span>{{template "charttable"}}</div></div>
 <div class="plot" role="img" aria-label="Daily spend of the setup"></div>
-<div class="fallback scroll"><table><thead><tr><th>Day</th>{{range $p.Charts.Series}}<th class="num">{{.Name}}</th>{{end}}</tr></thead><tbody>
-{{range $i, $day := days $p.Charts.Series}}<tr><td>{{$day}}</td>{{range $p.Charts.Series}}<td class="num">{{with at .Daily $i}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
+{{$f := $p.Charts.Forecast}}<div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Day</th>{{range $p.Charts.Series}}<th class="sortable num">{{.Name}}</th>{{end}}{{if $f}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
+{{range $day := days $p.Charts.Series $f}}<tr><td>{{$day}}</td>{{range $p.Charts.Series}}<td class="num">{{with atDay .Daily $day}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}{{if $f}}<td class="num">{{with forecastOn $f $day false}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
 </tbody></table></div>
 </div>
 <div class="card">

@@ -199,6 +199,21 @@ func forecastOf(s series, month string, forecast *float64, now time.Time) *forec
 	return f
 }
 
+// forecastOn is the forecast for a day after the last with spend, cumulative or that day's
+// alone, as the charts draw it; nil for the other days.
+func forecastOn(f *forecastLine, day int, cumulative bool) *float64 {
+	if f == nil || day <= f.FromDay || day > f.ToDay {
+		return nil
+	}
+	if !cumulative {
+		v := f.Daily
+		return &v
+	}
+	v := f.From + (f.To-f.From)*float64(day-f.FromDay)/float64(max(1, f.ToDay-f.FromDay))
+	v = float64(int64(v*100+0.5)) / 100
+	return &v
+}
+
 // chartData is what the dashboard's charts draw. The same numbers are in the tables of the page.
 type chartData struct {
 	Series   []series      `json:"series"`

@@ -336,7 +336,10 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
   none).
 - **Monthly trend**: the last 12 months, the current one with its forecast remainder outlined.
 - **Model ranking over time**: each model's rank by spend per month or per day, as a bump chart, or
-  its share or spend; hover for its spend, share and users. **Top models** lists the month's
+  its share or spend; hover for its spend, share and users. The charts run oldest to newest; their
+  **Table** view lists the newest first: the days and months top down (with the forecast in its
+  own column), and in the ranking the periods left to right, rows by the newest period's rank,
+  the model column fixed while the table scrolls sideways. **Top models** lists the month's
   first five and their move since the month before.
 - Spend by the region users call from (as billed), by product and by group, with the change.
 - The setups, with their status, users, spend, change, forecast and last report; search, sort,
@@ -408,7 +411,9 @@ it, and it works without JavaScript. `sort` is the column's header in lower case
 dashes and units left out (`spend`, `set-up`, `region`, `vs` for the change column); an unknown
 column is a 400 that lists the page's columns. Numbers sort largest first and text A to Z unless
 `dir` says otherwise; cells with no value (`-`) go last either way, and ties keep the page's
-order. **Active** (`3/9`) sorts by the active users, not the share. `/setups` sorts by spend by
+order. **Active** (`3/9`) sorts by the active users, not the share. The day and month tables
+(`/days`, `/months`) list the newest first by default, and so does their CSV; `sort=date&dir=asc`
+or `sort=month&dir=asc` gives the oldest first. `/setups` sorts by spend by
 default; the CLI's `fleet report --sort` keys (`spend`, `forecast`, `set-up`, `onboarded`) work
 the same here, and the other columns are web-only. The dashboard's setups, a setup's users, and
 the access and audit tables sort in the page instead.

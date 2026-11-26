@@ -215,18 +215,44 @@ func (s *Server) funcs() template.FuncMap {
 			}
 			return map[string]string{"Text": "no change", "Class": "flat"}
 		},
-		// days is 1 to the longest series' length, for the charts' tables.
-		"days": func(ss []series) []int {
+		// days are the charts' tables' rows, newest first: the longest series' length, or the
+		// forecast's last day.
+		"days": func(ss []series, f *forecastLine) []int {
 			n := 0
 			for _, s := range ss {
 				n = max(n, len(s.Daily))
 			}
+			if f != nil {
+				n = max(n, f.ToDay)
+			}
 			out := make([]int, n)
 			for i := range out {
-				out[i] = i + 1
+				out[i] = n - i
 			}
 			return out
 		},
+		"atDay": func(v []*float64, day int) *float64 {
+			if day >= 1 && day <= len(v) {
+				return v[day-1]
+			}
+			return nil
+		},
+		"forecastOn": forecastOn,
+		// newest is the indexes of n periods, newest first, for the tables of oldest-first data.
+		"newest": func(n int) []int {
+			out := make([]int, n)
+			for i := range out {
+				out[i] = n - 1 - i
+			}
+			return out
+		},
+		"newestMonths": func(ms []fleet.MonthUsage) []fleet.MonthUsage {
+			out := slices.Clone(ms)
+			slices.Reverse(out)
+			return out
+		},
+		// monthNum is YYYY-MM as a number, for a table cell's sort value.
+		"monthNum": func(m string) string { return strings.ReplaceAll(m, "-", "") },
 		"at": func(v []*float64, i int) *float64 {
 			if i < len(v) {
 				return v[i]

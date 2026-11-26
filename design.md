@@ -805,8 +805,9 @@ admin makes a group of its account.
   filters on every page; views return them as `notices` alongside a one-line `summary` and
   per-column help, which shows as an info button's tooltip in the header (`aria-describedby`,
   on hover and keyboard focus), so there are no footnotes under tables. Chart data is a JSON
-  `<script type="application/json">` block, and every chart has a table with the same numbers,
-  which is what shows without JavaScript. Static files are content-hashed (`?h=`, immutable
+  `<script type="application/json">` block, and every chart has a table with the same numbers
+  (newest period first, unlike the chart; sortable by header), which is what shows without
+  JavaScript. Static files are content-hashed (`?h=`, immutable
   caching, ETag, gzip). `/api/dashboard` and `/api/setups/...` return the same models as JSON,
   401 when signed out. The sums (forecast, compare, region, model ranking) come from
   `internal/fleet`, shared with the CLI. As in `fleet report`, a report's spend is its setup's tracked

@@ -36,15 +36,15 @@
 <div class="chead"><div><h3>Spend, month over month</h3><div class="hint">Aligned by day of month{{if $d.Charts.Forecast}} · dashed: forecast{{end}}</div></div>
 <div class="tools"><span class="seg" data-mode><button type="button" data-v="cumulative" aria-pressed="true">Cumulative</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
 <div class="plot" role="img" aria-label="Spend by day of month"></div>
-<div class="fallback scroll"><table><thead><tr><th>Day</th>{{range $d.Charts.Series}}<th class="num">{{.Name}} (cumulative)</th>{{end}}</tr></thead><tbody>
-{{range $i, $day := days $d.Charts.Series}}<tr><td>{{$day}}</td>{{range $d.Charts.Series}}<td class="num">{{with at .Cumul $i}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
+{{$f := $d.Charts.Forecast}}<div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Day</th>{{range $d.Charts.Series}}<th class="sortable num">{{.Name}} (cumulative)</th>{{end}}{{if $f}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
+{{range $day := days $d.Charts.Series $f}}<tr><td>{{$day}}</td>{{range $d.Charts.Series}}<td class="num">{{with atDay .Cumul $day}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}{{if $f}}<td class="num">{{with forecastOn $f $day true}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
 </tbody></table></div>
 </div>
 <div class="card chart small" data-chart="trend" data-src="dash-data">
 <div class="chead"><div><h3>Monthly trend</h3><div class="hint">Last 12 months{{if $d.Charts.TrendForecast}} · outline: forecast remainder{{end}}</div></div>{{template "charttable"}}</div>
 <div class="plot" role="img" aria-label="Spend per month"></div>
-<div class="fallback scroll"><table><thead><tr><th>Month</th><th class="num">Active</th><th class="num">Spend</th></tr></thead><tbody>
-{{range $d.Charts.Trend}}<tr><td>{{short .Month}}{{if .Partial}} *{{end}}</td><td class="num">{{.ActiveUsers}}</td><td class="num">${{money .TrackedUSD}}</td></tr>{{end}}
+{{$tf := $d.Charts.TrendForecast}}<div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Month</th><th class="sortable num">Active</th><th class="sortable num">Spend</th>{{if $tf}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
+{{range newestMonths $d.Charts.Trend}}<tr><td data-v="{{monthNum .Month}}">{{short .Month}}{{if .Partial}} *{{end}}</td><td class="num">{{.ActiveUsers}}</td><td class="num">${{money .TrackedUSD}}</td>{{if $tf}}<td class="num">{{if eq .Month $d.Query.Month}}${{money (deref $tf)}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}
 </tbody></table></div>
 </div>
 </div>
@@ -55,9 +55,7 @@
 <div class="tools"><span class="seg" data-metric><button type="button" data-v="rank" aria-pressed="true">Rank</button><button type="button" data-v="share" aria-pressed="false">Share %</button><button type="button" data-v="spend" aria-pressed="false">Spend</button></span>
 <span class="seg" data-period><button type="button" data-v="monthly" aria-pressed="true">Monthly</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
 <div class="plot" role="img" aria-label="Model rank per month"></div>
-<div class="fallback scroll"><table><thead><tr><th>Model</th>{{range $d.Charts.Monthly.Periods}}<th class="num">{{short .}}</th>{{end}}</tr></thead><tbody>
-{{range $d.Charts.Monthly.Models}}<tr><td>{{.Model}}</td>{{range .Periods}}<td class="num">{{if .Rank}}#{{.Rank}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty">No model usage yet.</td></tr>{{end}}
-</tbody></table></div>
+<div class="fallback scroll">{{range $p := list "monthly" "daily"}}{{range $m := list "rank" "share" "spend"}}{{template "ranktable" (dict "R" (or (and (eq $p "daily") $d.Charts.Daily) $d.Charts.Monthly) "Period" $p "Metric" $m)}}{{end}}{{end}}</div>
 </div>
 <div class="card">
 <div class="chead"><div><h3>Top models · {{short $d.Query.Month}}</h3><div class="hint">Spend · users · rank change vs the month before</div></div><a href="/models?month={{$d.Query.Month}}">View all</a></div>
@@ -92,4 +90,8 @@
 </div>
 {{template "foot" .}}{{end}}
 
+{{/* ranktable: a model ranking as a table, newest period first, rows by the newest period's rank; one per period and metric, the chart's choice shown. */}}
+{{define "ranktable"}}{{$r := .R}}{{$m := .Metric}}{{$n := len $r.Periods}}<table class="ranktable" data-table data-for="{{.Period}}-{{$m}}"{{if not (and (eq .Period "monthly") (eq $m "rank"))}} hidden{{end}}><thead><tr><th class="sortable">Model</th>{{range $k, $i := newest $n}}<th class="sortable num"{{if eq $k 0}} aria-sort="{{if eq $m "rank"}}ascending{{else}}descending{{end}}"{{end}}>{{if eq $.Period "daily"}}{{index $r.Periods $i}}{{else}}{{short (index $r.Periods $i)}}{{end}}</th>{{end}}</tr></thead><tbody>
+{{range $r.Models}}{{$ps := .Periods}}<tr><td>{{.Model}}</td>{{range newest $n}}{{$x := index $ps .}}<td class="num">{{if not $x.Rank}}—{{else if eq $m "rank"}}#{{$x.Rank}}{{else if eq $m "share"}}{{printf "%.1f" $x.SharePercent}}%{{else}}${{money $x.TrackedUSD}}{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty">No model usage yet.</td></tr>{{end}}
+</tbody></table>{{end}}
 {{define "charttable"}}<span class="seg" data-view><button type="button" data-v="chart" aria-pressed="true">Chart</button><button type="button" data-v="table" aria-pressed="false">Table</button></span>{{end}}
