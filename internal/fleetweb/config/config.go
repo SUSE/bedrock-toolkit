@@ -59,6 +59,8 @@ type OIDC struct {
 	ClientSecret string   `yaml:"-"`
 	Scopes       []string `yaml:"scopes"`
 	GroupsClaim  string   `yaml:"groups_claim"`
+	// IdPLogout makes Sign out end the IdP session too (RP-initiated logout).
+	IdPLogout bool `yaml:"idp_logout"`
 }
 
 const prefix = "BEDROCK_FLEET_"
@@ -121,6 +123,13 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("%sDATABASE_IAM_AUTH: %w", prefix, err))
 		}
 		c.DatabaseIAMAuth = b
+	}
+	if v := getenv(prefix + "OIDC_IDP_LOGOUT"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%sOIDC_IDP_LOGOUT: %w", prefix, err))
+		}
+		c.OIDC.IdPLogout = b
 	}
 	if v := getenv(prefix + "DISCOVER_QUEUE"); v != "" {
 		b, err := strconv.ParseBool(v)
@@ -202,6 +211,9 @@ func (c Config) Check() error {
 		if err != nil || host == "" || !loopback(host) {
 			errs = append(errs, fmt.Errorf("%sDEV_IDP_GROUPS signs in anyone who reaches the app: listen on 127.0.0.1 or localhost only (%sLISTEN=127.0.0.1:8080)", prefix, prefix))
 		}
+	}
+	if c.OIDC.IdPLogout && len(c.DevIdPGroups) > 0 {
+		errs = append(errs, fmt.Errorf("%sOIDC_IDP_LOGOUT needs an identity provider, not the dev sign-in", prefix))
 	}
 	if c.SessionSecret != "" && len(c.SessionSecret) < 32 {
 		errs = append(errs, fmt.Errorf("%sSESSION_SECRET: at least 32 bytes (openssl rand -base64 48)", prefix))

@@ -731,7 +731,15 @@ admin makes a group of its account.
   keeps its groups for up to two intervals. A session lost from every group is ended and audited
   (`denied`); a change is audited as `access-changed`. If the refresh token would push the cookie
   past 3800 bytes it is dropped and the check falls back to a new sign-in. Sign-out is a POST with
-  a CSRF token and an Origin check. A local sign-in with fixed groups (`BEDROCK_FLEET_DEV_IDP_GROUPS`) replaces OIDC for
+  a CSRF token and an Origin check. With `BEDROCK_FLEET_OIDC_IDP_LOGOUT` (off by default, as it
+  ends every app's IdP session) it then redirects to the IdP's `end_session_endpoint` with
+  `id_token_hint`, `client_id` and `post_logout_redirect_uri`. The ID token stays out of the
+  cookie, whose size doesn't change: `fleet_logout_hints` holds it, sealed with the session key,
+  keyed by a hash of the session's CSRF token (random per session, kept across group checks), with
+  the session's expiry. It's renewed at each group check, deleted at sign-out (`DELETE ...
+  RETURNING`, so concurrent sign-outs on two replicas use it once) and when the session ends;
+  every replica deletes expired rows hourly. Without an endpoint the app logs an error and signs
+  out of the app only, rather than refusing to start while the IdP is down. A local sign-in with fixed groups (`BEDROCK_FLEET_DEV_IDP_GROUPS`) replaces OIDC for
   development and refuses a non-loopback listen address.
 - **Authorization** (`data.Resolve`, `Snapshot.For`): roles come from the session's IdP groups: a
   group in `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` makes a global admin, a group in a fleet group's
@@ -746,7 +754,8 @@ admin makes a group of its account.
   development. `fleet_objects` is the read model: one row per report, usage or group key with its
   ETag, version ID, time and body; an upsert changes a row only when the ETag or version differs,
   so replays and duplicate events are harmless, and each change bumps a generation counter.
-  `fleet_audit` holds sign-ins, sign-outs and denials. Migrations are idempotent, under an advisory
+  `fleet_audit` holds sign-ins, sign-outs and denials; `fleet_logout_hints` the sealed ID tokens
+  for signing out at the IdP. Migrations are idempotent, under an advisory
   lock on PostgreSQL.
 - **Ingestion** (`ingest`): `Sync` lists the bucket and fetches only keys whose ETag changed (8
   workers), deleting rows of keys gone; `Fetch` reads one key. Only report, usage and group keys
@@ -1041,7 +1050,7 @@ and a real AWS account (except `cli` and `web`):
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
-| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin and a group admin: sign-in redirect, dashboard cards and charts with no console or CSP errors, month compare, filters in the URL, a setup's page, regions and models, All setups, CSV export, dark theme, the group admin's scope, sign out. The `oidc` tests sign in through a local Keycloak instead (no dev sign-in): the redirect and return with PKCE, the groups claim deciding global, group or no access, IdP group removals taking effect at the next group check (with and without a refresh token, audited), and sign out. `./run.sh web-preview` serves the same data to click through |
+| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin and a group admin: sign-in redirect, dashboard cards and charts with no console or CSP errors, month compare, filters in the URL, a setup's page, regions and models, All setups, CSV export, dark theme, the group admin's scope, sign out. The `oidc` tests sign in through a local Keycloak instead (no dev sign-in): the redirect and return with PKCE, the groups claim deciding global, group or no access, IdP group removals taking effect at the next group check (with and without a refresh token, audited), and sign out, of the app only by default or of the IdP too (the next sign-in asks for the password). `./run.sh web-preview` serves the same data to click through |
 | `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
 
 The e2e suites are run by hand with `tests/e2e/run.sh`, not in CI. Each run applies its own setup

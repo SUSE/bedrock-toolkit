@@ -49,6 +49,11 @@ Parameters:
   OidcGroupsClaim:
     Type: String
     Default: groups
+  OidcIdPLogout:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Sign out ends the IdP session too (register https://<app>/signed-out as a post-logout redirect URI at the IdP)
   AccountNames:
     Type: String
     Default: ""
@@ -413,6 +418,7 @@ Resources:
           - {Name: BEDROCK_FLEET_OIDC_ISSUER, Value: !Ref OidcIssuer}
           - {Name: BEDROCK_FLEET_OIDC_CLIENT_ID, Value: !Ref OidcClientId}
           - {Name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, Value: !Ref OidcGroupsClaim}
+          - {Name: BEDROCK_FLEET_OIDC_IDP_LOGOUT, Value: !Ref OidcIdPLogout}
           - {Name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, Value: !Ref GlobalIdPGroups}
           - {Name: BEDROCK_FLEET_ACCOUNT_NAMES, Value: !Ref AccountNames}
         Secrets:

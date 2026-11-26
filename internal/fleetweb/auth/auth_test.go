@@ -46,6 +46,8 @@ type idp struct {
 	// authentication ("basic" or "post") and grant type.
 	refuseCode bool
 	tokenCalls []string
+	// endSession makes the IdP announce an end_session_endpoint.
+	endSession bool
 }
 
 func newIdP(t *testing.T) *idp {
@@ -64,6 +66,11 @@ func newIdP(t *testing.T) *idp {
 			"token_endpoint": iss + "/token", "jwks_uri": iss + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"}}
 		if p.methods != nil {
 			d["token_endpoint_auth_methods_supported"] = p.methods
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.endSession {
+			d["end_session_endpoint"] = iss + "/logout?realm=r"
 		}
 		_ = json.NewEncoder(w).Encode(d)
 	})
@@ -365,6 +372,8 @@ func TestNewChecks(t *testing.T) {
 		{"dev off localhost", Config{BaseURL: "https://fleet.example.com", DevGroups: []string{"g"}, SessionSecret: secret}},
 		{"no issuer", Config{BaseURL: "https://fleet.example.com", ClientID: "c", SessionSecret: secret}},
 		{"short secret", Config{BaseURL: "https://fleet.example.com", Issuer: "https://idp", ClientID: "c", SessionSecret: []byte("short")}},
+		{"IdP logout with dev sign-in", Config{BaseURL: "http://127.0.0.1", DevGroups: []string{"g"}, SessionSecret: secret, IdPLogout: true, LogoutHints: newHints()}},
+		{"IdP logout without a store", Config{BaseURL: "https://fleet.example.com", Issuer: "https://idp", ClientID: "c", SessionSecret: secret, IdPLogout: true}},
 	} {
 		if _, err := New(c.cfg); err == nil {
 			t.Errorf("%s: accepted", c.name)
@@ -552,5 +561,247 @@ func TestSessionDropsTooLargeRefreshToken(t *testing.T) {
 	p.Groups = []string{strings.Repeat("g", 4000)}
 	if _, err := a.sealSession(p); err == nil {
 		t.Fatal("too many groups: no error")
+	}
+}
+
+// hints is an in-memory LogoutHints.
+type hints struct {
+	mu      sync.Mutex
+	m       map[string]string
+	expires map[string]time.Time
+	puts    int
+	cleaned int
+}
+
+func newHints() *hints { return &hints{m: map[string]string{}, expires: map[string]time.Time{}} }
+
+func (h *hints) PutLogoutHint(_ context.Context, id, hint string, expires time.Time) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.m[id], h.expires[id] = hint, expires
+	h.puts++
+	return nil
+}
+
+func (h *hints) TakeLogoutHint(_ context.Context, id string, now time.Time) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	v, exp := h.m[id], h.expires[id]
+	delete(h.m, id)
+	if !exp.After(now) {
+		return "", nil
+	}
+	return v, nil
+}
+
+func (h *hints) DeleteLogoutHint(_ context.Context, id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.m, id)
+	return nil
+}
+
+func (h *hints) DeleteExpiredLogoutHints(_ context.Context, now time.Time) (int64, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cleaned++
+	var n int64
+	for id, exp := range h.expires {
+		if _, ok := h.m[id]; ok && !exp.After(now) {
+			delete(h.m, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (h *hints) only(t *testing.T) string {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.m) != 1 {
+		t.Fatalf("hints: %d, want 1", len(h.m))
+	}
+	for _, v := range h.m {
+		return v
+	}
+	return ""
+}
+
+func (h *hints) len() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.m)
+}
+
+// logout posts Sign out and returns where it sends the browser.
+func logout(t *testing.T, ap *app, c *http.Client, csrf string) string {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, ap.srv.URL+"/logout", strings.NewReader(url.Values{"csrf": {csrf}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", ap.srv.URL)
+	resp, err := noRedirect(c).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("logout: %s", resp.Status)
+	}
+	return resp.Header.Get("Location")
+}
+
+func sessionCookie(ap *app, c *http.Client) string {
+	u, _ := url.Parse(ap.srv.URL)
+	for _, k := range c.Jar.Cookies(u) {
+		if k.Name == "bedrock-fleet" {
+			return k.Value
+		}
+	}
+	return ""
+}
+
+func TestIdPLogout(t *testing.T) {
+	p := newIdP(t)
+	p.endSession = true
+	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
+	h := newHints()
+	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h})
+	c := client(t)
+	who, _ := me(t, c, ap.srv.URL+"/")
+	if who == nil {
+		t.Fatal("sign-in")
+	}
+	sealed := h.only(t)
+	if strings.Count(sealed, ".") != 0 {
+		t.Fatalf("hint stored in the clear: %s", sealed)
+	}
+	if fa := ap.a.FormActions(); !slices.Equal(fa, []string{p.srv.URL}) {
+		t.Fatalf("form actions %v", fa)
+	}
+
+	// The session cookie is the same size as without the option: the ID token is not in it.
+	plain := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet"})
+	c2 := client(t)
+	if who, _ := me(t, c2, plain.srv.URL+"/"); who == nil {
+		t.Fatal("sign-in without the option")
+	}
+	if a, b := len(sessionCookie(ap, c)), len(sessionCookie(plain, c2)); a != b {
+		t.Fatalf("cookie %d bytes with the option, %d without", a, b)
+	}
+	if plain.a.FormActions() != nil {
+		t.Fatal("form actions without the option")
+	}
+	if loc := logout(t, plain, c2, mustMe(t, c2, plain).CSRF); loc != "/signed-out" {
+		t.Fatalf("without the option: %s", loc)
+	}
+
+	loc, err := url.Parse(logout(t, ap, c, who.CSRF))
+	if err != nil || loc.Scheme+"://"+loc.Host+loc.Path != p.srv.URL+"/logout" {
+		t.Fatalf("logout went to %s", loc)
+	}
+	q := loc.Query()
+	if q.Get("realm") != "r" || q.Get("client_id") != "fleet" || q.Get("post_logout_redirect_uri") != ap.srv.URL+"/signed-out" {
+		t.Fatalf("logout query %v", q)
+	}
+	if strings.Count(q.Get("id_token_hint"), ".") != 2 {
+		t.Fatalf("id_token_hint %q", q.Get("id_token_hint"))
+	}
+	if h.len() != 0 {
+		t.Fatal("hint kept after sign-out")
+	}
+	if sessionCookie(ap, c) != "" {
+		t.Fatal("session kept after sign-out")
+	}
+	if ev := ap.audit(); ev[len(ev)-1].Event != "sign-out" {
+		t.Fatalf("audit %+v", ev)
+	}
+}
+
+func mustMe(t *testing.T, c *http.Client, ap *app) *Principal {
+	t.Helper()
+	who, resp := me(t, noRedirect(c), ap.srv.URL+"/")
+	if who == nil {
+		t.Fatalf("not signed in: %s", resp.Status)
+	}
+	return who
+}
+
+func TestIdPLogoutWithoutHintOrEndpoint(t *testing.T) {
+	p := newIdP(t)
+	p.endSession = true
+	p.claims = map[string]any{"groups": []string{"fleet-eng"}}
+	h := newHints()
+	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h})
+	c := client(t)
+	who, _ := me(t, c, ap.srv.URL+"/")
+	if who == nil {
+		t.Fatal("sign-in")
+	}
+	// The hint is gone (say, the database lost it): the IdP is still asked, without the hint.
+	_ = h.DeleteLogoutHint(context.Background(), hintID(who))
+	loc, _ := url.Parse(logout(t, ap, c, who.CSRF))
+	if loc.Path != "/logout" || loc.Query().Has("id_token_hint") || loc.Query().Get("client_id") != "fleet" {
+		t.Fatalf("without hint: %s", loc)
+	}
+
+	// No end_session_endpoint: the app signs out alone and says so.
+	p.mu.Lock()
+	p.endSession = false
+	p.mu.Unlock()
+	ap2 := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h})
+	c2 := client(t)
+	who2, _ := me(t, c2, ap2.srv.URL+"/")
+	if who2 == nil {
+		t.Fatal("sign-in 2")
+	}
+	if loc := logout(t, ap2, c2, who2.CSRF); loc != "/signed-out?idp=unavailable" {
+		t.Fatalf("no endpoint: %s", loc)
+	}
+	if h.len() != 0 {
+		t.Fatal("hint kept after sign-out without an endpoint")
+	}
+}
+
+func TestIdPLogoutHintFollowsTheSession(t *testing.T) {
+	p := newIdP(t)
+	p.endSession = true
+	p.giveRefresh = true
+	p.claims = map[string]any{"groups": []string{"fleet-eng"}}
+	h := newHints()
+	clk := &clock{t: time.Now()}
+	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h, Now: clk.Now})
+	c := client(t)
+	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil {
+		t.Fatal("sign-in")
+	}
+	first := h.only(t)
+
+	// A group check brings a new ID token: it replaces the hint.
+	clk.Add(16 * time.Minute)
+	mustMe(t, c, ap)
+	if h.puts != 2 || h.only(t) == first {
+		t.Fatalf("hint not renewed: %d puts", h.puts)
+	}
+
+	// Access removed: the session and its hint go.
+	p.mu.Lock()
+	p.claims["groups"] = []string{"Everyone"}
+	p.mu.Unlock()
+	clk.Add(16 * time.Minute)
+	if _, resp := me(t, noRedirect(c), ap.srv.URL+"/"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("after removal: %s", resp.Status)
+	}
+	if h.len() != 0 {
+		t.Fatal("hint kept after the session ended")
+	}
+
+	// Expired sessions' hints are deleted by the cleanup.
+	_ = h.PutLogoutHint(context.Background(), "old", "x", clk.Now().Add(-time.Second))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ap.a.Run(ctx)
+	if h.len() != 0 || h.cleaned != 1 {
+		t.Fatalf("cleanup: %d left, %d runs", h.len(), h.cleaned)
 	}
 }

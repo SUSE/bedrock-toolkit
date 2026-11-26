@@ -250,6 +250,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	au, err := auth.New(auth.Config{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: cfg.OIDC.ClientSecret,
 		Scopes: cfg.OIDC.Scopes, GroupsClaim: cfg.OIDC.GroupsClaim, BaseURL: cfg.BaseURL, SessionSecret: []byte(cfg.SessionSecret),
 		SessionTTL: cfg.SessionTTL, GroupRefresh: cfg.GroupRefresh, DevGroups: cfg.DevIdPGroups, Authorize: authz, Log: log,
+		IdPLogout: cfg.OIDC.IdPLogout, LogoutHints: st,
 		Audit: func(ctx context.Context, e store.AuditEvent) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
@@ -259,6 +260,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		}})
 	if err != nil {
 		return err
+	}
+	if au.IdPLogout() {
+		log.Info("sign out ends the identity provider session too")
 	}
 	if au.Dev() {
 		log.Warn("dev sign-in: no identity provider; anyone who can reach the app is signed in", "groups", cfg.DevIdPGroups)
@@ -270,6 +274,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { loader.Run(ctx) })
 	wg.Go(func() { ctl.Run(ctx) })
+	wg.Go(func() { au.Run(ctx) })
 
 	hs := &http.Server{Addr: cfg.Listen, Handler: limit(srv.Handler(), 256), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}

@@ -191,6 +191,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 			remote TEXT NOT NULL,
 			detail TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS fleet_audit_at ON fleet_audit (at)`,
+		`CREATE TABLE IF NOT EXISTS fleet_logout_hints (
+			id TEXT PRIMARY KEY,
+			hint TEXT NOT NULL,
+			expires BIGINT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS fleet_logout_hints_expires ON fleet_logout_hints (expires)`,
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -343,6 +348,42 @@ func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEvent, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// PutLogoutHint stores (or replaces) a session's sealed ID token for signing out at the IdP,
+// until expires.
+func (s *Store) PutLogoutHint(ctx context.Context, id, hint string, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO fleet_logout_hints (id, hint, expires) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET hint = excluded.hint, expires = excluded.expires`), id, hint, expires.Unix())
+	return err
+}
+
+// TakeLogoutHint deletes a session's hint and returns it ("" when there is none or it expired).
+// Of replicas taking the same hint at once, one gets it.
+func (s *Store) TakeLogoutHint(ctx context.Context, id string, now time.Time) (string, error) {
+	var hint string
+	var expires int64
+	err := s.db.QueryRowContext(ctx, s.q(`DELETE FROM fleet_logout_hints WHERE id = ? RETURNING hint, expires`), id).Scan(&hint, &expires)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && expires <= now.Unix() {
+		return "", nil
+	}
+	return hint, err
+}
+
+// DeleteLogoutHint deletes a session's hint, if any.
+func (s *Store) DeleteLogoutHint(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM fleet_logout_hints WHERE id = ?`), id)
+	return err
+}
+
+// DeleteExpiredLogoutHints deletes the hints of sessions that ended by expiring. Replicas may run
+// it at once.
+func (s *Store) DeleteExpiredLogoutHints(ctx context.Context, now time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM fleet_logout_hints WHERE expires <= ?`), now.Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // Lease is held leadership: one replica syncs the bucket.

@@ -1,7 +1,9 @@
 {{define "signed-out.html"}}{{template "head" .}}
 <div class="card">
 <h1>Signed out</h1>
-<p>You are signed out of the app. Your identity provider may still have you signed in.</p>
-<p><a class="btn" href="/login">Sign in again</a></p>
+{{if .Error}}<p>You are signed out of the app.</p>
+{{else if .IdPLogout}}<p>You are signed out of the app and of your identity provider.</p>
+{{else}}<p>You are signed out of the app. Your identity provider may still have you signed in.</p>
+{{end}}<p><a class="btn" href="/login">Sign in again</a></p>
 </div>
 {{template "foot" .}}{{end}}

@@ -265,6 +265,7 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_OIDC_CLIENT_SECRET`, `_FILE` | | Empty for a public client |
 | `BEDROCK_FLEET_OIDC_SCOPES` (`oidc.scopes`) | `openid email profile` | Comma-separated; add the scope your IdP needs for the groups claim, if any |
 | `BEDROCK_FLEET_OIDC_GROUPS_CLAIM` (`oidc.groups_claim`) | `groups` | The claim with the IdP groups |
+| `BEDROCK_FLEET_OIDC_IDP_LOGOUT` (`oidc.idp_logout`) | `false` | Sign out at the IdP too (see [Signing out of the IdP too](#signing-out-of-the-idp-too)) |
 | `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` (`global_idp_groups`) | required | IdP groups of the global admins, comma-separated |
 | `BEDROCK_FLEET_SESSION_SECRET`, `_FILE` | required | At least 32 bytes; seals the session cookies |
 | `BEDROCK_FLEET_SESSION_TTL` (`session_ttl`) | `8h` | How long a sign-in lasts |
@@ -286,6 +287,33 @@ refresh token when the IdP gives one: most need the `offline_access` scope for t
 token the app sends the browser back through the IdP, which is usually silent. If a refresh
 brings back no groups claim (some IdPs leave out an empty one), the app also sends the browser
 back through the IdP, and a sign-in without the claim is refused.
+
+### Signing out of the IdP too
+
+By default Sign out ends the app's session only. While the IdP's own session lasts, signing in
+again needs no password. On shared computers, or wherever the next person at the keyboard
+shouldn't get in without a password, set `BEDROCK_FLEET_OIDC_IDP_LOGOUT=true` (Helm
+`config.oidc.idpLogout`, ECS stack `OidcIdPLogout`). Sign out then ends the app's session and
+sends the browser to the IdP's `end_session_endpoint` (OpenID RP-initiated logout) with
+`id_token_hint`, `client_id` and `post_logout_redirect_uri=<base URL>/signed-out`.
+
+- It ends the whole IdP session, so it also signs the user out of every other app that uses
+  the same IdP session. That's why it's off by default. As a complement, or instead, keep the
+  IdP's session short (for example 8 to 12 hours, or idle timeouts of an hour or less) so a
+  forgotten browser doesn't stay signed in.
+- Register `<base URL>/signed-out` as a post-logout redirect URI on the client:
+  - **Okta**: *Sign-out redirect URIs* on the app integration. Okta needs `id_token_hint`.
+  - **Microsoft Entra ID**: add it as a redirect URI and set the *Front-channel logout URL* if you
+    want it. Entra signs the user out of all Microsoft apps in that browser session.
+  - **Keycloak**: *Valid post logout redirect URIs* on the client (`+` reuses the redirect URIs).
+- The ID token, needed as the hint, never goes in the cookie: the app keeps it in its database,
+  sealed with the session secret, under a key derived from the session, renews it at each group
+  check and deletes it at sign-out. Expired ones are deleted every hour, by every replica.
+- If the hint is gone (for example after a database reset), the app still sends the user to the
+  IdP with `client_id` only; Keycloak then asks to confirm, and some IdPs refuse. If the IdP
+  advertises no `end_session_endpoint` or can't be reached, the app logs an error and signs out of
+  the app only; the signed-out page says so.
+- It can't be used with the local dev sign-in.
 
 ## Pages
 
@@ -357,9 +385,11 @@ Health, for load balancers and monitoring, without signing in:
   `BEDROCK_FLEET_GROUP_REFRESH`; losing them all ends the session.
 - Every page and CSV is filtered on the server by the caller's groups, checked again on each
   request against the current groups.
-- Sign-out needs a CSRF token; there's nothing else to change. It ends the app's session only, not
-  the IdP's: while the IdP's session lasts, signing in again needs no password. Sign out of the
-  IdP too on a shared computer.
+- Sign-out needs a CSRF token; there's nothing else to change. By default it ends the app's
+  session only, not the IdP's: while the IdP's session lasts, signing in again needs no password.
+  `BEDROCK_FLEET_OIDC_IDP_LOGOUT` signs out of the IdP too (see
+  [Signing out of the IdP too](#signing-out-of-the-idp-too)); its `form-action` then also allows
+  the IdP's origin, for the redirect after Sign out.
 - The client authenticates to the token endpoint with `client_secret_basic`, or
   `client_secret_post` when the IdP's discovery lists only that, and sends each code or refresh
   token once: it doesn't retry the other way, which some IdPs treat as a replayed code.

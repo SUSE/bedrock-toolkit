@@ -144,6 +144,40 @@ func TestAudit(t *testing.T) {
 	}
 }
 
+func TestLogoutHints(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.PutLogoutHint(ctx, "a", "old", now.Add(time.Hour)))
+	must(s.PutLogoutHint(ctx, "a", "new", now.Add(2*time.Hour)))
+	must(s.PutLogoutHint(ctx, "b", "b", now.Add(time.Hour)))
+	must(s.PutLogoutHint(ctx, "gone", "x", now.Add(-time.Second)))
+	must(s.PutLogoutHint(ctx, "late", "y", now.Add(-time.Second)))
+
+	if h, err := s.TakeLogoutHint(ctx, "a", now); err != nil || h != "new" {
+		t.Fatalf("take a = %q, %v; want the replaced hint", h, err)
+	}
+	if h, err := s.TakeLogoutHint(ctx, "a", now); err != nil || h != "" {
+		t.Fatalf("second take a = %q, %v; want none", h, err)
+	}
+	if h, err := s.TakeLogoutHint(ctx, "late", now); err != nil || h != "" {
+		t.Fatalf("take expired = %q, %v; want none", h, err)
+	}
+	if n, err := s.DeleteExpiredLogoutHints(ctx, now); err != nil || n != 1 {
+		t.Fatalf("delete expired = %d, %v; want 1 (gone)", n, err)
+	}
+	must(s.DeleteLogoutHint(ctx, "b"))
+	if h, err := s.TakeLogoutHint(ctx, "b", now); err != nil || h != "" {
+		t.Fatalf("take deleted = %q, %v", h, err)
+	}
+}
+
 func TestTryLead(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()

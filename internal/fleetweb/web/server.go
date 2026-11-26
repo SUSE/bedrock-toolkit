@@ -92,7 +92,7 @@ func (s *Server) Handler() http.Handler {
 	for _, v := range Views {
 		mux.HandleFunc("GET /"+v+"s", s.report)
 	}
-	return headers(mux)
+	return headers(mux, s.Auth.FormActions)
 }
 
 // staticFiles serves the embedded files. A URL with the file's hash (?h=, from the asset template
@@ -144,10 +144,12 @@ func (s *Server) staticFiles(static fs.FS) http.Handler {
 // asset is the URL of a static file with its hash.
 func (s *Server) asset(name string) string { return "/static/" + name + "?h=" + s.hashes[name] }
 
-func headers(h http.Handler) http.Handler {
+// headers sets the security headers. formActions are the other origins forms may end up at.
+func headers(h http.Handler, formActions func() []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
-		hd.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		fa := strings.Join(append([]string{"'self'"}, formActions()...), " ")
+		hd.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action "+fa+"; frame-ancestors 'none'; base-uri 'none'")
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("X-Frame-Options", "DENY")
 		hd.Set("Referrer-Policy", "same-origin")
@@ -242,6 +244,8 @@ type page struct {
 	Access   *accessPage
 	Setups   int
 	NGroups  int
+	// IdPLogout: Sign out ends the IdP session too.
+	IdPLogout bool
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -365,8 +369,12 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "audit.html", pg)
 }
 
-func (s *Server) signedOut(w http.ResponseWriter, _ *http.Request) {
-	s.render(w, http.StatusOK, "signed-out.html", page{Title: "Signed out"})
+func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
+	pg := page{Title: "Signed out", IdPLogout: s.Auth.IdPLogout()}
+	if pg.IdPLogout && r.URL.Query().Get("idp") == "unavailable" {
+		pg.Error = "The identity provider couldn't be asked to sign you out: it may still have you signed in. Sign out there, or close the browser."
+	}
+	s.render(w, http.StatusOK, "signed-out.html", pg)
 }
 
 // Health is /healthz: the app answers while degraded, serving the last reports it loaded. It is

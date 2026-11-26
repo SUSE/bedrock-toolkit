@@ -447,3 +447,37 @@ func TestAdminDoesNotImportTheWebApp(t *testing.T) {
 		t.Error("cmd/bedrock-admin imports internal/fleetweb")
 	}
 }
+
+type noHints struct{}
+
+func (noHints) PutLogoutHint(context.Context, string, string, time.Time) error { return nil }
+func (noHints) TakeLogoutHint(context.Context, string, time.Time) (string, error) {
+	return "", nil
+}
+func (noHints) DeleteLogoutHint(context.Context, string) error { return nil }
+func (noHints) DeleteExpiredLogoutHints(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+
+func TestIdPLogoutPages(t *testing.T) {
+	plain := newApp(t)
+	_, body, h := plain.get(t, "/signed-out", nil)
+	if !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'self';") || !strings.Contains(body, "may still have you signed in") {
+		t.Fatalf("without the option: %s\n%s", h.Get("Content-Security-Policy"), body)
+	}
+	au, err := auth.New(auth.Config{BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet, Issuer: "https://idp.example.com/realms/r", ClientID: "c",
+		IdPLogout: true, LogoutHints: noHints{}, Authorize: func([]string) ([]string, string) { return nil, "" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(t, func(s *Server) { s.Auth = au })
+	_, body, h = a.get(t, "/signed-out", nil)
+	// Browsers apply form-action to the Sign out form's redirect to the IdP.
+	if !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'self' https://idp.example.com;") || !strings.Contains(body, "and of your identity provider") {
+		t.Fatalf("with the option: %s\n%s", h.Get("Content-Security-Policy"), body)
+	}
+	_, body, _ = a.get(t, "/signed-out?idp=unavailable", nil)
+	if !strings.Contains(body, "couldn&#39;t be asked to sign you out") || strings.Contains(body, "and of your identity provider") {
+		t.Fatalf("IdP unavailable:\n%s", body)
+	}
+}

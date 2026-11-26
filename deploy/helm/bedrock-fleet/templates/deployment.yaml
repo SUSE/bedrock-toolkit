@@ -41,6 +41,9 @@ spec:
             {{- with $c.oidc.groupsClaim }}
             - {name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, value: {{ . | quote }}}
             {{- end }}
+            {{- if $c.oidc.idpLogout }}
+            - {name: BEDROCK_FLEET_OIDC_IDP_LOGOUT, value: "true"}
+            {{- end }}
             - {name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, value: {{ required "config.globalIdPGroups is required" (join "," $c.globalIdPGroups) | quote }}}
             - {name: BEDROCK_FLEET_SESSION_TTL, value: {{ $c.sessionTTL | quote }}}
             - {name: BEDROCK_FLEET_GROUP_REFRESH, value: {{ $c.groupRefresh | quote }}}

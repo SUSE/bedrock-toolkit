@@ -23,6 +23,9 @@ config:
     clientID: ""       # required
     scopes: ""         # default: openid email profile groups
     groupsClaim: ""    # default: groups
+    # Sign out ends the IdP session too; register <baseURL>/signed-out as a post-logout
+    # redirect URI at the IdP (see fleet-web-guide.md).
+    idpLogout: false
   globalIdPGroups: []  # required: IdP groups whose members are global admins
   sessionTTL: 8h
   # On RDS or Aurora with IRSA or Pod Identity: sign in with IAM tokens, no password. The

@@ -20,6 +20,7 @@ pull_interval: 10m
 oidc:
   issuer: https://idp.example.com
   client_id: fleet
+  idp_logout: true
 global_idp_groups: [fleet-admins]
 `), 0o600)
 	secret := filepath.Join(dir, "secret")
@@ -32,7 +33,7 @@ global_idp_groups: [fleet-admins]
 		t.Fatal(err)
 	}
 	if c.Bucket != "other" || c.PullInterval != 10*time.Minute || c.ResyncInterval != time.Hour || *c.DiscoverQueue ||
-		c.SessionSecret != strings.Repeat("x", 40) || len(c.OIDC.Scopes) != 3 || c.Listen != ":8080" || c.GlobalIdPGroups[0] != "fleet-admins" {
+		c.SessionSecret != strings.Repeat("x", 40) || len(c.OIDC.Scopes) != 3 || c.Listen != ":8080" || c.GlobalIdPGroups[0] != "fleet-admins" || !c.OIDC.IdPLogout {
 		t.Errorf("got %+v", c)
 	}
 }
@@ -53,6 +54,11 @@ func TestCheck(t *testing.T) {
 	if _, err := Load(env(base)); err != nil {
 		t.Errorf("dev: %v", err)
 	}
+	base["BEDROCK_FLEET_OIDC_IDP_LOGOUT"] = "true"
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "OIDC_IDP_LOGOUT") {
+		t.Errorf("IdP logout with the dev sign-in: %v", err)
+	}
+	delete(base, "BEDROCK_FLEET_OIDC_IDP_LOGOUT")
 	base["BEDROCK_FLEET_PULL_INTERVAL"] = "1s"
 	base["BEDROCK_FLEET_GROUP_REFRESH"] = "10s"
 	base["BEDROCK_FLEET_QUEUE_URL"] = "http://x"
