@@ -452,28 +452,36 @@ readers see it. Shell completion offers the groups for `--group`.
 ### Account admins
 
 An account's own admin may want the fleet web app's view of their account: its setups, and their
-users' spend, limits and status. Give them that without a group:
+users' spend, limits and status. Give them that without a group. The target is the account (every
+setup in it, future ones too) or one setup in it, `<account-id>/<id>`, as for a group's members:
 
 ```bash
 bedrock-admin fleet account set 111122223333 --idp-group fleet-team-a-admins --name team-a
+bedrock-admin fleet account set 111122223333/dev --idp-group fleet-dev-team
 ```
 
 The people of the IdP group `fleet-team-a-admins` then sign in to the
 [web app](fleet-web-guide.md) as account admins of `111122223333`, and see nothing
-else. Repeat `--idp-group` for more; `--remove-idp-group` takes one away, and `--name` sets the name
-shown next to the account ID (the web app's `account_names` setting wins over it).
+else; those of `fleet-dev-team` see the setup `dev` and its users, and not the account's other
+setups. Repeat `--idp-group` for more; `--remove-idp-group` takes one away, and `--name` sets the
+name shown next to the account ID (the web app's `account_names` setting wins over it).
 
 ```text
 $ bedrock-admin fleet account list
-ACCOUNT       NAME    IDP GROUPS
-111122223333  team-a  fleet-team-a-admins
+ACCOUNT       NAME    IDP GROUPS           SETUPS
+111122223333  team-a  fleet-team-a-admins  dev: fleet-dev-team
+$ bedrock-admin fleet account remove 111122223333/dev
 $ bedrock-admin fleet account remove 111122223333
 ```
 
-The mapping is the file `_accounts/<account-id>.json` in the bucket, written by you only, like
-`_groups/`. It has no access point and no readers: in the CLI, an account's admin runs
-`bedrock-admin usage` in the account itself. Like a group's readers, account admins see the users'
-emails of setups that send them (`include_emails`).
+Removing a setup keeps the account's other admins; removing the account removes them all. The
+mapping is the file `_accounts/<account-id>.json` in the bucket, with the account's IdP groups and
+a `setups` map of each setup's, written by you only, like `_groups/`. Like a group's readers,
+account admins see the users' emails of setups that send them (`include_emails`).
+
+An account mapping grants access to the web app only, not to the CLI or to S3: it has no access
+point and no readers. A setup's admin keeps using `bedrock-admin usage` in their own account, and
+`bedrock-admin fleet report` stays for you and the readers of a group.
 
 ## For a group's admin
 
@@ -611,8 +619,8 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | Take a member or reader away | `bedrock-admin fleet group remove GROUP --member ...` (`--reader`, `--idp-group`) |
 | Delete a group | `bedrock-admin fleet group remove GROUP` |
 | See the groups | `bedrock-admin fleet group list`, `bedrock-admin fleet group show GROUP` |
-| Let an account's admins see it in the web app | `bedrock-admin fleet account set ACCOUNT --idp-group IDP_GROUP` |
-| Stop that, or see who may | `bedrock-admin fleet account remove ACCOUNT`, `bedrock-admin fleet account list` |
+| Let an account's (or one setup's) admins see it in the web app | `bedrock-admin fleet account set ACCOUNT[/ID] --idp-group IDP_GROUP` |
+| Stop that, or see who may | `bedrock-admin fleet account remove ACCOUNT[/ID]`, `bedrock-admin fleet account list` |
 | Each group's setups, users and spend | `bedrock-admin fleet report --by group` |
 | What a group sees | `bedrock-admin fleet report --group GROUP` (any view) |
 | Group admin: save a group | `bedrock-admin fleet group use ACCESS_POINT_ARN` |

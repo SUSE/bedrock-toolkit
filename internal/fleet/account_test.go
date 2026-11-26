@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,10 +20,40 @@ func TestCheckAccountAdmin(t *testing.T) {
 		"padded name":   {Account: "111122223333", Name: " a", IdPGroups: []string{"g"}},
 		"control chars": {Account: "111122223333", Name: "a\nb", IdPGroups: []string{"g"}},
 		"long name":     {Account: "111122223333", Name: strings.Repeat("x", 65), IdPGroups: []string{"g"}},
+		"bad setup":     {Account: "111122223333", Setups: map[string]SetupAdmins{"Dev": {IdPGroups: []string{"g"}}}},
+		"empty setup":   {Account: "111122223333", IdPGroups: []string{"g"}, Setups: map[string]SetupAdmins{"dev": {}}},
+		"bad setup grp": {Account: "111122223333", Setups: map[string]SetupAdmins{"dev": {IdPGroups: []string{"a b"}}}},
 	} {
 		if a.Check() == nil {
 			t.Errorf("%s: want an error", name)
 		}
+	}
+}
+
+func TestAccountGrants(t *testing.T) {
+	a := AccountAdmin{Account: "111122223333", IdPGroups: []string{"acct"},
+		Setups: map[string]SetupAdmins{"dev": {IdPGroups: []string{"dev-team", "both"}}, "prod": {IdPGroups: []string{"prod-team", "both"}}}}
+	if err := a.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for groups, want := range map[string]string{
+		"acct":          "111122223333",
+		"acct,dev-team": "111122223333",
+		"dev-team":      "111122223333/dev",
+		"both":          "111122223333/dev,111122223333/prod",
+		"other":         "",
+	} {
+		has := func(g string) bool { return slices.Contains(strings.Split(groups, ","), g) }
+		if got := strings.Join(a.Grants(has), ","); got != want {
+			t.Errorf("%s: %s, want %s", groups, got, want)
+		}
+	}
+	if !ContainsSetup("111122223333", "111122223333", "prod") || !ContainsSetup("111122223333/dev", "111122223333", "dev") ||
+		ContainsSetup("111122223333/dev", "111122223333", "prod") || ContainsSetup("111122223333/dev", "111122223333", "dev2") {
+		t.Error("ContainsSetup")
+	}
+	if got := strings.Join(a.AllIdPGroups(), ","); got != "acct,both,dev-team,prod-team" {
+		t.Error(got)
 	}
 }
 

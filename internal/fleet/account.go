@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,16 +21,59 @@ import (
 // _groups/, only the bucket's account writes there.
 const AccountsPrefix = "_accounts/"
 
-// AccountAdmin maps an account to the identity provider groups whose people may see its setups and
-// their users in the web app: the account's own admins. Unlike a group it has no access point; the
-// CLI equivalent is bedrock-admin usage in the account itself.
+// AccountAdmin maps an account, or single setups in it, to the identity provider groups whose
+// people may see those setups and their users in the web app: the account's or the setup's own
+// admins. Unlike a group it has no access point; the CLI equivalent is bedrock-admin usage in the
+// account itself.
 type AccountAdmin struct {
 	Schema  int    `json:"schema"`
 	Account string `json:"account"`
 	// Name is shown next to the account ID in the web app, unless the app's account_names has one.
-	Name      string    `json:"name,omitempty"`
-	IdPGroups []string  `json:"idp_groups"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Name string `json:"name,omitempty"`
+	// IdPGroups see every setup of the account, including later ones.
+	IdPGroups []string `json:"idp_groups,omitempty"`
+	// Setups are setup ID -> the IdP groups that see only that setup.
+	Setups    map[string]SetupAdmins `json:"setups,omitempty"`
+	UpdatedAt time.Time              `json:"updated_at"`
+}
+
+// SetupAdmins are the IdP groups of one setup's admins.
+type SetupAdmins struct {
+	IdPGroups []string `json:"idp_groups"`
+}
+
+// Grants returns what the IdP groups (has reports whether one is the admin's) may see in the
+// account: targets in the member syntax, the account ("111122223333") when an account-wide group
+// matches, else the matching setups ("111122223333/dev"), sorted.
+func (a AccountAdmin) Grants(has func(string) bool) []string {
+	if slices.ContainsFunc(a.IdPGroups, has) {
+		return []string{a.Account}
+	}
+	var out []string
+	for id, s := range a.Setups {
+		if slices.ContainsFunc(s.IdPGroups, has) {
+			out = append(out, a.Account+"/"+id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// AllIdPGroups are the account-wide and per-setup IdP groups, each once, sorted.
+func (a AccountAdmin) AllIdPGroups() []string {
+	out := slices.Clone(a.IdPGroups)
+	for _, s := range a.Setups {
+		out = append(out, s.IdPGroups...)
+	}
+	return sortedUnique(out)
+}
+
+// SetupIDs are the IDs with their own admins, sorted.
+func (a AccountAdmin) SetupIDs() []string { return slices.Sorted(maps.Keys(a.Setups)) }
+
+// ContainsSetup reports whether target (an account, or account/id) grants the setup account/id.
+func ContainsSetup(target, account, id string) bool {
+	return target == account || target == account+"/"+id
 }
 
 var accountRe = regexp.MustCompile(`^\d{12}$`)
@@ -57,10 +102,18 @@ func (a AccountAdmin) Check() error {
 	if err := CheckAccountName(a.Name); err != nil {
 		return err
 	}
-	if len(a.IdPGroups) == 0 {
+	if len(a.AllIdPGroups()) == 0 {
 		return fmt.Errorf("account %s: no IdP groups", a.Account)
 	}
-	for _, g := range a.IdPGroups {
+	for _, id := range a.SetupIDs() {
+		if _, _, err := ParseMember(a.Account + "/" + id); err != nil {
+			return fmt.Errorf("account %s: setup %q: use 1-20 lowercase letters and digits", a.Account, id)
+		}
+		if len(a.Setups[id].IdPGroups) == 0 {
+			return fmt.Errorf("account %s: setup %s has no IdP groups", a.Account, id)
+		}
+	}
+	for _, g := range a.AllIdPGroups() {
 		if err := CheckIdPGroup(g); err != nil {
 			return err
 		}
@@ -68,8 +121,20 @@ func (a AccountAdmin) Check() error {
 	return nil
 }
 
-// Normalize sorts and dedupes the IdP groups.
-func (a *AccountAdmin) Normalize() { a.IdPGroups = sortedUnique(a.IdPGroups) }
+// Normalize sorts and dedupes the IdP groups and drops setups without any.
+func (a *AccountAdmin) Normalize() {
+	a.IdPGroups = sortedUnique(a.IdPGroups)
+	for id, s := range a.Setups {
+		if s.IdPGroups = sortedUnique(s.IdPGroups); len(s.IdPGroups) == 0 {
+			delete(a.Setups, id)
+		} else {
+			a.Setups[id] = s
+		}
+	}
+	if len(a.Setups) == 0 {
+		a.Setups = nil
+	}
+}
 
 // AccountKey is the object key of an account's admins.
 func AccountKey(id string) string { return AccountsPrefix + id + ".json" }
