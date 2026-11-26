@@ -582,6 +582,69 @@ A Group Admin Sees Only Their Group
     Should Be Equal As Integers    ${status}    403
     No Browser Errors Except Status Pages
 
+Sign-Ins Filter And Page
+    [Documentation]    The Sign-ins page filters by event, role, person and dates, picked from the log
+    ...    and kept in the URL, and pages through 100 events at a time, newest first. Refused
+    ...    sign-ins show as denied. The access page links each person to their sign-ins.
+    Add Sign Ins    global    150
+    Sign In As    global    /audit
+    @{events}=    Option Values    select[name="event"]
+    Should Contain    ${events}    denied
+    @{people}=    Option Values    select[name="person"]
+    Should Contain    ${people}    mallory@example.com
+    ${rows}=    Count Elements    table#audit-t tbody tr
+    Should Be Equal As Integers    ${rows}    100
+    ${pager}=    Get Text    .pager span
+    Should Be Equal    ${pager}    Showing 1–100
+    Click And Wait For Navigation    .pager a[rel="next"]
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /audit?page=2
+    ${pager}=    Get Text    .pager span
+    Should Match Regexp    ${pager}    ^Showing 101–1[0-9][0-9]$
+    ${next}=    Count Elements    .pager a[rel="next"]
+    Should Be Equal As Integers    ${next}    0    the last page
+    Go To    /audit
+    Select And Wait For Navigation    select[name="event"]    denied
+    ${path}=    Current Path
+    Should Start With    ${path}    /audit?event=denied&
+    @{tags}=    Get Texts    table#audit-t tbody td:nth-child(2)
+    Length Should Be    ${tags}    50
+    FOR    ${t}    IN    @{tags}
+        Should Be Equal    ${t}    denied    ignore_case=True
+    END
+    ${bad}=    Count Elements    table#audit-t tbody .tag.bad
+    Should Be Equal As Integers    ${bad}    50    refused sign-ins stand out
+    ${tip}=    Get Attribute    table#audit-t tbody td:nth-child(6) >> nth=0    title
+    Should Contain    ${tip}    forwarded for    the raw addresses are in the tooltip
+    Select And Wait For Navigation    select[name="role"]    group
+    ${empty}=    Get Text    table#audit-t tbody td.empty
+    Should Be Equal    ${empty}    No sign-ins match these filters.
+    Go To    /audit?role=group
+    @{emails}=    Get Texts    table#audit-t tbody td:nth-child(3)
+    Should Not Be Empty    ${emails}
+    FOR    ${e}    IN    @{emails}
+        Should Be Equal    ${e}    pat@example.com
+    END
+    ${day}=    Set Variable    ${{ (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)).date().isoformat() }}
+    Go To    /audit?from=${day}&to=${day}
+    @{times}=    Get Texts    table#audit-t tbody td:nth-child(1)
+    Length Should Be    ${times}    24    one whole day of hourly events
+    FOR    ${t}    IN    @{times}
+        Should Start With    ${t}    ${day}
+    END
+    ${status}=    Go To    /audit?event=nope
+    Should Be Equal As Integers    ${status}    400
+    Go To    /access
+    Click And Wait For Navigation    table#access-people a[href="/audit?person=mallory%40example.com"]
+    ${person}=    Run JavaScript    document.querySelector('select[name="person"]').value
+    Should Be Equal    ${person}    mallory@example.com
+    @{emails}=    Get Texts    table#audit-t tbody td:nth-child(3)
+    FOR    ${e}    IN    @{emails}
+        Should Be Equal    ${e}    mallory@example.com
+    END
+    Take Screenshot    audit
+    No Browser Errors Except Status Pages
+
 Sign Out Ends The Session
     [Documentation]    Sign out (a CSRF-checked POST) drops the session cookie. With the dev sign-in,
     ...    the next page signs in again at once; with an identity provider it would ask.

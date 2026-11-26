@@ -187,6 +187,9 @@ class Fleet:
     def __init__(self, workdir):
         self.work = Path(workdir)
         self.work.mkdir(parents=True, exist_ok=True)
+        # Each run starts with empty databases, not an earlier run's in the same output directory.
+        for db in self.work.glob("*.db*"):
+            db.unlink()
         self.moto = None
         self.endpoint = ""
         self.apps = {}
@@ -290,6 +293,23 @@ class FleetWeb:
     def start_web_app(self, name, groups):
         """Starts bedrock-fleet serve as `name`, signing everyone in with IdP `groups`. Returns its base URL."""
         return self.fleet.start_app(name, groups)
+
+    def add_sign_ins(self, name, count):
+        """Adds count sign-in events to app `name`'s database, an hour apart going back from now:
+        every third refused (mallory, no role), the others a global admin (dana) and a group admin
+        (pat) in turn, each through a proxy. The app reads them on the next page."""
+        import sqlite3
+        db = sqlite3.connect(self.fleet.work / f"{name}.db", timeout=10)
+        now = int(time.time() * 1000)
+        people = [("denied", "mallory@example.com", "none"), ("sign-in", "dana@example.com", "global"),
+                  ("sign-in", "pat@example.com", "group:platform-team")]
+        with db:
+            for i in range(int(count)):
+                event, email, roles = people[i % 3]
+                ip = f"203.0.113.{i % 250 + 1}"
+                db.execute("INSERT INTO fleet_audit (at, event, subject, email, roles, ip, remote, detail) VALUES (?, ?, ?, ?, ?, ?, ?, '')",
+                           (now - (i + 1) * 3_600_000, event, "s-" + email, email, roles, ip, f"10.0.0.2:5555 (forwarded for {ip})"))
+        db.close()
 
     def start_web_app_with_the_idp(self, name, client_id, scopes="openid,email,profile", group_refresh="1m",
                                    idp_logout=False):

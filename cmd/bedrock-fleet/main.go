@@ -250,7 +250,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	au, err := auth.New(auth.Config{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: cfg.OIDC.ClientSecret,
 		Scopes: cfg.OIDC.Scopes, GroupsClaim: cfg.OIDC.GroupsClaim, BaseURL: cfg.BaseURL, SessionSecret: []byte(cfg.SessionSecret),
 		SessionTTL: cfg.SessionTTL, GroupRefresh: cfg.GroupRefresh, DevGroups: cfg.DevIdPGroups, Authorize: authz, Log: log,
-		IdPLogout: cfg.OIDC.IdPLogout, LogoutHints: st,
+		IdPLogout: cfg.OIDC.IdPLogout, LogoutHints: st, TrustedProxies: cfg.Proxies,
 		Audit: func(ctx context.Context, e store.AuditEvent) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
@@ -267,7 +267,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if au.Dev() {
 		log.Warn("dev sign-in: no identity provider; anyone who can reach the app is signed in", "groups", cfg.DevIdPGroups)
 	}
-	srv := &web.Server{Auth: au, Data: loader, Ingest: ctl, Store: st, GlobalIdP: cfg.GlobalIdPGroups, AccountNames: cfg.AccountNames, Version: version, Log: log}
+	srv := &web.Server{Auth: au, Data: loader, Ingest: ctl, Store: st, GlobalIdP: cfg.GlobalIdPGroups, AccountNames: cfg.AccountNames, Version: version, Log: log,
+		AuditRetention: cfg.AuditRetention}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -275,6 +276,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	wg.Go(func() { loader.Run(ctx) })
 	wg.Go(func() { ctl.Run(ctx) })
 	wg.Go(func() { au.Run(ctx) })
+	if cfg.AuditRetention > 0 {
+		log.Info("sign-ins are pruned", "retention", cfg.AuditRetentionSpec)
+		wg.Go(func() { pruneAudit(ctx, st, cfg.AuditRetention, time.Hour, log) })
+	} else {
+		log.Info("sign-ins are kept forever")
+	}
 
 	hs := &http.Server{Addr: cfg.Listen, Handler: limit(srv.Handler(), 256), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
@@ -295,6 +302,30 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		err = nil
 	}
 	return err
+}
+
+// pruneAudit deletes sign-in events older than retention, now and then every interval, in
+// batches so that a big prune never holds the table long. Every replica may run it: deleting
+// what another replica deleted is a no-op.
+func pruneAudit(ctx context.Context, st interface {
+	PruneAudit(ctx context.Context, before time.Time, batch int) (int64, error)
+}, retention, interval time.Duration, log *slog.Logger) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		n, err := st.PruneAudit(ctx, time.Now().Add(-retention), 1000)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Error("audit prune", "deleted", n, "error", err)
+		case n > 0:
+			log.Info("audit pruned", "deleted", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // migrate updates the schema, retrying while the database comes up.

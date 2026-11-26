@@ -145,10 +145,15 @@ $ aws cloudformation deploy --stack-name bedrock-fleet --template-file deploy/aw
     --capabilities CAPABILITY_IAM --parameter-overrides \
     Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest> \
     Bucket=bedrock-reports-111122223333 OidcIssuer=https://login.example.com OidcClientId=bedrock-fleet \
-    GlobalIdPGroups=fleet-admins VpcId=vpc-0abc ServiceSubnetIds=subnet-0a,subnet-0b \
+    GlobalIdPGroups=fleet-admins VpcId=vpc-0abc VpcCidr=10.0.0.0/16 ServiceSubnetIds=subnet-0a,subnet-0b \
     DatabaseSubnetIds=subnet-0c,subnet-0d
 $ aws cloudformation describe-stacks --stack-name bedrock-fleet --query 'Stacks[0].Outputs'
 ```
+
+`VpcCidr` is the VPC's CIDR (`aws ec2 describe-vpcs --vpc-ids vpc-0abc --query 'Vpcs[0].CidrBlock'`):
+the load balancer's addresses are in it, so the app believes the `X-Forwarded-For` it adds and the
+Sign-ins page shows each client's IP. `AuditRetention` (default `365d`, `0` for forever) is how
+long sign-ins are kept.
 
 Without a domain, the service's URL is known only once it exists: deploy again with
 `BaseUrl=https://<Endpoint>`, and register `<BaseUrl>/callback` with your IdP. With your own
@@ -270,6 +275,8 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_SESSION_SECRET`, `_FILE` | required | At least 32 bytes; seals the session cookies |
 | `BEDROCK_FLEET_SESSION_TTL` (`session_ttl`) | `8h` | How long a sign-in lasts |
 | `BEDROCK_FLEET_GROUP_REFRESH` (`group_refresh`) | `15m` | How often a signed-in admin's IdP groups are checked again; at least `1m` |
+| `BEDROCK_FLEET_AUDIT_RETENTION` (`audit_retention`) | `365d` | How long sign-ins are kept: days (`90d`) or a duration, at least `1d`; `0` keeps them forever. Older ones are deleted every hour, in batches |
+| `BEDROCK_FLEET_TRUSTED_PROXIES` (`trusted_proxies`) | | Your load balancer's or ingress controller's addresses (CIDRs or IPs, comma-separated). Only from these is `X-Forwarded-For` believed; empty never believes it |
 | `BEDROCK_FLEET_QUEUE_URL` (`queue_url`) | | The event queue; else found by tag |
 | `BEDROCK_FLEET_DISCOVER_QUEUE` (`discover_queue`) | `true` | Look for the tagged queue |
 | `BEDROCK_FLEET_PULL_INTERVAL` (`pull_interval`) | `5m` | Pull mode's re-read; at least `30s` |
@@ -367,8 +374,8 @@ is a 404, the same as one that doesn't exist.
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
 | `/spend` | Spend over time (**Spend** in the sidebar): a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
 | `/groups` | Each group's setups, users and spend | `fleet report --by group` |
-| `/access` | Who may see what: the global IdP groups, and each group's IdP groups and setups (global admins) | `fleet group list` |
-| `/audit` | Sign-ins, sign-outs and denials (global admins) | |
+| `/access` | Who may see what: the global IdP groups, each group's IdP groups and setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list` |
+| `/audit` | Sign-ins, sign-outs and denials, newest first, 100 a page (`page=`), filtered by event, role (global, group, none), person (`person=`, an email) and dates (`from=`, `to=`, both included) (global admins) | |
 
 The foot of the sidebar shows **Updated** and the time the app last loaded the reports (with the
 date when it isn't today; hover it for the latest report's time). It turns amber and reads **Not
@@ -471,8 +478,13 @@ Health, for load balancers and monitoring, without signing in:
   chameleon are trademarks of SUSE LLC, used under the [SUSE brand guidelines](https://brand.suse.com/suse-logo);
   if you rebrand the app, replace `internal/fleetweb/web/static/suse-chameleon-*.svg`. Static files are served with a content
   hash, so browsers cache them until the next release. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
-- Sign-ins, sign-outs, denials and group changes found by the group check (`access-changed`) go to the audit log (`/audit`) with the subject, email, roles and the client
-  address (from `X-Forwarded-For` when present: trust it only behind your own proxy).
+- Sign-ins, sign-outs, denials and group changes found by the group check (`access-changed`) go to the audit log (`/audit`) with the subject, email, roles and the client's IP,
+  and the raw addresses (the peer and any `X-Forwarded-For`) in the IP's tooltip. `X-Forwarded-For`
+  is believed only when the peer is in `BEDROCK_FLEET_TRUSTED_PROXIES`, and then the app takes the
+  rightmost address that isn't a trusted proxy: a client can prepend addresses but not replace the
+  one your proxy added. Set it to your load balancer's addresses (the ECS template sets the VPC's
+  CIDR); left empty, the IP is the peer's, which behind a proxy is the proxy's. Sign-ins are kept for
+  `BEDROCK_FLEET_AUDIT_RETENTION` (a year by default).
 
 ## Troubleshooting
 

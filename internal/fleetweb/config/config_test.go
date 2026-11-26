@@ -66,6 +66,42 @@ func TestCheck(t *testing.T) {
 		!strings.Contains(err.Error(), "GROUP_REFRESH") {
 		t.Errorf("bad values: %v", err)
 	}
+	for k := range map[string]bool{"BEDROCK_FLEET_PULL_INTERVAL": true, "BEDROCK_FLEET_GROUP_REFRESH": true, "BEDROCK_FLEET_QUEUE_URL": true} {
+		delete(base, k)
+	}
+	c, err := Load(env(base))
+	if err != nil || c.AuditRetention != 365*24*time.Hour || len(c.Proxies) != 0 {
+		t.Errorf("defaults: retention %v, proxies %v, %v", c.AuditRetention, c.Proxies, err)
+	}
+	base["BEDROCK_FLEET_AUDIT_RETENTION"] = "12h"
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "AUDIT_RETENTION: at least 1d") {
+		t.Errorf("retention under a day: %v", err)
+	}
+	base["BEDROCK_FLEET_TRUSTED_PROXIES"] = "10.0.0.0/16,nonsense"
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "nonsense") {
+		t.Errorf("bad proxy: %v", err)
+	}
+	base["BEDROCK_FLEET_AUDIT_RETENTION"] = "0"
+	base["BEDROCK_FLEET_TRUSTED_PROXIES"] = "10.0.0.0/16, 192.0.2.10"
+	if c, err := Load(env(base)); err != nil || c.AuditRetention != 0 || len(c.Proxies) != 2 || c.Proxies[1].Bits() != 32 {
+		t.Errorf("keep forever and two proxies: %+v, %v", c, err)
+	}
+}
+
+func TestParseRetention(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want time.Duration
+	}{{"0", 0}, {"30d", 30 * 24 * time.Hour}, {"36h", 36 * time.Hour}, {" 7d ", 7 * 24 * time.Hour}} {
+		if got, err := ParseRetention(c.in); err != nil || got != c.want {
+			t.Errorf("%q = %v, %v; want %v", c.in, got, err, c.want)
+		}
+	}
+	for _, in := range []string{"", "-1d", "d", "1y", "-5h"} {
+		if _, err := ParseRetention(in); err == nil {
+			t.Errorf("%q accepted", in)
+		}
+	}
 }
 
 func TestAccountNames(t *testing.T) {

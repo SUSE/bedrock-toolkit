@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -50,6 +51,14 @@ type Config struct {
 	// AccountNames are names shown next to account IDs (account ID -> name). The app has no
 	// Organizations rights, so they are configured.
 	AccountNames map[string]string `yaml:"account_names"`
+	// AuditRetentionSpec is how long sign-in events are kept: a Go duration or days ("365d"); "0"
+	// keeps them forever. AuditRetention is it parsed (0: forever).
+	AuditRetentionSpec string        `yaml:"audit_retention"`
+	AuditRetention     time.Duration `yaml:"-"`
+	// TrustedProxies are the proxies (CIDRs or addresses) whose X-Forwarded-For is believed;
+	// none by default, so a client can't choose the address the audit log records.
+	TrustedProxies []string       `yaml:"trusted_proxies"`
+	Proxies        []netip.Prefix `yaml:"-"`
 }
 
 // OIDC is the identity provider.
@@ -150,6 +159,8 @@ func Load(getenv func(string) string) (Config, error) {
 	dur(&c.SessionTTL, "SESSION_TTL")
 	dur(&c.GroupRefresh, "GROUP_REFRESH")
 	list(&c.DevIdPGroups, "DEV_IDP_GROUPS")
+	str(&c.AuditRetentionSpec, "AUDIT_RETENTION")
+	list(&c.TrustedProxies, "TRUSTED_PROXIES")
 	var names string
 	secret(&names, "ACCOUNT_NAMES")
 	if names != "" {
@@ -158,6 +169,22 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("%sACCOUNT_NAMES: %w", prefix, err))
 		}
 		c.AccountNames = m
+	}
+	if c.AuditRetentionSpec == "" {
+		c.AuditRetentionSpec = "365d"
+	}
+	if d, err := ParseRetention(c.AuditRetentionSpec); err != nil {
+		errs = append(errs, fmt.Errorf("%sAUDIT_RETENTION: %w", prefix, err))
+	} else {
+		c.AuditRetention = d
+	}
+	for _, s := range c.TrustedProxies {
+		pr, err := ParseProxy(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%sTRUSTED_PROXIES: %w", prefix, err))
+			continue
+		}
+		c.Proxies = append(c.Proxies, pr)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return c, err
@@ -228,6 +255,9 @@ func (c Config) Check() error {
 			errs = append(errs, fmt.Errorf("%sDATABASE_IAM_AUTH: %w", prefix, err))
 		}
 	}
+	if c.AuditRetention != 0 && c.AuditRetention < 24*time.Hour {
+		errs = append(errs, fmt.Errorf("%sAUDIT_RETENTION: at least 1d, or 0 to keep sign-ins forever", prefix))
+	}
 	if c.GroupRefresh < time.Minute {
 		errs = append(errs, fmt.Errorf("%sGROUP_REFRESH: at least 1m", prefix))
 	}
@@ -292,4 +322,42 @@ func loopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// ParseRetention reads a retention: whole days ("365d"), a Go duration ("720h"), or "0" for
+// forever.
+func ParseRetention(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if s == "0" {
+		return 0, nil
+	}
+	if d, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("%q: want days such as 365d, a duration such as 720h, or 0", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%q: want days such as 365d, a duration such as 720h, or 0", s)
+	}
+	return d, nil
+}
+
+// ParseProxy reads a trusted proxy: a CIDR (10.0.0.0/16) or a single address.
+func ParseProxy(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return p, fmt.Errorf("%q: not a CIDR", s)
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("%q: not an address or CIDR", s)
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }

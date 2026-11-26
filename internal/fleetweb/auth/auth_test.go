@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -247,7 +248,7 @@ func TestOIDCSignInAndOut(t *testing.T) {
 	if resp.Request.URL.Path != "/reports" || resp.Request.URL.RawQuery != "by=user" {
 		t.Fatalf("landed on %s", resp.Request.URL)
 	}
-	if ev := ap.audit(); len(ev) != 1 || ev[0].Event != "sign-in" || ev[0].Roles != "group:fleet-eng" {
+	if ev := ap.audit(); len(ev) != 1 || ev[0].Event != "sign-in" || ev[0].Roles != "group:fleet-eng" || ev[0].IP == "" || ev[0].Remote == "" {
 		t.Fatalf("audit %+v", ev)
 	}
 
@@ -330,7 +331,7 @@ func TestOIDCDenied(t *testing.T) {
 	if who != nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("got %+v, %s", who, resp.Status)
 	}
-	if ev := ap.audit(); len(ev) != 1 || ev[0].Event != "denied" || ev[0].Email != "achen@example.com" {
+	if ev := ap.audit(); len(ev) != 1 || ev[0].Event != "denied" || ev[0].Email != "achen@example.com" || ev[0].IP == "" || ev[0].Remote == "" {
 		t.Fatalf("audit %+v", ev)
 	}
 }
@@ -803,5 +804,40 @@ func TestIdPLogoutHintFollowsTheSession(t *testing.T) {
 	ap.a.Run(ctx)
 	if h.len() != 0 || h.cleaned != 1 {
 		t.Fatalf("cleanup: %d left, %d runs", h.len(), h.cleaned)
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/16"), netip.MustParsePrefix("192.0.2.10/32")}
+	for name, c := range map[string]struct {
+		remote  string
+		xff     []string
+		trusted []netip.Prefix
+		want    string
+	}{
+		"direct":                     {"198.51.100.4:4444", nil, trusted, "198.51.100.4"},
+		"no trusted proxies":         {"10.0.1.5:4444", []string{"203.0.113.7"}, nil, "10.0.1.5"},
+		"untrusted peer spoofs":      {"198.51.100.4:4444", []string{"1.1.1.1"}, trusted, "198.51.100.4"},
+		"behind the load balancer":   {"10.0.1.5:4444", []string{"203.0.113.7"}, trusted, "203.0.113.7"},
+		"client prepends a fake hop": {"10.0.1.5:4444", []string{"1.1.1.1, 203.0.113.7"}, trusted, "203.0.113.7"},
+		"two proxies":                {"10.0.1.5:4444", []string{"203.0.113.7, 192.0.2.10"}, trusted, "203.0.113.7"},
+		"split headers":              {"10.0.1.5:4444", []string{"1.1.1.1", "203.0.113.7"}, trusted, "203.0.113.7"},
+		"malformed hop":              {"10.0.1.5:4444", []string{"203.0.113.7, junk"}, trusted, "10.0.1.5"},
+		"all hops trusted":           {"10.0.1.5:4444", []string{"10.0.2.2"}, trusted, "10.0.2.2"},
+		"ipv6":                       {"[2001:db8::1]:4444", nil, trusted, "2001:db8::1"},
+		"ipv4-mapped proxy":          {"[::ffff:10.0.1.5]:4444", []string{"203.0.113.7"}, trusted, "203.0.113.7"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = c.remote
+		for _, v := range c.xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		ip, raw := ClientIP(r, c.trusted)
+		if ip != c.want {
+			t.Errorf("%s: ip %q, want %q", name, ip, c.want)
+		}
+		if !strings.HasPrefix(raw, c.remote) || (len(c.xff) > 0 && !strings.Contains(raw, "forwarded for "+strings.Join(c.xff, ","))) {
+			t.Errorf("%s: raw %q", name, raw)
+		}
 	}
 }

@@ -145,7 +145,7 @@ h2{font-size:15px;margin:22px 0 10px}
 .filters label{display:flex;flex-direction:column;gap:4px;font-size:11px;line-height:14px;color:var(--muted);font-weight:500}
 .filters label.check{flex-direction:row;align-items:center;gap:6px;height:var(--ctl);font-size:12px;color:var(--text)}
 .filters label.check input{margin:0}
-select,input[type=text],input[type=search],input[type=month],input[type=number],input:not([type]){font:inherit;font-size:13px;line-height:normal;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:0 10px;height:var(--ctl);margin:0}
+select,input[type=text],input[type=search],input[type=month],input[type=date],input[type=number],input:not([type]){font:inherit;font-size:13px;line-height:normal;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:0 10px;height:var(--ctl);margin:0}
 select{padding-right:28px}
 .btn{display:inline-flex;align-items:center;gap:6px;background:var(--brand);color:var(--on-brand);border:1px solid transparent;border-radius:8px;padding:0 12px;height:var(--ctl);margin:0;font-family:inherit;font-size:13px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
 .btn:hover{text-decoration:none;filter:brightness(1.08)}
@@ -230,8 +230,9 @@ td .sub2{display:block;color:var(--muted);font-size:12px}
 h1 .tag{font-size:13px}
 .search{width:220px}
 .pager{display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--muted);font-size:12px}
-.pager button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--text);cursor:pointer;font:inherit}
-.pager button:disabled{opacity:.4;cursor:default}
+.pager button,.pager a,.pager .off{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--text);cursor:pointer;font:inherit;text-decoration:none}
+.pager button:disabled,.pager .off{opacity:.4;cursor:default}
+.pager a:hover{border-color:var(--muted)}
 tr[hidden]{display:none}
 
 /* Notices */

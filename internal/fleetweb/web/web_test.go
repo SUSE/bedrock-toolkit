@@ -38,11 +38,29 @@ type fakeData struct {
 func (f *fakeData) Current() *data.Snapshot { return f.snap }
 func (f *fakeData) Err() error              { return f.err }
 
-type fakeStore struct{ pingErr error }
+// fakeStore has n sign-ins (1 unless set), the first one achen's, and keeps the last filter asked for.
+type fakeStore struct {
+	pingErr error
+	n       int
+	filter  store.AuditFilter
+}
 
 func (f *fakeStore) Ping(context.Context) error { return f.pingErr }
-func (f *fakeStore) AuditLog(context.Context, int) ([]store.AuditEvent, error) {
-	return []store.AuditEvent{{At: now, Event: "sign-in", Email: "achen@example.com", Roles: "global"}}, nil
+func (f *fakeStore) AuditLog(_ context.Context, af store.AuditFilter) ([]store.AuditEvent, error) {
+	f.filter = af
+	var out []store.AuditEvent
+	for i := af.Offset; i < max(f.n, 1) && len(out) < af.Limit; i++ {
+		out = append(out, store.AuditEvent{At: now.Add(-time.Duration(i) * time.Minute), Event: "sign-in", Email: "achen@example.com",
+			Roles: "global", IP: "203.0.113.7", Remote: "10.0.0.2:5555 (forwarded for 203.0.113.7)"})
+	}
+	return out, nil
+}
+func (f *fakeStore) AuditOptions(context.Context) ([]string, []string, error) {
+	return []string{"denied", "sign-in"}, []string{"achen@example.com", "mallory@example.com"}, nil
+}
+func (f *fakeStore) LastSignIns(context.Context) ([]store.AuditEvent, error) {
+	return []store.AuditEvent{{At: now, Event: "sign-in", Email: "achen@example.com", Roles: "global"},
+		{At: now.Add(-time.Hour), Event: "denied", Email: "mallory@example.com", Roles: "none"}}, nil
 }
 
 type fakeIngest struct{ st ingest.Status }
@@ -613,5 +631,44 @@ func TestGroupFilterAndCells(t *testing.T) {
 	_, page, _ = a.get(t, "/setups", signIn(t, "idp-admins"))
 	if !strings.Contains(page, `<td class="key" title="a1 · `) {
 		t.Error("/setups: setup ID not a key cell")
+	}
+}
+
+func TestAuditPage(t *testing.T) {
+	a := newApp(t, func(s *Server) { s.AuditRetention = 30 * 24 * time.Hour })
+	a.st.n = 250
+	c := signIn(t, "idp-admins")
+	code, body, _ := a.get(t, "/audit?event=sign-in&role=group&person=achen@example.com&from=2026-05-01&to=2026-05-02&page=2", c)
+	f := a.st.filter
+	if code != 200 || f.Event != "sign-in" || f.Role != "group" || f.Email != "achen@example.com" || f.Offset != 100 || f.Limit != 101 ||
+		!f.From.Equal(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) || !f.To.Equal(time.Date(2026, 5, 3, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("%d, filter %+v", code, f)
+	}
+	for _, want := range []string{"Kept for 30 days", "Showing 101–200", `rel="prev"`, `rel="next"`, "page=3",
+		`<option value="group" selected>Group admin</option>`, `title="10.0.0.2:5555 (forwarded for 203.0.113.7)">203.0.113.7</td>`,
+		`type="date" name="to" value="2026-05-02"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page 2 lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "page=1") {
+		t.Error("page 1's link has a page parameter")
+	}
+	if _, body, _ := a.get(t, "/audit?page=3", c); strings.Contains(body, `rel="next"`) || !strings.Contains(body, "Showing 201–250") {
+		t.Error("the last page has a next link")
+	}
+	for _, path := range []string{"/audit?event=nope", "/audit?role=admin", "/audit?from=May", "/audit?from=2026-05-03&to=2026-05-01", "/audit?page=0"} {
+		if code, body, _ := a.get(t, path, c); code != 400 || !strings.Contains(body, `class="notice error"`) {
+			t.Errorf("%s: %d", path, code)
+		}
+	}
+	_, body, _ = a.get(t, "/access", c)
+	for _, want := range []string{`href="/audit?person=mallory%40example.com">View sign-ins`, "denied</span>", "signed in</span>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/access lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "Recent sign-ins") {
+		t.Error("/access still lists recent sign-ins")
 	}
 }

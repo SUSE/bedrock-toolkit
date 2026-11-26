@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,14 +134,110 @@ func TestAudit(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	for i, ev := range []string{"sign-in", "denied"} {
-		if err := s.Audit(ctx, AuditEvent{At: t0.Add(time.Duration(i) * time.Minute), Event: ev, Subject: "s", Email: "achen@example.com", Roles: "global", Remote: "127.0.0.1"}); err != nil {
+	events := []AuditEvent{
+		{Event: "sign-in", Email: "achen@example.com", Roles: "global"},
+		{Event: "denied", Email: "mallory@example.com", Roles: "none"},
+		{Event: "sign-in", Email: "bsmith@example.com", Roles: "group:team-a,team-b"},
+		{Event: "sign-out", Email: "achen@example.com", Roles: "global"},
+		{Event: "sign-in", Email: "bsmith@example.com", Roles: "group:team-a"},
+	}
+	for i, e := range events {
+		e.At, e.Subject, e.IP, e.Remote = t0.Add(time.Duration(i)*time.Hour), "s", "203.0.113.7", "10.0.0.2:5555 (forwarded for 203.0.113.7)"
+		if err := s.Audit(ctx, e); err != nil {
 			t.Fatal(err)
 		}
 	}
-	log, err := s.AuditLog(ctx, 10)
-	if err != nil || len(log) != 2 || log[0].Event != "denied" || log[1].Email != "achen@example.com" {
-		t.Fatalf("audit log = %+v, %v", log, err)
+	emails := func(f AuditFilter) []string {
+		t.Helper()
+		log, err := s.AuditLog(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range log {
+			out = append(out, e.Event+" "+e.Email)
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		f    AuditFilter
+		want []string
+	}{
+		"newest first": {AuditFilter{Limit: 2}, []string{"sign-in bsmith@example.com", "sign-out achen@example.com"}},
+		"next page":    {AuditFilter{Limit: 2, Offset: 2}, []string{"sign-in bsmith@example.com", "denied mallory@example.com"}},
+		"event":        {AuditFilter{Event: "denied"}, []string{"denied mallory@example.com"}},
+		"group role":   {AuditFilter{Role: "group"}, []string{"sign-in bsmith@example.com", "sign-in bsmith@example.com"}},
+		"global role":  {AuditFilter{Role: "global", Event: "sign-in"}, []string{"sign-in achen@example.com"}},
+		"person":       {AuditFilter{Email: "achen@example.com"}, []string{"sign-out achen@example.com", "sign-in achen@example.com"}},
+		"time range":   {AuditFilter{From: t0.Add(time.Hour), To: t0.Add(3 * time.Hour)}, []string{"sign-in bsmith@example.com", "denied mallory@example.com"}},
+	} {
+		if got := emails(c.f); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	log, _ := s.AuditLog(ctx, AuditFilter{Limit: 1})
+	if log[0].IP != "203.0.113.7" || !strings.Contains(log[0].Remote, "forwarded for") {
+		t.Errorf("addresses not kept: %+v", log[0])
+	}
+	evs, people, err := s.AuditOptions(ctx)
+	if err != nil || !slices.Equal(evs, []string{"denied", "sign-in", "sign-out"}) || len(people) != 3 || people[0] != "achen@example.com" {
+		t.Errorf("options = %v %v, %v", evs, people, err)
+	}
+	last, err := s.LastSignIns(ctx)
+	if err != nil || len(last) != 3 || last[0].Email != "bsmith@example.com" || last[0].Roles != "group:team-a" ||
+		last[1].Event != "denied" || last[2].Email != "achen@example.com" || last[2].Event != "sign-in" {
+		t.Errorf("last sign-ins = %+v, %v", last, err)
+	}
+}
+
+func TestPruneAudit(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 25 {
+		if err := s.Audit(ctx, AuditEvent{At: t0.Add(time.Duration(i) * time.Hour), Event: "sign-in", Email: "a@example.com"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 23 are older than the cutoff: three batches of 10, the last one short.
+	n, err := s.PruneAudit(ctx, t0.Add(23*time.Hour), 10)
+	if err != nil || n != 23 {
+		t.Fatalf("pruned %d, %v; want 23", n, err)
+	}
+	left, _ := s.AuditLog(ctx, AuditFilter{})
+	if len(left) != 2 || left[1].At != t0.Add(23*time.Hour) {
+		t.Errorf("left = %+v", left)
+	}
+	if n, err := s.PruneAudit(ctx, t0.Add(23*time.Hour), 10); err != nil || n != 0 {
+		t.Errorf("second prune = %d, %v", n, err)
+	}
+}
+
+func TestMigrateAddsTheIPColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	s, err := Open("sqlite:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	// The table as the first version made it, with an event in it.
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE fleet_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at BIGINT NOT NULL,
+		event TEXT NOT NULL, subject TEXT NOT NULL, email TEXT NOT NULL, roles TEXT NOT NULL, remote TEXT NOT NULL, detail TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO fleet_audit (at, event, subject, email, roles, remote, detail) VALUES (1, 'sign-in', 's', 'a@example.com', 'global', '127.0.0.1:1', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	log, err := s.AuditLog(ctx, AuditFilter{})
+	if err != nil || len(log) != 1 || log[0].IP != "" || log[0].Remote != "127.0.0.1:1" {
+		t.Fatalf("old event = %+v, %v", log, err)
 	}
 }
 

@@ -47,8 +47,10 @@ type AuditEvent struct {
 	Subject string
 	Email   string
 	Roles   string
-	Remote  string
-	Detail  string
+	// IP is the client's address; Remote is the raw peer address and X-Forwarded-For.
+	IP     string
+	Remote string
+	Detail string
 }
 
 type dialect int
@@ -191,6 +193,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 			remote TEXT NOT NULL,
 			detail TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS fleet_audit_at ON fleet_audit (at)`,
+		// The Sign-ins page filters by person, event and role, newest first.
+		`CREATE INDEX IF NOT EXISTS fleet_audit_email_at ON fleet_audit (email, at)`,
+		`CREATE INDEX IF NOT EXISTS fleet_audit_event_at ON fleet_audit (event, at)`,
+		`CREATE INDEX IF NOT EXISTS fleet_audit_roles_at ON fleet_audit (roles, at)`,
 		`CREATE TABLE IF NOT EXISTS fleet_logout_hints (
 			id TEXT PRIMARY KEY,
 			hint TEXT NOT NULL,
@@ -212,7 +218,24 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("creating the tables: %w", err)
 		}
 	}
+	if err := s.addColumn(ctx, tx, "fleet_audit", "ip", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("creating the tables: %w", err)
+	}
 	return tx.Commit()
+}
+
+// addColumn adds a column to a table made by an older version.
+func (s *Store) addColumn(ctx context.Context, tx *sql.Tx, table, column, def string) error {
+	if s.dialect == postgres {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN IF NOT EXISTS `+column+` `+def)
+		return err
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+def)
+	return err
 }
 
 // Upsert stores o unless the stored object is newer or the same (ETag and version ID); changed
@@ -325,14 +348,62 @@ func (s *Store) Load(ctx context.Context, fromMonth string) ([]Object, error) {
 
 // Audit records an event.
 func (s *Store) Audit(ctx context.Context, e AuditEvent) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO fleet_audit (at, event, subject, email, roles, remote, detail) VALUES (?, ?, ?, ?, ?, ?, ?)`),
-		e.At.UnixMilli(), e.Event, e.Subject, e.Email, e.Roles, e.Remote, e.Detail)
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO fleet_audit (at, event, subject, email, roles, ip, remote, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+		e.At.UnixMilli(), e.Event, e.Subject, e.Email, e.Roles, e.IP, e.Remote, e.Detail)
 	return err
 }
 
-// AuditLog returns the newest events first, at most limit.
-func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEvent, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT at, event, subject, email, roles, remote, detail FROM fleet_audit ORDER BY at DESC, id DESC LIMIT ?`), limit)
+// AuditFilter picks audit events: each field set narrows them.
+type AuditFilter struct {
+	Event string
+	// Role is global, group (any group admin) or none.
+	Role  string
+	Email string
+	// From and To bound the time, To excluded.
+	From, To      time.Time
+	Offset, Limit int
+}
+
+const auditCols = `at, event, subject, email, roles, ip, remote, detail`
+
+// AuditLog returns the events f picks, newest first.
+func (s *Store) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEvent, error) {
+	var where []string
+	var args []any
+	add := func(cond string, a ...any) { where, args = append(where, cond), append(args, a...) }
+	if f.Event != "" {
+		add(`event = ?`, f.Event)
+	}
+	switch f.Role {
+	case "":
+	case "group":
+		// A range rather than LIKE, so both databases use the index.
+		add(`roles >= ? AND roles < ?`, "group:", "group;")
+	default:
+		add(`roles = ?`, f.Role)
+	}
+	if f.Email != "" {
+		add(`email = ?`, f.Email)
+	}
+	if !f.From.IsZero() {
+		add(`at >= ?`, f.From.UnixMilli())
+	}
+	if !f.To.IsZero() {
+		add(`at < ?`, f.To.UnixMilli())
+	}
+	q := `SELECT ` + auditCols + ` FROM fleet_audit`
+	if len(where) > 0 {
+		q += ` WHERE ` + strings.Join(where, ` AND `)
+	}
+	q += ` ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`
+	if f.Limit <= 0 {
+		f.Limit = 100
+	}
+	return s.auditRows(ctx, q, append(args, f.Limit, max(f.Offset, 0))...)
+}
+
+func (s *Store) auditRows(ctx context.Context, q string, args ...any) ([]AuditEvent, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(q), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -341,13 +412,80 @@ func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEvent, error) {
 	for rows.Next() {
 		var e AuditEvent
 		var at int64
-		if err := rows.Scan(&at, &e.Event, &e.Subject, &e.Email, &e.Roles, &e.Remote, &e.Detail); err != nil {
+		if err := rows.Scan(&at, &e.Event, &e.Subject, &e.Email, &e.Roles, &e.IP, &e.Remote, &e.Detail); err != nil {
 			return nil, err
 		}
 		e.At = time.UnixMilli(at).UTC()
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// AuditOptions are the events and people in the log, for the Sign-ins page's filters.
+func (s *Store) AuditOptions(ctx context.Context) (events, people []string, err error) {
+	col := func(q string) ([]string, error) {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		var out []string
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, rows.Err()
+	}
+	if events, err = col(`SELECT DISTINCT event FROM fleet_audit ORDER BY event`); err != nil {
+		return nil, nil, err
+	}
+	people, err = col(`SELECT DISTINCT email FROM fleet_audit WHERE email <> '' ORDER BY email`)
+	return events, people, err
+}
+
+// LastSignIns is each person's latest sign-in or denied sign-in, newest first.
+func (s *Store) LastSignIns(ctx context.Context) ([]AuditEvent, error) {
+	evs, err := s.auditRows(ctx, `SELECT a.at, a.event, a.subject, a.email, a.roles, a.ip, a.remote, a.detail FROM fleet_audit a
+		JOIN (SELECT email, MAX(at) AS last FROM fleet_audit WHERE email <> '' AND event IN ('sign-in', 'denied') GROUP BY email) m
+			ON a.email = m.email AND a.at = m.last
+		WHERE a.event IN ('sign-in', 'denied') ORDER BY a.at DESC, a.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	// Two events in the same millisecond: keep the later one.
+	seen := map[string]bool{}
+	out := evs[:0]
+	for _, e := range evs {
+		if !seen[e.Email] {
+			seen[e.Email] = true
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// PruneAudit deletes the events before cutoff, batch rows at a time so no statement holds the
+// table for long, and says how many it deleted.
+func (s *Store) PruneAudit(ctx context.Context, cutoff time.Time, batch int) (int64, error) {
+	var total int64
+	for {
+		r, err := s.db.ExecContext(ctx, s.q(`DELETE FROM fleet_audit WHERE id IN (SELECT id FROM fleet_audit WHERE at < ? ORDER BY at LIMIT ?)`),
+			cutoff.UnixMilli(), batch)
+		if err != nil {
+			return total, err
+		}
+		n, _ := r.RowsAffected()
+		total += n
+		if n < int64(batch) {
+			return total, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+	}
 }
 
 // PutLogoutHint stores (or replaces) a session's sealed ID token for signing out at the IdP,

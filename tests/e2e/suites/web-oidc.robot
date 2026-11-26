@@ -19,8 +19,8 @@ Test Tags           web    oidc
 
 
 *** Variables ***
-${GLOBAL_PILL}      Global admin · all setups
-${GROUP_PILL}       Group admin · platform-team
+${GLOBAL_ROLE}      Global admin
+${GROUP_ROLE}       Group admin: platform-team
 # The shortest group check the app allows.
 ${REFRESH}          1m
 
@@ -37,17 +37,17 @@ Sign-In Goes Through The Identity Provider
     Should Be Equal As Integers    ${status}    200
     ${path}=    Current Path
     Should Be Equal    ${path}    /users?month=2026-01
-    ${pill}=    Get Text    .pill.scope
-    Should Be Equal    ${pill}    ${GLOBAL_PILL}
-    ${who}=    Get Text    .who .user
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    ${GLOBAL_ROLE}
+    ${who}=    Get Text    .acct .user
     Should Contain    ${who}    alice@example.com
     @{cookies}=    Cookie Names
     Should Not Contain    ${cookies}    bedrock-fleet-login    the sign-in state is gone once used
 
 The Groups Claim Decides What Each Admin Sees
     ${login}    ${status}=    Sign In With The IdP    carol    idp
-    ${pill}=    Get Text    .pill.scope
-    Should Be Equal    ${pill}    ${GROUP_PILL}
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    ${GROUP_ROLE}
     ${status}=    Go To    /access
     Should Be Equal As Integers    ${status}    403
     ${login}    ${status}=    Sign In With The IdP    dave    idp
@@ -70,8 +70,8 @@ Group Changes Take Effect At The Next Group Check
     Should Be True    ${offline} >= 1    offline_access gave the app an offline refresh token
     Sign In With The IdP    carol    idp
     Sign In With The IdP    erin    idp-no-refresh
-    ${pill}=    Get Text    .pill.scope
-    Should Be Equal    ${pill}    ${GLOBAL_PILL}
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    ${GLOBAL_ROLE}
     Remove From IdP Group    bob    fleet-admins
     Remove From IdP Group    carol    fleet-platform
     Remove From IdP Group    erin    fleet-admins
@@ -81,8 +81,8 @@ Group Changes Take Effect At The Next Group Check
     Forget Navigations
     Reload Page
     Should Not Have Visited The IdP
-    ${pill}=    Get Text    .pill.scope
-    Should Be Equal    ${pill}    ${GROUP_PILL}    bob is a group admin now
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    ${GROUP_ROLE}    bob is a group admin now
     ${status}=    Go To    /access
     Should Be Equal As Integers    ${status}    403
 
@@ -103,8 +103,8 @@ Group Changes Take Effect At The Next Group Check
     Should Be True    ${visited}    without a refresh token, the app signs in at the IdP again
     ${path}=    Current Path
     Should Be Equal    ${path}    /
-    ${pill}=    Get Text    .pill.scope
-    Should Be Equal    ${pill}    ${GROUP_PILL}
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    ${GROUP_ROLE}
 
     Audit Should Show    bob@example.com    access-changed
     Audit Should Show    carol@example.com    denied
@@ -124,8 +124,8 @@ Sign Out Ends The App's Session
     Should Be Equal As Integers    ${status}    200
     ${path}=    Current Path
     Should Be Equal    ${path}    /users
-    ${pill}=    Get Text    .pill.scope
-    Should Be Equal    ${pill}    ${GLOBAL_PILL}
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    ${GLOBAL_ROLE}
     Audit Should Show    alice@example.com    sign-out    app=idp-no-refresh
 
 Sign Out Can End The IdP Session Too
@@ -168,6 +168,9 @@ Audit Should Show
     [Arguments]    ${email}    ${event}    ${app}=idp
     ${current}=    Current Session
     Sign In With The IdP    auditor    ${app}    /audit    user=alice
+    @{people}=    Option Values    select[name="person"]
+    Should Contain    ${people}    ${email}    the Person filter lists everyone in the log
+    Go To    /audit?event=${event}&person=${email}
     @{rows}=    Get Texts    table#audit-t tbody tr
     ${found}=    Set Variable    ${False}
     FOR    ${row}    IN    @{rows}

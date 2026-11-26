@@ -58,8 +58,17 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional names shown next to account IDs, as 111122223333=Production,444455556666=Dev
+  AuditRetention:
+    Type: String
+    Default: 365d
+    AllowedPattern: "^(0|[1-9][0-9]*d)$"
+    Description: How long the Sign-ins page keeps events, in days such as 365d; 0 keeps them forever
   VpcId:
     Type: AWS::EC2::VPC::Id
+  VpcCidr:
+    Type: String
+    AllowedPattern: "^[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}$"
+    Description: The VPC's CIDR (aws ec2 describe-vpcs --vpc-ids <id> --query 'Vpcs[0].CidrBlock'). Express Mode's load balancer has its addresses there, so the app believes its X-Forwarded-For and logs the client's IP.
   ServiceSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
     Description: Subnets of the tasks, which pull the image from ghcr.io - public subnets (the tasks get a public IP) or private subnets with a NAT gateway. Express Mode puts the load balancer in public subnets of this VPC.
@@ -421,6 +430,8 @@ Resources:
           - {Name: BEDROCK_FLEET_OIDC_IDP_LOGOUT, Value: !Ref OidcIdPLogout}
           - {Name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, Value: !Ref GlobalIdPGroups}
           - {Name: BEDROCK_FLEET_ACCOUNT_NAMES, Value: !Ref AccountNames}
+          - {Name: BEDROCK_FLEET_AUDIT_RETENTION, Value: !Ref AuditRetention}
+          - {Name: BEDROCK_FLEET_TRUSTED_PROXIES, Value: !Ref VpcCidr}
         Secrets:
           - !If [UseIAM, !Ref AWS::NoValue, {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}]
           - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}

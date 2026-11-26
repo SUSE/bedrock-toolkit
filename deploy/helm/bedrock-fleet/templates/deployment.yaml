@@ -47,6 +47,10 @@ spec:
             - {name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, value: {{ required "config.globalIdPGroups is required" (join "," $c.globalIdPGroups) | quote }}}
             - {name: BEDROCK_FLEET_SESSION_TTL, value: {{ $c.sessionTTL | quote }}}
             - {name: BEDROCK_FLEET_GROUP_REFRESH, value: {{ $c.groupRefresh | quote }}}
+            - {name: BEDROCK_FLEET_AUDIT_RETENTION, value: {{ $c.auditRetention | quote }}}
+            {{- with $c.trustedProxies }}
+            - {name: BEDROCK_FLEET_TRUSTED_PROXIES, value: {{ join "," . | quote }}}
+            {{- end }}
             {{- if $c.databaseIAMAuth }}
             - {name: BEDROCK_FLEET_DATABASE_IAM_AUTH, value: "true"}
             {{- end }}

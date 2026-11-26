@@ -1,11 +1,20 @@
-{{define "audit.html"}}{{template "head" .}}
-<div class="titlebar"><div><h1>Sign-ins</h1><div class="sub">The last 200 sign-in events</div></div></div>
+{{define "audit.html"}}{{template "head" .}}{{$a := .Audit}}
+<div class="titlebar"><div><h1>Sign-ins</h1><div class="sub">Sign-ins, sign-outs and refused sign-ins, newest first. {{$a.Retention}}.</div></div>
+<form class="filters" method="get" action="/audit" data-autosubmit>
+<label>Event<select name="event"><option value="">All</option>{{range $a.Events}}<option{{if eq . $a.Event}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<label>Role<select name="role"><option value="">All</option>{{range $a.Roles}}<option value="{{index . 0}}"{{if eq (index . 0) $a.Role}} selected{{end}}>{{index . 1}}</option>{{end}}</select></label>
+<label>Person{{if $a.Datalist}}<input name="person" value="{{$a.Person}}" list="person-values" placeholder="All" autocomplete="off"><datalist id="person-values">{{range $a.People}}<option value="{{.}}">{{end}}</datalist>{{else}}<select name="person"><option value="">All</option>{{range $a.People}}<option{{if eq . $a.Person}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}</label>
+<label>From<input type="date" name="from" value="{{$a.From}}"></label>
+<label>To<input type="date" name="to" value="{{$a.To}}"></label>
+<noscript><button class="btn ghost" type="submit">Show</button></noscript>
+</form>
+</div>
 {{template "notices" .}}
 <div class="card">
-<div class="chead"><span></span><div class="tools"><input class="search" type="search" placeholder="Search email, event…" aria-label="Search sign-ins" data-search="audit-t"></div></div>
-<div class="scroll"><table id="audit-t" data-table data-page="50">
-<thead><tr><th class="sortable">Time (UTC)</th><th class="sortable">Event</th><th class="sortable">Email</th><th class="sortable">Subject</th><th class="sortable">Roles</th><th class="sortable">From{{template "tip" (list "help-from" "The client address; a forwarded address is as the proxy said." "From")}}</th><th>Detail</th></tr></thead>
-<tbody>{{range .Audit}}<tr><td>{{.At.UTC.Format "2006-01-02 15:04:05"}}</td><td><span class="tag{{if eq .Event "sign-in"}} good{{else if eq .Event "denied"}} bad{{end}}">{{.Event}}</span></td><td>{{.Email}}</td><td>{{.Subject}}</td><td>{{.Roles}}</td><td>{{.Remote}}</td><td>{{.Detail}}</td></tr>{{else}}{{template "empty" (list "7" "No sign-ins yet.")}}{{end}}</tbody>
+<div class="scroll"><table id="audit-t" data-table>
+<thead><tr><th class="sortable" aria-sort="descending">Time (UTC)</th><th class="sortable">Event</th><th class="sortable">Email</th><th class="sortable">Subject</th><th class="sortable">Roles</th><th class="sortable">From{{template "tip" (list "help-from" "The client's IP address. Behind a trusted proxy it's the address the proxy saw; hover an address for the raw values." "From")}}</th><th>Detail</th></tr></thead>
+<tbody>{{range $a.Rows}}<tr><td data-v="{{.At.UTC.Format "2006-01-02T15:04:05"}}">{{.At.UTC.Format "2006-01-02 15:04:05"}}</td><td><span class="tag{{if eq .Event "sign-in"}} good{{else if eq .Event "denied"}} bad{{end}}">{{.Event}}</span></td><td class="key">{{.Email}}</td><td class="key" title="{{.Subject}}">{{.Subject}}</td><td>{{.Roles}}</td><td class="key" title="{{.Remote}}">{{.From}}</td><td>{{.Detail}}</td></tr>{{else}}{{template "empty" (list "7" (or (and $a.Filtered "No sign-ins match these filters.") "No sign-ins yet."))}}{{end}}</tbody>
 </table></div>
+{{if or $a.Prev $a.Next}}<nav class="pager" aria-label="Sign-in pages"><span>Showing {{$a.First}}–{{$a.Last}}</span>{{if $a.Prev}}<a href="{{$a.Prev}}" rel="prev">‹ Previous</a>{{else}}<span class="off" aria-disabled="true">‹ Previous</span>{{end}}{{if $a.Next}}<a href="{{$a.Next}}" rel="next">Next ›</a>{{else}}<span class="off" aria-disabled="true">Next ›</span>{{end}}</nav>{{end}}
 </div>
 {{template "foot" .}}{{end}}

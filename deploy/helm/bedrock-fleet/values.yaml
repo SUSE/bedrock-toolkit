@@ -33,6 +33,11 @@ config:
   # (bedrock-fleet db setup-iam creates the user; see fleet-web-guide.md).
   databaseIAMAuth: false
   groupRefresh: 15m   # how often the IdP groups are checked again (add offline_access to the scopes for refresh tokens)
+  auditRetention: 365d  # how long the Sign-ins page keeps events; "0" keeps them forever, else at least 1d
+  # The ingress controller's addresses (CIDRs): only from these is X-Forwarded-For believed, so the
+  # Sign-ins page shows the client's IP rather than the controller's. Empty: never believed.
+  trustedProxies: []
+    # - 10.42.0.0/16
   # Names shown next to account IDs in the app (the app can't read AWS Organizations).
   accountNames: {}
     # "111122223333": Production

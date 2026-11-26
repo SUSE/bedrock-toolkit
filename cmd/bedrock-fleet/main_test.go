@@ -3,8 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestPolicy(t *testing.T) {
@@ -76,5 +80,50 @@ func TestServeChecksConfig(t *testing.T) {
 	err := run(context.Background(), nil, nil, func(string) string { return "" })
 	if err == nil || !strings.Contains(err.Error(), "BEDROCK_FLEET_BUCKET") {
 		t.Errorf("got %v", err)
+	}
+}
+
+type fakePruner struct {
+	mu     sync.Mutex
+	calls  []time.Time
+	err    error
+	called chan struct{}
+}
+
+func (f *fakePruner) PruneAudit(_ context.Context, before time.Time, batch int) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, before)
+	if len(f.calls) == 3 {
+		close(f.called)
+	}
+	return 4, f.err
+}
+
+func TestPruneAudit(t *testing.T) {
+	f := &fakePruner{called: make(chan struct{}), err: errors.New("db down")}
+	var logs bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	start := time.Now()
+	go func() {
+		pruneAudit(ctx, f, 48*time.Hour, time.Millisecond, slog.New(slog.NewTextHandler(&logs, nil)))
+		close(done)
+	}()
+	// It prunes at once and keeps going after an error.
+	select {
+	case <-f.called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not pruned three times")
+	}
+	cancel()
+	<-done
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if cut := start.Add(-48 * time.Hour); f.calls[0].Before(cut.Add(-time.Second)) || f.calls[0].After(cut.Add(time.Second)) {
+		t.Errorf("cutoff %v, want about %v", f.calls[0], cut)
+	}
+	if !strings.Contains(logs.String(), "db down") {
+		t.Errorf("error not logged: %s", logs.String())
 	}
 }

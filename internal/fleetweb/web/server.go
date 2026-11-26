@@ -43,8 +43,12 @@ type Server struct {
 	Ingest interface{ Status() ingest.Status }
 	Store  interface {
 		Ping(ctx context.Context) error
-		AuditLog(ctx context.Context, limit int) ([]store.AuditEvent, error)
+		AuditLog(ctx context.Context, f store.AuditFilter) ([]store.AuditEvent, error)
+		AuditOptions(ctx context.Context) (events, people []string, err error)
+		LastSignIns(ctx context.Context) ([]store.AuditEvent, error)
 	}
+	// AuditRetention is how long sign-ins are kept (0: forever), for the Sign-ins page.
+	AuditRetention time.Duration
 	// GlobalIdP are the IdP groups of the global admins.
 	GlobalIdP []string
 	// AccountNames are names shown next to account IDs.
@@ -249,7 +253,7 @@ type page struct {
 	Stale    string
 	Version  string
 	Problems []string
-	Audit    []store.AuditEvent
+	Audit    *auditPage
 	Dash     *dashboard
 	Setup    *setupPage
 	Access   *accessPage
@@ -444,27 +448,6 @@ func isNumber(s string) bool {
 		}
 	}
 	return len(s) > 1 || s != "-"
-}
-
-func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
-	p, v, ok := s.session(w, r)
-	if !ok {
-		return
-	}
-	if !v.Access.Global {
-		auth.Error(w, http.StatusForbidden, "Only global admins may see the audit log.")
-		return
-	}
-	now := s.Now().UTC()
-	pg := s.page(p, v, query{By: "audit", Months: 6, Sort: "spend"}, now)
-	pg.Title, pg.Nav = "Sign-ins", "audit"
-	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Sign-ins", ""}}
-	events, err := s.Store.AuditLog(r.Context(), 200)
-	if err != nil {
-		pg.Error = "Can't read the audit log: " + err.Error()
-	}
-	pg.Audit = events
-	s.render(w, http.StatusOK, "audit.html", pg)
 }
 
 func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {

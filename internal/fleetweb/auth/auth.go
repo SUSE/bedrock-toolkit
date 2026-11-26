@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -82,6 +83,8 @@ type Config struct {
 	// Logout), with the session's ID token, kept in LogoutHints, as the id_token_hint.
 	IdPLogout   bool
 	LogoutHints LogoutHints
+	// TrustedProxies are the proxies whose X-Forwarded-For the audit log believes.
+	TrustedProxies []netip.Prefix
 	// Audit records sign-ins, sign-outs and denied sign-ins.
 	Audit  func(ctx context.Context, e store.AuditEvent)
 	Log    *slog.Logger
@@ -371,7 +374,8 @@ func groupsClaim(all map[string]any, name string) ([]string, bool) {
 
 func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups []string, refresh, idToken, next string) {
 	relevant, roles := a.cfg.Authorize(groups)
-	ev := store.AuditEvent{At: a.now().UTC(), Subject: cl.Subject, Email: cl.Email, Remote: Remote(r)}
+	ev := store.AuditEvent{At: a.now().UTC(), Subject: cl.Subject, Email: cl.Email}
+	ev.IP, ev.Remote = ClientIP(r, a.cfg.TrustedProxies)
 	if roles == "" {
 		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no IdP group grants access"
 		a.audit(r.Context(), ev)
@@ -496,7 +500,7 @@ func (a *Auth) recheck(r *http.Request, old *Principal) (*Principal, string, err
 		}
 	}
 	relevant, roles := a.cfg.Authorize(groups)
-	ev := store.AuditEvent{At: a.now().UTC(), Subject: p.Subject, Email: p.Email, Remote: Remote(r)}
+	ev := store.AuditEvent{At: a.now().UTC(), Subject: p.Subject, Email: p.Email}
 	if roles == "" {
 		ev.Event, ev.Roles, ev.Detail = "denied", "none", "group check: no IdP group grants access any more"
 		a.audit(r.Context(), ev)
@@ -580,8 +584,12 @@ func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 			Error(w, http.StatusForbidden, "The request didn't come from this app.")
 			return
 		}
-		a.audit(r.Context(), store.AuditEvent{At: a.now().UTC(), Event: "sign-out", Subject: p.Subject, Email: p.Email,
-			Remote: Remote(r)})
+		ev := store.AuditEvent{At: a.now().UTC(), Event: "sign-out", Subject: p.Subject, Email: p.Email}
+		ev.IP, ev.Remote = ClientIP(r, a.cfg.TrustedProxies)
+		if a.cfg.Authorize != nil {
+			_, ev.Roles = a.cfg.Authorize(p.Groups)
+		}
+		a.audit(r.Context(), ev)
 	}
 	a.setCookie(w, a.session, "", -1)
 	if !ok || !a.cfg.IdPLogout {
@@ -741,13 +749,44 @@ func (a *Auth) audit(ctx context.Context, e store.AuditEvent) {
 	}
 }
 
-// Remote is the request's client for the audit log: its address, and what proxies say it forwarded.
-func Remote(r *http.Request) string {
-	s := r.RemoteAddr
-	if f := r.Header.Get("X-Forwarded-For"); f != "" {
-		s += " (forwarded for " + f + ")"
+// ClientIP is the request's client for the audit log, and the raw addresses it came from. It
+// believes X-Forwarded-For only from a trusted proxy, and then takes the rightmost address that
+// isn't a trusted proxy: the leftmost ones are whatever the client chose to send.
+func ClientIP(r *http.Request, trusted []netip.Prefix) (ip, raw string) {
+	raw = r.RemoteAddr
+	fwd := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	if fwd != "" {
+		raw += " (forwarded for " + fwd + ")"
 	}
-	return s
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr, raw
+	}
+	addr := peer.Addr().Unmap()
+	isTrusted := func(a netip.Addr) bool {
+		for _, p := range trusted {
+			if p.Contains(a) {
+				return true
+			}
+		}
+		return false
+	}
+	if fwd == "" || !isTrusted(addr) {
+		return addr.String(), raw
+	}
+	hops := strings.Split(fwd, ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			// A malformed hop: what the last trusted proxy saw is all that's known.
+			break
+		}
+		addr = a.Unmap()
+		if !isTrusted(addr) {
+			break
+		}
+	}
+	return addr.String(), raw
 }
 
 func (a *Auth) oauth(p *oidc.Provider) *oauth2.Config {

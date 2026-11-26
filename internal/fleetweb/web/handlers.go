@@ -69,11 +69,11 @@ type accessGroup struct {
 }
 
 // accessPage is who may see what: the IdP groups of global admins, each fleet group's IdP groups
-// and IAM readers, and the recent sign-ins.
+// and IAM readers, and each person's last sign-in.
 type accessPage struct {
 	GlobalIdP []string
 	Groups    []accessGroup
-	SignIns   []store.AuditEvent
+	People    []store.AuditEvent
 }
 
 func (s *Server) access(w http.ResponseWriter, r *http.Request) {
@@ -93,11 +93,11 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	for _, g := range v.Groups {
 		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, IdPGroups: g.IdPGroups, Readers: g.Readers})
 	}
-	events, err := s.Store.AuditLog(r.Context(), 50)
+	people, err := s.Store.LastSignIns(r.Context())
 	if err != nil {
 		pg.Error = "Can't read the audit log: " + err.Error()
 	}
-	a.SignIns = events
+	a.People = people
 	pg.Access = a
 	s.render(w, http.StatusOK, "access.html", pg)
 }
