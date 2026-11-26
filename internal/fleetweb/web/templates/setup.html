@@ -8,6 +8,7 @@
 <noscript><button class="btn ghost" type="submit">Apply</button></noscript>
 </form>
 </div>
+{{template "notices" .}}
 <nav class="tabs" aria-label="Sections"><a href="#overview" aria-current="true">Overview</a><a href="#users">Users ({{len $p.Users}})</a><a href="#config">Configuration</a></nav>
 
 <section id="overview">
@@ -41,7 +42,6 @@
 <div class="card">
 <div class="chead"><div><h3>Where users call from</h3><div class="hint">Billing region · spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div></div>
 {{range $i, $x := $p.Regions}}{{template "hb" (dict "Row" $x "Class" (color $i) "Right" (or (and $cmp "change") "users"))}}{{else}}<p class="empty">No calls with a known region this month.</p>{{end}}
-{{if $p.NoRegion}}<p class="hint">{{$p.NoRegion}} users with no calls this month{{if eq $r.Source "apply"}}, or a report from apply,{{end}} have no region yet.</p>{{end}}
 <h3 class="sp">By model</h3>
 {{range $p.Models}}{{template "hb" (dict "Row" . "Class" "" "Right" "share")}}{{else}}<p class="empty">No model usage this month.</p>{{end}}
 </div>
@@ -53,7 +53,6 @@
 <dl>{{range $p.Config}}<dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{end}}{{range .Codes}}<code>{{.}}</code>{{end}}</dd>{{end}}</dl></section>
 <section id="users" class="card"><div class="chead"><div><h3>Users</h3><div class="hint">By spend in {{short $p.Detail.Month}}</div></div>
 <div class="tools"><input class="search" type="search" placeholder="Search email…" aria-label="Search users" data-search="users"></div></div>
-{{if $p.Detail.NotListed}}<p class="hint">{{$p.Detail.NotListed}}</p>{{end}}
 <div class="scroll"><table id="users-table" data-table data-page="20"><thead><tr><th class="sortable">User</th><th class="sortable">Product</th><th class="sortable">Regions</th><th class="sortable">Status</th><th class="num sortable">Spend</th><th class="num sortable">% of limit</th><th class="num sortable">Forecast</th></tr></thead><tbody>
 {{range $p.Users}}<tr><td>{{.Email}}</td><td>{{noProduct .Product}}</td><td>{{if .Regions}}{{joinComma .Regions}}{{else}}<span class="hint">no calls yet</span>{{end}}</td>
 <td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.SpendUSD}}">${{money .SpendUSD}}</td>

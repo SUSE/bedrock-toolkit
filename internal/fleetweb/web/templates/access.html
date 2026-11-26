@@ -1,5 +1,6 @@
 {{define "access.html"}}{{template "head" .}}{{$a := .Access}}
 <div class="titlebar"><div><h1>Access</h1><div class="sub">Who may see what. Change it with <code>bedrock-admin fleet group</code> and the app's role mapping; the app is read-only.</div></div></div>
+{{template "notices" .}}
 <div class="grid c12">
 <div class="card"><div class="chead"><div><h3>Global admins</h3><div class="hint">IdP groups that see every setup</div></div></div>
 {{range $a.GlobalIdP}}<code>{{.}}</code>{{else}}<p class="empty">No IdP group is mapped to global.</p>{{end}}</div>

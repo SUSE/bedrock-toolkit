@@ -14,17 +14,18 @@
 <noscript><button class="btn ghost" type="submit">Show</button></noscript>
 </form>{{end}}
 </div>
+{{template "notices" .}}
 {{range $ti, $t := .Result.Tables}}
 <div class="card section">
-{{if .Title}}<div class="chead"><h3>{{.Title}}</h3></div>{{else if and (eq $ti 0) (gt (len .Rows) 10)}}<div class="chead"><span></span><div class="tools"><input class="search" type="search" placeholder="Search…" aria-label="Search the table" data-search="t{{$ti}}"></div></div>{{end}}
+{{$sum := and (eq $ti 0) $.Result.Summary}}{{$search := and (eq $ti 0) (gt (len .Rows) 10)}}
+{{if or .Title $sum $search}}<div class="chead"><div>{{if .Title}}<h3>{{.Title}}</h3>{{end}}{{if $sum}}<div class="hint">{{$.Result.Summary}}</div>{{end}}</div>{{if $search}}<div class="tools"><input class="search" type="search" placeholder="Search…" aria-label="Search the table" data-search="t{{$ti}}"></div>{{end}}</div>{{end}}
 <div class="scroll"><table id="t{{$ti}}" data-table{{if gt (len .Rows) 10}} data-page="50"{{end}}>
-<thead><tr>{{if eq $ti 0}}{{range $.SortColumns}}<th{{if .Sort}} aria-sort="{{.Sort}}"{{end}}>{{if .Href}}<a class="sorter" href="{{.Href}}" title="Sort by {{.Text}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</th>{{end}}{{else}}{{range .Header}}<th class="sortable">{{.}}</th>{{end}}{{end}}</tr></thead>
-<tbody>{{range .Rows}}<tr>{{range .}}{{template "cell" .}}{{end}}</tr>{{else}}<tr><td class="empty" colspan="{{len .Header}}">Nothing to show.</td></tr>{{end}}</tbody>
+<thead><tr>{{if eq $ti 0}}{{range $ci, $c := $.SortColumns}}<th{{if .Sort}} aria-sort="{{.Sort}}"{{end}}>{{if .Href}}<a class="sorter" href="{{.Href}}" title="Sort by {{.Text}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with index $.Result.Help .Text}}{{template "tip" (list (printf "help-%d" $ci) . $c.Text)}}{{end}}</th>{{end}}{{else}}{{range .Header}}<th class="sortable">{{.}}</th>{{end}}{{end}}</tr></thead>
+<tbody>{{range .Rows}}<tr>{{range .}}{{template "cell" .}}{{end}}</tr>{{else}}{{template "empty" (list (printf "%d" (len .Header)) (or .Empty "Nothing to show."))}}{{end}}</tbody>
 {{if .Foot}}<tfoot><tr>{{range .Foot}}{{template "cell" .}}{{end}}</tr></tfoot>{{end}}
 </table></div>
 </div>
 {{end}}
-{{if .Result.Notes}}<ul class="notes">{{range .Result.Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{template "foot" .}}{{end}}
 
 {{define "cell"}}{{if .BarMax}}<td class="barcell"><svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (pctOf .Bar .BarMax)}}" height="6"/></svg></td>{{else if .Badge}}<td><span class="tag {{.Badge}}">{{.Text}}</span></td>{{else if .Href}}<td><a href="{{.Href}}">{{.Text}}</a>{{if .Sub}}<span class="sub2">{{.Sub}}</span>{{end}}</td>{{else if .Numeric}}<td class="num{{if .Class}} delta {{.Class}}{{end}}">{{.Text}}</td>{{else}}<td>{{.Text}}{{if .Sub}}<span class="sub2">{{.Sub}}</span>{{end}}</td>{{end}}{{end}}

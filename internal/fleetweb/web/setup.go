@@ -51,6 +51,8 @@ type setupPage struct {
 	Active int `json:"active_users"`
 
 	MonthOptions []string `json:"-"`
+	// Notices go in the page's notices, under the filters.
+	Notices []notice `json:"-"`
 }
 
 func userStatus(u fleet.UserRow) status {
@@ -171,6 +173,16 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		p.Active = n
 	}
 	p.Config = configOf(r)
+	if p.NoRegion > 0 {
+		apply := ""
+		if r.Source == "apply" {
+			apply = ", or a report from apply,"
+		}
+		p.Notices = append(p.Notices, info(fmt.Sprintf("%d users with no calls this month%s have no region yet: Where users call from leaves them out.", p.NoRegion, apply)))
+	}
+	if p.Detail.NotListed != "" {
+		p.Notices = append(p.Notices, warn(p.Detail.NotListed))
+	}
 	return p
 }
 

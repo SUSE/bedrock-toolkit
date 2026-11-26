@@ -125,7 +125,7 @@ The Regions And Models Pages
 Show Removed Setups Shows The Removed Ones
     [Documentation]    The checkbox has its own name, unlike the filters' "All" choices, and the note names it.
     Sign In As    global    /setups
-    ${notes}=    Get Text    ul.notes
+    ${notes}=    Get Text    .notice.info
     Should Contain    ${notes}    2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups
     @{defaults}=    Get Texts    form.filters select option[value=""]
     Lists Should Be Equal    ${defaults}    ${{['All', 'All', 'All']}}    group, account and setup
@@ -231,6 +231,35 @@ Filter Controls Line Up And Buttons Are Readable In Both Themes
         END
     END
     No Browser Errors
+
+Notices Look The Same On Every Page
+    [Documentation]    Notes use the one notice component under the filters; columns explain themselves
+    ...    in an info button's tooltip, by keyboard too.
+    Sign In As    global
+    @{pages}=    Create List    /    /setups    /setups/111122223333/dev    /users    /users?account=111122223333
+    ...    /products    /days    /months    /regions    /models    /groups    /access    /audit
+    FOR    ${path}    IN    @{pages}
+        Go To    ${path}
+        Notices Should Be Shared
+    END
+    Go To    /users
+    ${kinds}=    Notices Should Be Shared
+    Should Contain    ${kinds}    info
+    Go To    /setups?month=1999-01
+    ${kinds}=    Notices Should Be Shared
+    Should Contain    ${kinds}    error
+    Go To    /groups
+    ${help}=    Column Help    Spend (USD)
+    Should Contain    ${help}    a setup in two groups counts in both
+    Go To    /setups
+    ${help}=    Column Help    Forecast
+    Should Contain    ${help}    pace of the complete days
+    ${path}=    Current Path
+    Should Not Contain    ${path}    sort=    the info button doesn't sort
+    Go To    /
+    ${help}=    Column Help    Spend    table#setups
+    Should Contain    ${help}    daily usage file
+    No Browser Errors Except Status Pages
 
 Filters Apply On Change And Offer Only Known Values
     [Documentation]    No Show button: a filter applies when it changes. Accounts, setup IDs,

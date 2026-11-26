@@ -142,7 +142,8 @@ select{padding-right:28px}
 .hb svg{display:block;width:100%;height:10px;border-radius:4px;background:var(--track)}
 .hb rect{fill:var(--brand2)}
 .hb.c0 rect{fill:var(--c0)}.hb.c1 rect{fill:var(--c1)}.hb.c2 rect{fill:var(--c2)}.hb.c3 rect{fill:var(--c3)}.hb.c4 rect{fill:var(--c4)}.hb.c5 rect{fill:var(--c5)}.hb.c6 rect{fill:var(--c6)}.hb.c7 rect{fill:var(--c7)}
-.empty{color:var(--muted);font-size:13px;padding:18px 0;text-align:center}
+.empty{color:var(--muted);font-size:13px;padding:20px 8px;text-align:center}
+td.empty{border-bottom:0}
 
 /* Tables */
 .scroll{overflow-x:auto}
@@ -166,12 +167,21 @@ h1 .tag{font-size:13px}
 tr[hidden]{display:none}
 
 /* Notices */
-.notice{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:0 0 16px;background:var(--panel)}
-.notice.error{border-color:var(--bad);background:var(--bad-soft);color:var(--bad-ink)}
-.notice.warn{border-color:#fedf89;background:var(--warn-soft);color:var(--warn-ink)}
-.notes{margin:12px 0 0;padding:0;list-style:none;color:var(--muted);font-size:12px}
-.notes li{margin:4px 0}
-details{margin-top:12px;color:var(--muted);font-size:13px}
+/* One component on every page: under the filters, above the tables. */
+.notices{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
+.notice{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-left-width:3px;border-radius:10px;padding:10px 14px;background:var(--panel);color:var(--text);font-size:13px}
+.notice>.ico{margin-top:1px}
+.notice.info{border-color:color-mix(in srgb,var(--accent) 35%,var(--line));border-left-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--panel))}.notice.info>.ico{color:var(--accent)}
+.notice.warn{border-color:color-mix(in srgb,var(--warn-ink) 35%,var(--line));border-left-color:var(--warn-ink);background:var(--warn-soft)}.notice.warn>.ico{color:var(--warn-ink)}
+.notice.error{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));border-left-color:var(--bad);background:var(--bad-soft)}.notice.error>.ico{color:var(--bad-ink)}
+.notice details{margin-top:6px;color:var(--muted)}.notice summary{cursor:pointer}.notice ul{margin:6px 0 0;padding-left:18px}
+/* Column help: an info button in the header; its text shows on hover and keyboard focus.
+   Below the header without JS; app.js places it in the window (.placed), outside the scroll box. */
+.tip{display:inline-flex;vertical-align:-3px;margin-left:4px;padding:0;border:0;background:none;color:var(--faint);cursor:help;border-radius:50%}
+.tip .ico{width:14px;height:14px}.tip:hover,.tip:focus-visible{color:var(--accent)}
+.tiptext{display:none;position:absolute;top:100%;left:0;z-index:20;width:max-content;max-width:280px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);box-shadow:0 6px 20px rgba(0,0,0,.18);font-size:12px;font-weight:400;line-height:1.45;white-space:normal;text-align:left}
+th.num .tiptext{left:auto;right:0}.tiptext.placed{position:fixed;right:auto}
+.tip:hover+.tiptext,.tip:focus+.tiptext{display:block}
 
 /* Setup page */
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 16px}

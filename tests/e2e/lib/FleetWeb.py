@@ -554,6 +554,51 @@ class FleetWeb:
             raise AssertionError(f"misaligned filter controls on {self.page.url}: {boxes}")
         return len(boxes)
 
+    def notices_should_be_shared(self):
+        """The page's notes all use the one notice component, right under the title bar and its
+        filters: no footnote lists or hint paragraphs, a role and an icon on each. Returns the
+        notice kinds."""
+        r = self.page.evaluate("""() => {
+          const main = document.querySelector('main'), bad = [];
+          main.querySelectorAll('.notes, p.hint').forEach(e => bad.push('footnote: ' + e.textContent.trim().slice(0, 60)));
+          const kinds = [];
+          main.querySelectorAll('.notice').forEach(n => {
+            const kind = ['info', 'warn', 'error'].find(k => n.classList.contains(k));
+            kinds.push(kind);
+            if (!n.parentElement.matches('.notices')) bad.push('notice outside .notices');
+            if (n.getAttribute('role') !== (kind === 'error' ? 'alert' : 'status')) bad.push('role of ' + kind);
+            if (!n.querySelector(':scope > svg.ico')) bad.push('no icon');
+          });
+          const box = main.querySelector('.notices');
+          if (box) {
+            const prev = box.previousElementSibling;
+            if (!prev || !prev.matches('.titlebar')) bad.push('notices not right after the title bar');
+          }
+          return {bad, kinds};
+        }""")
+        if r["bad"]:
+            raise AssertionError(f"{self.page.url}: {r['bad']}")
+        return r["kinds"]
+
+    def column_help(self, header, table="table"):
+        """Focuses the info button in the header that starts with the given text and returns its
+        tooltip's text, failing unless the tooltip shows in the window and describes the button."""
+        th = self.page.locator(f"{table} th").filter(has_text=header).first
+        tip = th.locator("button.tip")
+        tip.focus()
+        text = self.page.locator("#" + tip.get_attribute("aria-describedby"))
+        text.wait_for(state="visible")
+        box, win = text.bounding_box(), self.page.viewport_size
+        if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > win["width"] + 1 or box["y"] + box["height"] > win["height"] + 1:
+            raise AssertionError(f"the {header} tooltip is outside the window: {box}")
+        hit = self.page.evaluate("([x, y]) => document.elementFromPoint(x, y)?.closest('.tiptext') !== null",
+                                 [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2])
+        if not hit:
+            raise AssertionError(f"the {header} tooltip is covered or clipped")
+        out = text.inner_text().strip()
+        tip.blur()
+        return out
+
     def visible_logos(self):
         """The file names of the visible logo images, failing if one did not load, plus the favicon's."""
         found = self.page.evaluate("""() => ({

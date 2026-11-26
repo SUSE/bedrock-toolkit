@@ -155,6 +155,8 @@ type table struct {
 	Title  string
 	Header []string
 	Rows   [][]cell
+	// Empty is the empty state's text; "Nothing to show." when unset.
+	Empty string
 	// Foot is a totals row.
 	Foot []cell
 	// sorted is the 1-based column the rows are sorted by (0: the view's order); desc its direction.
@@ -162,14 +164,36 @@ type table struct {
 	desc   bool
 }
 
-// result is a view: its tables, notes, and the CSV of its main table (plain numbers).
+// result is a view: its tables, notices, and the CSV of its main table (plain numbers).
 type result struct {
-	Title     string
-	Tables    []table
-	Notes     []string
+	Title  string
+	Tables []table
+	// Summary is the main table's one-line total, under its heading.
+	Summary string
+	// Help explains columns of the main table, by header, in the header's tooltip.
+	Help      map[string]string
+	Notices   []notice
 	CSVHeader []string
 	CSVRows   [][]string
 }
+
+// notice is a message above a page's tables, in the one notice component every page uses.
+type notice struct {
+	// Kind is "info", "warn" or "error".
+	Kind    string   `json:"kind"`
+	Text    string   `json:"text"`
+	Details []string `json:"details,omitempty"`
+}
+
+func info(s string) notice { return notice{Kind: "info", Text: s} }
+func warn(s string) notice { return notice{Kind: "warn", Text: s} }
+
+// Column explanations, shared by the views that have the column.
+const (
+	helpActive      = "Users who spent at least $0.01 in the month, of those onboarded; - when no setup sent daily usage."
+	helpSpend       = "Tracked spend of personal roles, from each setup's daily usage file (the cost export)."
+	helpSpendBilled = helpSpend + " * marks a period still being billed: AWS adds spend up to a day late."
+)
 
 func txt(s string) cell         { return cell{Text: s} }
 func num(v any) cell            { return cell{Text: fmt.Sprint(v), Numeric: true} }
@@ -240,7 +264,7 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 	switch q.By {
 	case "user":
 		if len(q.Accounts) == 0 {
-			return result{Title: "Users", Notes: []string{"Pick an account to list its users: like fleet report --by user, the page lists one account's users at a time."}}, nil
+			return result{Title: "Users", Notices: []notice{info("Pick an account to list its users: like fleet report --by user, the page lists one account's users at a time.")}}, nil
 		}
 		return byUser(reports, q), nil
 	case "product", "day", "region", "model":
@@ -322,26 +346,29 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		}
 		res.Tables = append(res.Tables, pt)
 	}
+	if hidden > 0 {
+		res.Notices = append(res.Notices, hiddenNote(hidden))
+	}
 	if len(reports) == 0 {
+		res.Tables[0].Empty = "No setups report to the fleet yet: run bedrock-admin fleet join in a setup's account."
 		if hidden > 0 {
-			res.Notes = append(res.Notes, "No installed setups.", hiddenNote(hidden))
-			return res
+			res.Tables[0].Empty = "No installed setups."
 		}
-		res.Notes = append(res.Notes, "No reports.")
 		return res
 	}
-	res.Notes = append(res.Notes, fmt.Sprintf("%d installed setups: %s; $%.2f this month.", totals.Setups, totals.Users.Text(), totals.SpendUSD),
-		"SPEND is for MONTH, the month of the last report. FORECAST is the end of this month at the pace of the complete days so far; VS compares this month's tracked spend with last month's through the same day.",
-		"ACTIVE: users who spent at least $0.01 this month, of those onboarded; - when the setup sends no daily usage yet.")
-	if hidden > 0 {
-		res.Notes = append(res.Notes, hiddenNote(hidden))
+	res.Summary = fmt.Sprintf("%d installed setups: %s; $%.2f this month.", totals.Setups, totals.Users.Text(), totals.SpendUSD)
+	res.Help = map[string]string{
+		"Active":                    "Users who spent at least $0.01 this month, of those onboarded; - when the setup sends no daily usage yet.",
+		"Spend (USD)":               "Spend in the month of the setup's last report (MONTH in the CSV).",
+		"Forecast":                  "The end of this month at the pace of the complete days so far.",
+		"vs " + shortMonth(compare): "This month's tracked spend against last month's through the same day.",
 	}
 	return res
 }
 
 // hiddenNote says how many removed setups the setups view left out.
-func hiddenNote(n int) string {
-	return fmt.Sprintf("%d uninstalled or moved setups from earlier months are hidden. Tick Show removed setups to include them.", n)
+func hiddenNote(n int) notice {
+	return info(fmt.Sprintf("%d uninstalled or moved setups from earlier months are hidden. Tick Show removed setups to include them.", n))
 }
 
 func byUser(reports []fleet.Report, q query) result {
@@ -365,14 +392,13 @@ func byUser(reports []fleet.Report, q query) result {
 		t.Rows = append(t.Rows, cells)
 		res.CSVRows = append(res.CSVRows, row)
 	}
+	t.Empty = "No users."
 	res.Tables = []table{t}
-	if len(out.Users) == 0 && len(out.NotListed) == 0 {
-		res.Notes = append(res.Notes, "No users.")
-	} else if len(out.Users) > 0 {
-		res.Notes = append(res.Notes, fmt.Sprintf("%d users.", len(out.Users)))
+	if len(out.Users) > 0 {
+		res.Summary = fmt.Sprintf("%d users.", len(out.Users))
 	}
 	for _, n := range out.NotListed {
-		res.Notes = append(res.Notes, n+".")
+		res.Notices = append(res.Notices, warn(n+"."))
 	}
 	return res
 }
@@ -403,7 +429,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		}
 	}
 	if t, err := time.Parse(time.RFC3339, fleet.UsageAsOf(us)); err == nil {
-		res.Notes = append(res.Notes, fmt.Sprintf("%d setups; cost export as of %s.", setups, t.UTC().Format("Jan 2 15:04 MST")))
+		res.Summary = fmt.Sprintf("%d setups; cost export as of %s.", setups, t.UTC().Format("Jan 2 15:04 MST"))
 	}
 	switch q.By {
 	case "product":
@@ -426,7 +452,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 			t.Foot = []cell{txt("total"), num(setups), {Text: fmt.Sprintf("%d/%d", active, onboarded), Numeric: true}, money(total), txt("")}
 		}
 		res.Tables = []table{t}
-		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.")
+		res.Help = map[string]string{"Active": helpActive, "Spend (USD)": helpSpend}
 	case "region", "model":
 		name, rows := "Region called from", fleet.UsageByRegion(us, q.Product)
 		if q.By == "model" {
@@ -447,11 +473,11 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 			res.CSVRows = append(res.CSVRows, []string{x.Key, fmt.Sprint(x.Setups), fmt.Sprint(x.ActiveUsers), usd(x.TrackedUSD), fmt.Sprintf("%.1f", share)})
 		}
 		res.Tables = []table{t}
+		res.Help = map[string]string{"Active": "Users who spent at least $0.01 in the month.", "Spend (USD)": helpSpend}
 		if q.By == "region" {
-			res.Notes = append(res.Notes, "The region users call Bedrock from, from billing: with cross-region inference AWS bills the region called from, not where the model runs.",
-				"Reports from bedrock-admin apply don't read the cost export: their setups appear once their daily report runs.")
+			res.Help[name] = "The region users call Bedrock from, from billing: with cross-region inference AWS bills the region called from, not where the model runs."
+			res.Notices = append(res.Notices, info("Reports from bedrock-admin apply don't read the cost export: their setups appear once their daily report runs."))
 		}
-		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 in the month. SPEND is tracked spend of personal roles.")
 	default:
 		ds := fleet.UsageByDay(us, q.Month, fleet.Pick{Product: q.Product}, now)
 		top, partial := 0.0, false
@@ -466,16 +492,19 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 			res.CSVRows = append(res.CSVRows, []string{d.Date, fmt.Sprint(d.ActiveUsers), usd(d.TrackedUSD), yesNo(d.Partial)})
 		}
 		res.Tables = []table{t}
-		res.Notes = append(res.Notes, "ACTIVE: users who spent at least $0.01 that day. SPEND is tracked spend of personal roles.")
+		res.Help = map[string]string{"Active": "Users who spent at least $0.01 that day.", "Spend (USD)": helpSpend}
 		if partial {
-			res.Notes = append(res.Notes, "* still being billed: AWS adds spend up to a day late.")
+			res.Help["Spend (USD)"] = helpSpendBilled
 		}
 	}
 	if len(us) == 0 {
-		res.Notes = append(res.Notes, fmt.Sprintf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC.", q.Month))
+		res.Notices = append(res.Notices, warn(fmt.Sprintf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC.", q.Month)))
 	}
 	if len(noData) > 0 {
-		res.Notes = append(res.Notes, fmt.Sprintf("No daily data from %s (older version, reporting off, or the daily run hasn't happened yet).", strings.Join(noData, ", ")))
+		res.Notices = append(res.Notices, warn(fmt.Sprintf("No daily data from %s (older version, reporting off, or the daily run hasn't happened yet).", strings.Join(noData, ", "))))
+	}
+	for i := range res.Tables {
+		res.Tables[i].Empty = "No usage in " + start.Format("January 2006") + "."
 	}
 	return res, nil
 }
@@ -516,10 +545,9 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 		res.CSVRows = append(res.CSVRows, []string{m.Month, fmt.Sprint(m.Setups), fmt.Sprint(m.ActiveUsers), fmt.Sprint(m.Onboarded), usd(m.TrackedUSD), yesNo(m.Partial)})
 	}
 	res.Tables = []table{t}
-	res.Notes = []string{"ACTIVE: users who spent at least $0.01 in the month, of those onboarded; - when no setup sent daily usage that month.",
-		"SPEND is tracked spend of personal roles."}
+	res.Help = map[string]string{"Active": helpActive, "Spend (USD)": helpSpend}
 	if partial {
-		res.Notes = append(res.Notes, "* this month, still being billed.")
+		res.Help["Spend (USD)"] = helpSpendBilled
 	}
 	return res, nil
 }
@@ -540,12 +568,13 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		t.Rows = append(t.Rows, []cell{txt(g.Group), num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
 		res.CSVRows = append(res.CSVRows, []string{g.Group, fmt.Sprint(len(g.Members)), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
 	}
+	t.Empty = "No groups yet: bedrock-admin fleet group create makes one."
 	res.Tables = []table{t}
 	if len(sums) == 0 {
-		res.Notes = []string{"No groups yet."}
 		return res
 	}
-	res.Notes = []string{"SETUPS, ONBOARDED and SPEND count the installed setups this month; a setup in two groups counts in both.",
-		"ACTIVE: users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet."}
+	inBoth := "Counts the group's installed setups this month; a setup in two groups counts in both."
+	res.Help = map[string]string{"Setups": inBoth, "Onboarded": inBoth, "Spend (USD)": "This month's spend. " + inBoth,
+		"Active": "Users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet."}
 	return res
 }

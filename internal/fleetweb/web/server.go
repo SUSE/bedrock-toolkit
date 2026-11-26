@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log/slog"
@@ -318,6 +319,26 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		pg.Stale = "The last sync of the reports bucket failed: newer reports may be missing."
 	}
 	return pg
+}
+
+// Notices are the page's notices, shown in one place under the filters: errors first, then the
+// view's, then objects the app can't read.
+func (pg page) Notices() []notice {
+	var out []notice
+	if pg.Error != "" {
+		out = append(out, notice{Kind: "error", Text: pg.Error})
+	}
+	out = append(out, pg.Result.Notices...)
+	if pg.Dash != nil {
+		out = append(out, pg.Dash.Notices...)
+	}
+	if pg.Setup != nil {
+		out = append(out, pg.Setup.Notices...)
+	}
+	if len(pg.Problems) > 0 {
+		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("The app can't read %d objects in the bucket.", len(pg.Problems)), Details: pg.Problems})
+	}
+	return out
 }
 
 func (s *Server) render(w http.ResponseWriter, code int, name string, pg page) {

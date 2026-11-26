@@ -11,6 +11,7 @@
 <noscript><button class="btn ghost" type="submit">Apply</button></noscript>
 </form>
 </div>
+{{template "notices" .}}
 
 <div class="grid k5">
 <div class="card kpi"><div class="lbl">Spend to date</div><div class="val">${{dollars $s.SpendUSD}}</div>
@@ -78,17 +79,15 @@
 <div class="card">
 <div class="chead"><div><h3>Setups</h3><div class="hint">By spend in {{short $d.Query.Month}} · open a setup for its report</div></div>
 <div class="tools"><input class="search" type="search" placeholder="Search setups, accounts…" aria-label="Search setups" data-search="setups"></div></div>
-<div class="scroll"><table id="setups" data-table data-page="25"><thead><tr><th class="sortable">Setup</th><th class="sortable">Account</th><th class="sortable">Region</th><th class="sortable">Groups</th><th class="sortable">Status</th><th class="num sortable">Users</th><th class="num sortable" aria-sort="descending">Spend</th>{{if $cmp}}<th class="num sortable">vs {{short $cmp}}</th>{{end}}<th class="num sortable">Forecast</th><th class="sortable">Last report</th></tr></thead><tbody>
+<div class="scroll"><table id="setups" data-table data-page="25"><thead><tr><th class="sortable">Setup</th><th class="sortable">Account</th><th class="sortable">Region</th><th class="sortable">Groups</th><th class="sortable">Status</th><th class="num sortable">Users</th><th class="num sortable" aria-sort="descending">Spend{{template "tip" (list "help-spend" $d.SpendHelp "Spend")}}</th>{{if $cmp}}<th class="num sortable">vs {{short $cmp}}</th>{{end}}<th class="num sortable">Forecast</th><th class="sortable">Last report</th></tr></thead><tbody>
 {{range $d.Setups}}<tr><td><a href="{{.Href}}?month={{$d.Query.Month}}">{{.Report.ID}}</a></td><td>{{acct .Report.Account}}</td><td>{{.Report.Region}}</td><td>{{if .Groups}}{{joinComma .Groups}}{{else}}<span class="flat">—</span>{{end}}</td>
 <td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.Report.Users.Onboarded}}">{{if .Active}}{{.Active}}{{else}}{{.Report.Users.Onboarded}}{{end}}</td>
 <td class="num" data-v="{{.Stats.TrackedUSD}}">{{if .Stats.HasUsage}}${{dollars .Stats.TrackedUSD}}{{else}}<span class="flat" title="No daily usage file">—</span>{{end}}</td>
 {{if $cmp}}<td class="num delta" data-v="{{with .Stats.ChangePercent}}{{.}}{{end}}">{{with change .Stats.ChangePercent true}}<span class="{{.Class}}">{{.Text}}</span>{{else}}<span class="flat">—</span>{{end}}</td>{{end}}
 <td class="num" data-v="{{with .Stats.ForecastUSD}}{{.}}{{end}}">{{with .Stats.ForecastUSD}}${{dollars .}}{{else}}<span class="flat">—</span>{{end}}</td>
 <td data-v="{{.Report.ReportedAt.Unix}}">{{.Report.ReportedAt.UTC.Format "Jan 2 15:04"}}</td></tr>
-{{else}}<tr><td colspan="10" class="empty">No setups report to the fleet yet: run <code>bedrock-admin fleet join</code> in a setup's account.</td></tr>{{end}}
+{{else}}{{template "empty" (list "10" "No setups report to the fleet yet: run bedrock-admin fleet join in a setup's account.")}}{{end}}
 </tbody></table></div>
-{{if $d.Notes}}<ul class="notes">{{range $d.Notes}}<li>{{.}}</li>{{end}}</ul>{{end}}
-<ul class="notes"><li>Spend is the tracked spend of personal roles from each setup's daily usage file (the cost export), {{if $d.Query.CallRegion}}called from {{$d.Query.CallRegion}}, {{end}}{{if $d.Query.Product}}product {{$d.Query.Product}}, {{end}}compared through the same day of the month for the current month.</li></ul>
 </div>
 {{template "foot" .}}{{end}}
 

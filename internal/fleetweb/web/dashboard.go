@@ -268,7 +268,9 @@ type dashboard struct {
 	Groups    []breakRow `json:"groups"`
 	TopModels []topModel `json:"top_models"`
 	Setups    []setupRow `json:"setups"`
-	Notes     []string   `json:"notes,omitempty"`
+	Notices   []notice   `json:"notices,omitempty"`
+	// SpendHelp explains the setups table's Spend column, with the filters that apply.
+	SpendHelp string `json:"-"`
 
 	// Options of the filters.
 	MonthOptions   []string `json:"-"`
@@ -417,11 +419,23 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	d.Groups = breakRows(gcur, gprev, compare != "")
 
 	if q.CallRegion != "" {
-		d.Notes = append(d.Notes, "The models aren't split by region in the usage files: the model ranking shows every region.")
+		d.Notices = append(d.Notices, info("The models aren't split by region in the usage files: the model ranking shows every region."))
 	}
 	if len(cur) == 0 {
-		d.Notes = append(d.Notes, fmt.Sprintf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC.", q.Month))
+		d.Notices = append(d.Notices, warn(fmt.Sprintf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC.", q.Month)))
 	}
+	var only []string
+	if q.CallRegion != "" {
+		only = append(only, "called from "+q.CallRegion)
+	}
+	if q.Product != "" {
+		only = append(only, "product "+q.Product)
+	}
+	d.SpendHelp = "Tracked spend of personal roles from each setup's daily usage file (the cost export)"
+	if len(only) > 0 {
+		d.SpendHelp += ", " + strings.Join(only, ", ")
+	}
+	d.SpendHelp += "; the comparison runs through the same day of the month for the current month."
 	return d, nil
 }
 

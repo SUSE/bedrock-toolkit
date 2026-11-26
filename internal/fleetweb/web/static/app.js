@@ -239,8 +239,9 @@
         rows.forEach(function (r) { body.appendChild(r); });
         page = 0; show();
       }
-      th.addEventListener("click", sort);
-      th.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); } });
+      // The column's info button explains it; it doesn't sort.
+      th.addEventListener("click", function (e) { if (!e.target.closest(".tip")) sort(); });
+      th.addEventListener("keydown", function (e) { if (!e.target.closest(".tip") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); sort(); } });
     });
     show();
   }
@@ -280,7 +281,22 @@
     });
   }
 
+  // Column help: place the tooltip by its button, in the window, outside the table's scroll box.
+  function tip(e) {
+    var b = e.target.closest && e.target.closest(".tip");
+    if (!b) return;
+    var t = document.getElementById(b.getAttribute("aria-describedby"));
+    if (!t) return;
+    t.classList.add("placed");
+    var r = b.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+    var x = Math.max(8, Math.min(r.left - 12, innerWidth - w - 8));
+    var y = r.bottom + 6 + h > innerHeight - 8 ? r.top - 6 - h : r.bottom + 6;
+    t.style.left = x + "px"; t.style.top = Math.max(8, y) + "px";
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
+    document.addEventListener("mouseover", tip);
+    document.addEventListener("focusin", tip);
     theme();
     rail();
     // The ID list follows the account: IDs of other accounts are hidden, and a chosen ID that

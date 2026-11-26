@@ -234,6 +234,48 @@ func TestSidebarAccount(t *testing.T) {
 	}
 }
 
+func TestNoticesOneWay(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	for _, path := range []string{"/", "/setups", "/setups/111122223333/a1", "/groups", "/products", "/regions", "/models", "/days", "/months",
+		"/users", "/users?account=111122223333", "/access", "/audit", "/setups?month=1999-01"} {
+		_, body, _ := a.get(t, path, c)
+		_, main, ok := strings.Cut(body, "<main")
+		if !ok {
+			t.Fatalf("%s: no main", path)
+		}
+		if strings.Contains(main, `class="notes"`) || strings.Contains(main, `<p class="hint">`) {
+			t.Errorf("%s: a footnote outside the notice component", path)
+		}
+		// Notices come after the title bar and its filters, before the first table.
+		if n := strings.Index(main, `<div class="notices">`); n >= 0 {
+			if f := strings.Index(main, `class="titlebar"`); f > n {
+				t.Errorf("%s: notices above the title bar", path)
+			}
+			if tb := strings.Index(main, "<table"); tb >= 0 && tb < n {
+				t.Errorf("%s: notices below a table", path)
+			}
+		}
+	}
+	_, body, _ := a.get(t, "/setups?month=1999-01", c)
+	if !strings.Contains(body, `<div class="notice error" role="alert">`) {
+		t.Errorf("bad month: no error notice")
+	}
+	_, body, _ = a.get(t, "/users", c)
+	if !strings.Contains(body, `<div class="notice info" role="status">`) || !strings.Contains(body, "Pick an account") {
+		t.Errorf("users: no info notice")
+	}
+	_, body, _ = a.get(t, "/groups", c)
+	for _, want := range []string{`aria-label="About Spend (USD)" aria-describedby="help-`, `class="tiptext" role="tooltip" id="help-`, "a setup in two groups counts in both"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("groups: no %q", want)
+		}
+	}
+	if strings.Contains(body, "SETUPS, ONBOARDED") {
+		t.Errorf("groups: the CLI's column names in the help")
+	}
+}
+
 func TestAccessFollowsTheCurrentGroups(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-team-a")
@@ -257,15 +299,16 @@ func TestSetupsHideRemoved(t *testing.T) {
 	snap.Reports = append(snap.Reports, old, gone, recent)
 	a.data.snap = snap
 	c := signIn(t, "idp-admins")
-	_, body, _ := a.get(t, "/setups", c)
-	body = mainTable(body)
+	_, page, _ := a.get(t, "/setups", c)
+	body := mainTable(page)
 	if strings.Contains(body, ">old<") || strings.Contains(body, ">gone<") || !strings.Contains(body, ">recent<") ||
-		!strings.Contains(body, "2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups") {
+		!strings.Contains(page, `<div class="notice info" role="status">`) ||
+		!strings.Contains(page, "2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups") {
 		t.Fatalf("hidden:\n%s", body)
 	}
-	_, body, _ = a.get(t, "/setups?all=1", c)
-	body = mainTable(body)
-	if !strings.Contains(body, ">old<") || !strings.Contains(body, "moved to 111122223333/a1") || strings.Contains(body, "are hidden") {
+	_, page, _ = a.get(t, "/setups?all=1", c)
+	body = mainTable(page)
+	if !strings.Contains(body, ">old<") || !strings.Contains(body, "moved to 111122223333/a1") || strings.Contains(page, "are hidden") {
 		t.Fatalf("all:\n%s", body)
 	}
 	if _, body, _ = a.get(t, "/", c); strings.Contains(body, "/444455556666/old") || !strings.Contains(body, "/444455556666/recent") {
