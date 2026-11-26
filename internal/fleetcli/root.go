@@ -72,11 +72,3 @@ func (a *App) Main(ctx context.Context, args []string) int {
 	root.SetArgs(args)
 	return cli.Run(ctx, root, a.Err)
 }
-
-// Command returns the fleet commands under use, sharing base's flags, for bedrock-admin fleet.
-func Command(base *cliapp.Base, use, short, long string) *cobra.Command {
-	a := &App{Base: base}
-	cmd := &cobra.Command{Use: use, Short: short, Long: long}
-	cmd.AddCommand(a.commands()...)
-	return cmd
-}

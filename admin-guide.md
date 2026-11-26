@@ -1360,7 +1360,7 @@ For the [fleet web app](fleet-web-guide.md)'s view of your account alone, its se
 users, ask the central admin to make your IdP group the account's admins (`fleet account set`, see
 [Account admins](central-admin-guide.md#account-admins)).
 
-The central admin's side (`bedrock-admin fleet`) is in the
+The central admin's side (`bedrock-fleet`) is in the
 [central admin guide](central-admin-guide.md).
 
 ## Emails
@@ -1413,7 +1413,7 @@ The end-to-end tests run the real binaries against a real AWS account, by hand, 
 | List the setups (ids) in the account | `bedrock-admin setups` |
 | Report to a central bucket | Add `report:` to `bedrock.yaml`, then `apply` |
 | See my setup's users and spend | `bedrock-admin usage` |
-| A fleet view of my account's setups | Ask the central admin for a group, then `bedrock-admin fleet group use ARN` |
+| A fleet view of my account's setups | Ask the central admin for a group, then `bedrock-fleet group use ARN` |
 | Capture an account in a file | `bedrock-admin export > bedrock.yaml` |
 | Check my setup | `bedrock-admin doctor` |
 | Stop direct model calls | `bedrock-admin block policy`, send the file to your org admin; then `bedrock-admin block status` |

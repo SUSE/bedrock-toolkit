@@ -63,7 +63,7 @@ account, and you choose who may write to it.
 ## 1. Create the report bucket
 
 ```bash
-bedrock-admin fleet init
+bedrock-fleet init
 ```
 
 It creates `bedrock-reports-<account ID>` in the profile's region (else the `-f` file's).
@@ -141,7 +141,7 @@ its reports carry counts only. It's the team's choice. A setup that applied with
 ## 3. Read the reports
 
 ```bash
-bedrock-admin fleet report
+bedrock-fleet report
 ```
 
 Without `--bucket`, `fleet report` (and a later `fleet init`) finds the bucket `fleet init` tagged
@@ -210,8 +210,8 @@ the month before's, per product, per region called from and per model, then its 
 regions they called from, their budget's spend and limit, and their forecast:
 
 ```console
-$ bedrock-admin fleet show 111111111111/bedrock
-$ bedrock-admin fleet show 111111111111/bedrock --month 2026-09 --compare 2026-08 --json
+$ bedrock-fleet show 111111111111/bedrock
+$ bedrock-fleet show 111111111111/bedrock --month 2026-09 --compare 2026-08 --json
 ```
 
 `--month` shows an earlier month's usage; the configuration and users are always the latest
@@ -225,7 +225,7 @@ account, id and email; `--account` is required, so the whole fleet's emails neve
 once. `--id` and `--product` narrow it further:
 
 ```text
-$ bedrock-admin fleet report --by user --account 111111111111
+$ bedrock-fleet report --by user --account 111111111111
 ID       EMAIL              PRODUCT    KIND      SET UP  PAUSED  CALLED FROM             SPEND (USD)  LIMIT (USD)  FORECAST (USD)
 bedrock  achen@example.com  longhorn   sso       yes     no      us-east-1,eu-central-1  41.20        100.00       60.80
 bedrock  bkim@example.com   harvester  iam-user  no      no      -                       0.00         100.00       0.00
@@ -253,7 +253,7 @@ be used with `--format`: csv and `markdown` never list users or emails, as they 
 take `--product` to keep one team, and `--month YYYY-MM` for an earlier month:
 
 ```text
-$ bedrock-admin fleet report --by product
+$ bedrock-fleet report --by product
 Fleet usage in October 2026 (2 setups, cost export as of Oct 21 05:00 UTC)
 PRODUCT    SETUPS  ACTIVE  SPEND (USD)
 longhorn        1    6/22       380.00  ████████████████████████
@@ -262,7 +262,7 @@ harvester       1     2/3        32.30  ██
 total           2   10/37       469.40
 ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.
 
-$ bedrock-admin fleet report --by day --product longhorn
+$ bedrock-fleet report --by day --product longhorn
 Fleet usage in October 2026, product longhorn (2 setups, cost export as of Oct 21 05:00 UTC)
 DATE        ACTIVE  SPEND (USD)
 2026-10-01       3        12.40   ███████▊
@@ -279,7 +279,7 @@ ACTIVE: users who spent at least $0.01 that day. SPEND is tracked spend of perso
 ending this month or at `--month`. It also takes `--product`:
 
 ```text
-$ bedrock-admin fleet report --by month --months 3
+$ bedrock-fleet report --by month --months 3
 Fleet usage per month
 
 MONTH    SETUPS  ACTIVE  SPEND (USD)
@@ -306,8 +306,8 @@ month; with `--months N` it shows each model's rank in each of the last N months
 (`up 2`, `down 1`, `same`, `new`, `gone`), to see which models the teams move to:
 
 ```console
-$ bedrock-admin fleet report --by region
-$ bedrock-admin fleet report --by model --months 6 --product longhorn
+$ bedrock-fleet report --by region
+$ bedrock-fleet report --by model --months 6 --product longhorn
 ```
 
 `--call-region REGION` keeps only the spend called from that region in `--by setup`, `product`,
@@ -323,8 +323,8 @@ with the same days and not with a whole month; a past month is compared with the
 month. The change is the tracked spend's; active users are always the whole month's:
 
 ```console
-$ bedrock-admin fleet report --by product --compare 2026-09
-$ bedrock-admin fleet report --by day --month 2026-09 --compare 2026-08
+$ bedrock-fleet report --by product --compare 2026-09
+$ bedrock-fleet report --by day --month 2026-09 --compare 2026-08
 ```
 
 ### Some setups
@@ -336,8 +336,8 @@ a column the filter fixes to one value: `ACCOUNT` and `NAME` with one `--account
 read without the command. An account or id no setup has is an error that lists the known ones:
 
 ```console
-$ bedrock-admin fleet report --id mlm1 --id mlm2 --by day
-$ bedrock-admin fleet report --account 111122223333 --by month
+$ bedrock-fleet report --id mlm1 --id mlm2 --by day
+$ bedrock-fleet report --account 111122223333 --by month
 ```
 
 ### Order the setups
@@ -347,8 +347,8 @@ The setup table puts the highest spend first, then orders ties by account and id
 forecast (setups without daily usage last); only without `--by` or with `--by setup`:
 
 ```console
-$ bedrock-admin fleet report --sort onboarded
-$ bedrock-admin fleet report --sort forecast
+$ bedrock-fleet report --sort onboarded
+$ bedrock-fleet report --sort forecast
 ```
 
 ### Share a report
@@ -357,8 +357,8 @@ To paste a view into a spreadsheet, a wiki page or a chat, add `--format csv` or
 to any of the commands above:
 
 ```console
-$ bedrock-admin fleet report --by product --format markdown > usage.md
-$ bedrock-admin fleet report --by month --months 12 --format csv > months.csv
+$ bedrock-fleet report --by product --format markdown > usage.md
+$ bedrock-fleet report --by month --months 12 --format csv > months.csv
 ```
 
 Both print plain numbers without bars: `ACTIVE` is split into `ACTIVE` and `ONBOARDED`, a `PARTIAL`
@@ -373,7 +373,7 @@ users (its readers, in any account) that may read their reports, read-only, thro
 point. They get no access to the setups' accounts, to other setups' reports, or to change anything.
 
 ```bash
-bedrock-admin fleet group add team-a --member 111122223333 --member 444455556666/mlm1 --reader arn:aws:iam::444455556666:role/team-a-admin
+bedrock-fleet group add team-a --member 111122223333 --member 444455556666/mlm1 --reader arn:aws:iam::444455556666:role/team-a-admin
 ```
 
 ```text
@@ -395,9 +395,9 @@ The readers of group team-a (arn:aws:iam::444455556666:role/team-a-admin) allow 
 
 then run, once:
 
-  bedrock-admin fleet group use arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
+  bedrock-fleet group use arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
 
-and see the group with bedrock-admin fleet report.
+and see the group with bedrock-fleet report.
 ```
 
 Send that to the readers. `fleet group add` on an existing group adds to it; `fleet group remove`
@@ -409,19 +409,19 @@ group of your identity provider whose members may read the group in the
 from that IdP group takes effect in the app within 15 minutes, without signing in again.
 
 ```console
-$ bedrock-admin fleet group add team-a --reader arn:aws:iam::444455556666:role/team-a-lead
-$ bedrock-admin fleet group remove team-a --member 444455556666/mlm1
-$ bedrock-admin fleet group remove team-a
-$ bedrock-admin fleet group list
-$ bedrock-admin fleet group show team-a
+$ bedrock-fleet group add team-a --reader arn:aws:iam::444455556666:role/team-a-lead
+$ bedrock-fleet group remove team-a --member 444455556666/mlm1
+$ bedrock-fleet group remove team-a
+$ bedrock-fleet group list
+$ bedrock-fleet group show team-a
 ```
 
 To see which groups exist, and what each sees:
 
 ```console
-$ bedrock-admin fleet group list
-$ bedrock-admin fleet report --by group
-$ bedrock-admin fleet report --group team-a --by product
+$ bedrock-fleet group list
+$ bedrock-fleet report --by group
+$ bedrock-fleet report --group team-a --by product
 ```
 
 `--by group` shows one line per group: members, installed setups, onboarded and active users, and
@@ -456,8 +456,8 @@ users' spend, limits and status. Give them that without a group. The target is t
 setup in it, future ones too) or one setup in it, `<account-id>/<id>`, as for a group's members:
 
 ```bash
-bedrock-admin fleet account set 111122223333 --idp-group fleet-team-a-admins --name team-a
-bedrock-admin fleet account set 111122223333/dev --idp-group fleet-dev-team
+bedrock-fleet account set 111122223333 --idp-group fleet-team-a-admins --name team-a
+bedrock-fleet account set 111122223333/dev --idp-group fleet-dev-team
 ```
 
 The people of the IdP group `fleet-team-a-admins` then sign in to the
@@ -467,11 +467,11 @@ setups. Repeat `--idp-group` for more; `--remove-idp-group` takes one away, and 
 name shown next to the account ID (the web app's `account_names` setting wins over it).
 
 ```text
-$ bedrock-admin fleet account list
+$ bedrock-fleet account list
 ACCOUNT       NAME    IDP GROUPS           SETUPS
 111122223333  team-a  fleet-team-a-admins  dev: fleet-dev-team
-$ bedrock-admin fleet account remove 111122223333/dev
-$ bedrock-admin fleet account remove 111122223333
+$ bedrock-fleet account remove 111122223333/dev
+$ bedrock-fleet account remove 111122223333
 ```
 
 Removing a setup keeps the account's other admins; removing the account removes them all. The
@@ -481,7 +481,7 @@ account admins see the users' emails of setups that send them (`include_emails`)
 
 An account mapping grants access to the web app only, not to the CLI or to S3: it has no access
 point and no readers. A setup's admin keeps using `bedrock-admin usage` in their own account, and
-`bedrock-admin fleet report` stays for you and the readers of a group.
+`bedrock-fleet report` stays for you and the readers of a group.
 
 ## For a group's admin
 
@@ -491,7 +491,7 @@ You follow a team's setups. The central admin added you as a reader of a group a
 profile:
 
 ```bash
-bedrock-admin fleet group use arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
+bedrock-fleet group use arn:aws:s3:us-east-1:999999999999:accesspoint/bedrock-team-a
 ```
 
 It checks you may read the group and saves it in `~/.config/bedrock-admin/fleet-groups.json` as
@@ -500,10 +500,10 @@ your default. Then `fleet report` shows your group, with every view of
 `--by month`, `--account`, `--id`, `--sort`, `--format`, `--json`). With several groups:
 
 ```console
-$ bedrock-admin fleet group list
-$ bedrock-admin fleet report --group team-b
-$ bedrock-admin fleet report --by group
-$ bedrock-admin fleet group use team-b
+$ bedrock-fleet group list
+$ bedrock-fleet report --group team-b
+$ bedrock-fleet report --by group
+$ bedrock-fleet group use team-b
 ```
 
 `fleet group list` shows your saved groups, the default, and whether you may still read each;
@@ -562,7 +562,7 @@ The [fleet web app](fleet-web-guide.md) pulls the bucket every 5 minutes. To hav
 seconds of each report instead:
 
 ```bash
-bedrock-admin fleet init --events
+bedrock-fleet init --events
 ```
 
 It adds, in the bucket's region:
@@ -595,35 +595,35 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 
 | Task | Command |
 | --- | --- |
-| Create the bucket | `bedrock-admin fleet init` (`--bucket NAME`, `--region REGION` to choose) |
-| Check or fix it | `bedrock-admin fleet init` |
-| Only some accounts may report | `bedrock-admin fleet init --accounts 111111111111,222222222222` |
-| See what `fleet init` would change | `bedrock-admin fleet init --dry-run` |
-| Let the web app update within seconds | `bedrock-admin fleet init --events` (`--events=false` removes it) |
-| Read every setup's latest report | `bedrock-admin fleet report` |
-| One setup in full | `bedrock-admin fleet show ACCOUNT/ID` (`--month`, `--compare`, `--json`) |
-| An account's users, one per line | `bedrock-admin fleet report --by user --account ACCOUNT` (`--id ID`, `--product NAME`) |
-| Full reports as JSON | `bedrock-admin fleet report --json` |
-| Each team's active users and spend | `bedrock-admin fleet report --by product` |
-| The fleet, or one team, per day | `bedrock-admin fleet report --by day` (`--product NAME`) |
-| The fleet, or one team, per month | `bedrock-admin fleet report --by month` (`--months N`, `--product NAME`) |
-| Spend by the region called from | `bedrock-admin fleet report --by region` (`--call-region REGION` in other views) |
-| The models by spend, and their rank over time | `bedrock-admin fleet report --by model` (`--months N`) |
-| Against an earlier month | `bedrock-admin fleet report --by product --compare YYYY-MM` (also `setup`, `day`, `region`, `model`, `group`) |
-| Only some setups, in any view | `bedrock-admin fleet report --account ACCOUNT --id ID` (each repeatable) |
-| Also removed setups from earlier months | `bedrock-admin fleet report --all` |
-| Setups with the most users first | `bedrock-admin fleet report --sort onboarded` (or `set-up`, `forecast`; `spend` is the default) |
-| A view to share, as CSV or Markdown | `bedrock-admin fleet report ... --format csv` (or `markdown`) |
+| Create the bucket | `bedrock-fleet init` (`--bucket NAME`, `--region REGION` to choose) |
+| Check or fix it | `bedrock-fleet init` |
+| Only some accounts may report | `bedrock-fleet init --accounts 111111111111,222222222222` |
+| See what `fleet init` would change | `bedrock-fleet init --dry-run` |
+| Let the web app update within seconds | `bedrock-fleet init --events` (`--events=false` removes it) |
+| Read every setup's latest report | `bedrock-fleet report` |
+| One setup in full | `bedrock-fleet show ACCOUNT/ID` (`--month`, `--compare`, `--json`) |
+| An account's users, one per line | `bedrock-fleet report --by user --account ACCOUNT` (`--id ID`, `--product NAME`) |
+| Full reports as JSON | `bedrock-fleet report --json` |
+| Each team's active users and spend | `bedrock-fleet report --by product` |
+| The fleet, or one team, per day | `bedrock-fleet report --by day` (`--product NAME`) |
+| The fleet, or one team, per month | `bedrock-fleet report --by month` (`--months N`, `--product NAME`) |
+| Spend by the region called from | `bedrock-fleet report --by region` (`--call-region REGION` in other views) |
+| The models by spend, and their rank over time | `bedrock-fleet report --by model` (`--months N`) |
+| Against an earlier month | `bedrock-fleet report --by product --compare YYYY-MM` (also `setup`, `day`, `region`, `model`, `group`) |
+| Only some setups, in any view | `bedrock-fleet report --account ACCOUNT --id ID` (each repeatable) |
+| Also removed setups from earlier months | `bedrock-fleet report --all` |
+| Setups with the most users first | `bedrock-fleet report --sort onboarded` (or `set-up`, `forecast`; `spend` is the default) |
+| A view to share, as CSV or Markdown | `bedrock-fleet report ... --format csv` (or `markdown`) |
 | An earlier month | add `--month YYYY-MM` to `--by product` or `--by day` |
-| Give a team admin their team's reports | `bedrock-admin fleet group add GROUP --member ACCOUNT[/ID] --reader ROLE_ARN` |
-| Take a member or reader away | `bedrock-admin fleet group remove GROUP --member ...` (`--reader`, `--idp-group`) |
-| Delete a group | `bedrock-admin fleet group remove GROUP` |
-| See the groups | `bedrock-admin fleet group list`, `bedrock-admin fleet group show GROUP` |
-| Let an account's (or one setup's) admins see it in the web app | `bedrock-admin fleet account set ACCOUNT[/ID] --idp-group IDP_GROUP` |
-| Stop that, or see who may | `bedrock-admin fleet account remove ACCOUNT[/ID]`, `bedrock-admin fleet account list` |
-| Each group's setups, users and spend | `bedrock-admin fleet report --by group` |
-| What a group sees | `bedrock-admin fleet report --group GROUP` (any view) |
-| Group admin: save a group | `bedrock-admin fleet group use ACCESS_POINT_ARN` |
-| Group admin: read my group, or another | `bedrock-admin fleet report` (`--group GROUP`) |
+| Give a team admin their team's reports | `bedrock-fleet group add GROUP --member ACCOUNT[/ID] --reader ROLE_ARN` |
+| Take a member or reader away | `bedrock-fleet group remove GROUP --member ...` (`--reader`, `--idp-group`) |
+| Delete a group | `bedrock-fleet group remove GROUP` |
+| See the groups | `bedrock-fleet group list`, `bedrock-fleet group show GROUP` |
+| Let an account's (or one setup's) admins see it in the web app | `bedrock-fleet account set ACCOUNT[/ID] --idp-group IDP_GROUP` |
+| Stop that, or see who may | `bedrock-fleet account remove ACCOUNT[/ID]`, `bedrock-fleet account list` |
+| Each group's setups, users and spend | `bedrock-fleet report --by group` |
+| What a group sees | `bedrock-fleet report --group GROUP` (any view) |
+| Group admin: save a group | `bedrock-fleet group use ACCESS_POINT_ARN` |
+| Group admin: read my group, or another | `bedrock-fleet report` (`--group GROUP`) |
 | Several report buckets in the account | Add `--bucket NAME` to any of these |
 | Use your team setup's profile and region | Add `-f bedrock.yaml` to any of these |

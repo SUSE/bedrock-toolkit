@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/SUSE/bedrock-toolkit/internal/admincli"
+	"github.com/SUSE/bedrock-toolkit/internal/fleetcli"
 	"github.com/SUSE/bedrock-toolkit/internal/usercli"
 )
 
@@ -28,6 +29,7 @@ func roots() map[string]*cobra.Command {
 	return map[string]*cobra.Command{
 		"bedrock-admin": admincli.New("test").Root(),
 		"bedrock":       usercli.New("test").Root(),
+		"bedrock-fleet": fleetcli.New("test").Root(),
 	}
 }
 
@@ -92,9 +94,7 @@ func TestCommandTables(t *testing.T) {
 	}{
 		{"README.md (bedrock-admin)", "", section(t, readme, "`bedrock-admin`, for the account admin:", "`bedrock`, for users:"), admin},
 		{"README.md (bedrock)", "", section(t, readme, "`bedrock`, for users:", "## "), user},
-		// fleet is for the central admin, in central-admin-guide.md.
-		{"admin-guide.md", "bedrock-admin ", section(t, read(t, "admin-guide.md"), "## Commands", "## "),
-			slices.DeleteFunc(slices.Clone(admin), func(s string) bool { return s == "fleet" })},
+		{"admin-guide.md", "bedrock-admin ", section(t, read(t, "admin-guide.md"), "## Commands", "## "), admin},
 		{"user-guide.md", "bedrock ", section(t, read(t, "user-guide.md"), "## Commands", "## "), user},
 	}
 	for _, c := range cases {
@@ -123,18 +123,14 @@ func TestCommandTables(t *testing.T) {
 		}
 	}
 	central := read(t, "central-admin-guide.md")
-	fleet, _, err := r["bedrock-admin"].Find([]string{"fleet"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range commands(fleet) {
-		if !strings.Contains(central, "bedrock-admin fleet "+n) {
-			t.Errorf("central-admin-guide.md lacks bedrock-admin fleet %s", n)
+	for _, n := range commands(r["bedrock-fleet"]) {
+		if !strings.Contains(central, "bedrock-fleet "+n) {
+			t.Errorf("central-admin-guide.md lacks bedrock-fleet %s", n)
 		}
 	}
 }
 
-// TestDocExamples parses every bedrock or bedrock-admin command line in the docs' code blocks, as
+// TestDocExamples parses every bedrock, bedrock-admin or bedrock-fleet command line in the docs' code blocks, as
 // the CLI would, without running it.
 func TestDocExamples(t *testing.T) {
 	n := 0
@@ -156,7 +152,7 @@ func TestDocExamples(t *testing.T) {
 // unknown commands and flags. Prose often shows only the option it explains, so missing required
 // flags and arguments aren't errors here.
 func TestDocInlineCommands(t *testing.T) {
-	re := regexp.MustCompile("`(bedrock(?:-admin)? [^`]+)`")
+	re := regexp.MustCompile("`(bedrock(?:-admin|-fleet)? [^`]+)`")
 	n := 0
 	for _, doc := range docs {
 		for i, line := range strings.Split(read(t, doc), "\n") {
@@ -206,7 +202,7 @@ func examples(t *testing.T, doc string) []example {
 					continue
 				}
 			}
-			if first, _, _ := strings.Cut(trim, " "); first != "bedrock" && first != "bedrock-admin" {
+			if first, _, _ := strings.Cut(trim, " "); first != "bedrock" && first != "bedrock-admin" && first != "bedrock-fleet" {
 				continue
 			}
 			pending, start = trim, ln

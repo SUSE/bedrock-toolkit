@@ -1,6 +1,6 @@
 # Fleet web app guide
 
-`bedrock-fleet-web` serves a dashboard of the fleet and the views of `bedrock-admin fleet report` on
+`bedrock-fleet-web` serves a dashboard of the fleet and the views of `bedrock-fleet report` on
 the web, for people who shouldn't need AWS credentials to read them. Admins sign in with your identity provider (OIDC), and
 each sees what the CLI would show them:
 
@@ -10,7 +10,7 @@ each sees what the CLI would show them:
   of them.
 - **Account admins** see the setups of one AWS account, or just one setup of it, and those
   setups' users, where the [mapping](central-admin-guide.md#account-admins)
-  (`bedrock-admin fleet account set`) lists one of their IdP groups. An admin of one setup never
+  (`bedrock-fleet account set`) lists one of their IdP groups. An admin of one setup never
   sees the account's other setups. They don't see the groups page. Someone who is both a group
   admin and an account admin sees the union of both scopes.
 
@@ -18,25 +18,24 @@ A setup's own admin can still use `bedrock-admin usage`; for a web view of their
 one setup in it (an account can host several), map their IdP group to it:
 
 ```bash
-bedrock-admin fleet account set 111122223333 --idp-group platform-admins --name platform
-bedrock-admin fleet account set 111122223333/dev --idp-group dev-team
+bedrock-fleet account set 111122223333 --idp-group platform-admins --name platform
+bedrock-fleet account set 111122223333/dev --idp-group dev-team
 ```
 
 An account mapping grants access to this web app only, not to the CLI or to S3: setup admins keep
-using `bedrock-admin usage` in their account, and `bedrock-admin fleet report` stays for the
+using `bedrock-admin usage` in their account, and `bedrock-fleet report` stays for the
 central admins and the readers of a group.
 
 The app reads the report bucket into a database and serves pages from there, so a slow or
 unreachable bucket never slows a page down. It's read-only: it never writes to the bucket, and
-groups and account admins are still managed with `bedrock-admin fleet group` and `bedrock-admin
-fleet account`.
+groups and account admins are still managed with `bedrock-fleet group` and `bedrock-fleet account`.
 
 ## What you need
 
-- The report bucket (`bedrock-admin fleet init`) and, for group admins, groups with `idp_groups`:
+- The report bucket (`bedrock-fleet init`) and, for group admins, groups with `idp_groups`:
 
   ```bash
-  bedrock-admin fleet group add team-a --member 111122223333 --idp-group fleet-team-a
+  bedrock-fleet group add team-a --member 111122223333 --idp-group fleet-team-a
   ```
 
 - An OIDC client at your identity provider (Okta, Entra ID, Keycloak, Google Workspace, IAM
@@ -64,7 +63,7 @@ The app picks how it keeps up with the bucket when it starts, and shows it at `/
 (`ingest.mode`) and in its logs:
 
 - **Event mode**, when the bucket sends its events to an SQS queue
-  (`bedrock-admin fleet init --events`, see the
+  (`bedrock-fleet init --events`, see the
   [central admin guide](central-admin-guide.md#send-the-buckets-events-to-the-web-app)) and the
   app can read it. The app finds the queue by its name and its tag `bedrock-admin:report-events`, or you set
   `BEDROCK_FLEET_QUEUE_URL`. A new report shows within seconds. It still re-reads the whole bucket

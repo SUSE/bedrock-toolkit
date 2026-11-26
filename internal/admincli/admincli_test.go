@@ -442,3 +442,13 @@ func TestConfigureSSO(t *testing.T) {
 		t.Fatalf("bad URL: %d\n%s", code, errs)
 	}
 }
+
+func TestFleetRemoved(t *testing.T) {
+	code, _, errs := run(t, "fleet", "report")
+	if code == 0 || !strings.Contains(errs, `unknown command "fleet"`) || !strings.Contains(errs, "fleet moved to bedrock-fleet: run bedrock-fleet report") {
+		t.Errorf("exit %d, stderr %q", code, errs)
+	}
+	if _, help, _ := run(t, "--help"); strings.Contains(help, "fleet") {
+		t.Errorf("bedrock-admin --help mentions fleet:\n%s", help)
+	}
+}

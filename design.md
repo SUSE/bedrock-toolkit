@@ -38,7 +38,7 @@ There are two CLIs:
 
 | CLI | For | Commands |
 | --- | --- | --- |
-| `bedrock-admin` | The account admin | `login`, `whoami`, `configure`, `doctor`, `models`, `plan`, `apply`, `export`, `uninstall`, `move`, `setups`, `users`, `pause`, `unpause`, `usage`, `block`; `fleet` for the central admin |
+| `bedrock-admin` | The account admin | `login`, `whoami`, `configure`, `doctor`, `models`, `plan`, `apply`, `export`, `uninstall`, `move`, `setups`, `users`, `pause`, `unpause`, `usage`, `block` |
 | `bedrock` | Users | `configure`, `login`, `whoami`, `setup`, `doctor`, `claude`, `models`, `usage` |
 
 ## 2. Key concepts
@@ -566,7 +566,7 @@ setup command again (`users.SetupCommand`, the same line `apply` prints when it 
 
 Optional, for one central admin following many setups, possibly in many accounts. The tool assumes
 no vendor: the central admin ([central admin guide](central-admin-guide.md)) creates the bucket in
-their own account with `bedrock-admin fleet init` and gives the `report:` section to the setups'
+their own account with `bedrock-fleet init` and gives the `report:` section to the setups'
 admins.
 
 Two tiers read the bucket, each with least privilege. A setup's admin is not one of them: their
@@ -596,7 +596,7 @@ group to the account (`fleet account set`, below).
   creates `bedrock-reports-<account>` (in `--region`, else the profile's region, else the region of
   the file given with `-f`) and `fleet report` stops. `fleet` reads a `bedrock.yaml` only when `-f`
   is given, and takes only its `profile:` and `region:`.
-- **Fleet groups** (`internal/fleet.Group`, schema 1, `bedrock-admin fleet group`): the single
+- **Fleet groups** (`internal/fleet.Group`, schema 1, `bedrock-fleet group`): the single
   source of truth is `s3://<bucket>/_groups/<group>.json`: name, members (an account, for all its
   setups, or `account/id`), readers (IAM role or user ARNs, checked: 12-digit account, no
   wildcard), `idp_groups` (for the [web app](#fleet-web-app)) and the access point ARN. Each group has one
@@ -713,7 +713,7 @@ group to the account (`fleet account set`, below).
 without AWS credentials ([fleet-web-guide.md](fleet-web-guide.md)). It has three roles: global
 admins, group admins and account admins. A setup's admin uses `bedrock-admin usage`; for a web view
 of their account, or of one setup in it (an account can host several), the central admin maps
-their IdP group to it with `bedrock-admin fleet account set <account>[/<id>] --idp-group <g>
+their IdP group to it with `bedrock-fleet account set <account>[/<id>] --idp-group <g>
 [--name <n>]`, stored as one file per account, `_accounts/<account>.json`, in the report bucket
 (schema, account, name, the account-wide idp_groups, a `setups` map of `<id>` → `{idp_groups}`,
 updated_at; written only by the bucket's account, like `_groups/`, so one writer per file keeps an

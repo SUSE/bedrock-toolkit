@@ -3,6 +3,8 @@ package admincli
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -41,7 +43,6 @@ monthly limit and pause, all from one file, bedrock.yaml.
   bedrock-admin apply     make the account and the users match the file
   bedrock-admin usage     where the Bedrock money went
   bedrock-admin users     who is onboarded, set up and paused
-  bedrock-admin fleet     central reporting across setups (central admin)
 
 Config file: -f, then $BEDROCK_ADMIN_CONFIG, then ./bedrock.yaml, then ~/.config/bedrock-admin/bedrock.yaml.
 
@@ -54,7 +55,7 @@ usage found untracked spend).`,
 	root.SetOut(a.Out)
 	root.SetErr(a.Err)
 	root.AddCommand(a.planCmd(), a.applyCmd(), a.exportCmd(), a.configureCmd(), a.doctorCmd(), a.uninstallCmd(), a.moveCmd(),
-		a.pauseCmd(), a.unpauseCmd(), a.usageCmd(), a.usersCmd(), a.setupsCmd(), a.modelsCmd(), a.fleetCmd(), a.blockCmd(), a.loginCmd(), a.whoamiCmd())
+		a.pauseCmd(), a.unpauseCmd(), a.usageCmd(), a.usersCmd(), a.setupsCmd(), a.modelsCmd(), a.blockCmd(), a.loginCmd(), a.whoamiCmd())
 	return root
 }
 
@@ -62,7 +63,11 @@ usage found untracked spend).`,
 func (a *App) Main(ctx context.Context, args []string) int {
 	root := a.Root()
 	root.SetArgs(args)
-	return cli.Run(ctx, root, a.Err)
+	code := cli.Run(ctx, root, a.Err)
+	if code != 0 && len(args) > 0 && args[0] == "fleet" {
+		_, _ = fmt.Fprintln(a.Err, "fleet moved to bedrock-fleet: run bedrock-fleet "+strings.Join(args[1:], " "))
+	}
+	return code
 }
 
 // clients connects to the config's account and region.

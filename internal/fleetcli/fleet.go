@@ -31,7 +31,7 @@ var (
 	accountRe = regexp.MustCompile(`^\d{12}$`)
 )
 
-// commands are the fleet commands, under bedrock-fleet and the deprecated bedrock-admin fleet.
+// commands are the fleet commands, bedrock-fleet's subcommands.
 func (a *App) commands() []*cobra.Command {
 	return []*cobra.Command{a.fleetInitCmd(), a.fleetReportCmd(), a.fleetShowCmd(), a.fleetGroupCmd(), a.fleetAccountCmd()}
 }
