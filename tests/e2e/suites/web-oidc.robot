@@ -3,8 +3,9 @@ Documentation       The web app's real sign-in, with no AWS: bedrock-fleet serve
 ...                 identity provider (Keycloak, which run.sh web starts from
 ...                 resources/keycloak/fleet-realm.json) by authorization code with PKCE. Headless
 ...                 Chromium fills the IdP's login page; the IdP admin API changes users' groups.
-...                 Two app instances: one asks for offline_access and gets a refresh token, the other
-...                 uses a client that gets none, so its group checks sign in at the IdP again.
+...                 Three app instances: one asks for offline_access and gets a refresh token, another
+...                 uses a client that gets none, so its group checks sign in at the IdP again, and a
+...                 third, on that client too, also signs out at the IdP (BEDROCK_FLEET_OIDC_IDP_LOGOUT).
 ...
 ...                 Realm users, all with the password e2e-password and in the unmapped group staff:
 ...                 alice (fleet-admins), bob and erin (fleet-admins, fleet-platform),
@@ -109,8 +110,8 @@ Group Changes Take Effect At The Next Group Check
     Audit Should Show    carol@example.com    denied
 
 Sign Out Ends The App's Session
-    [Documentation]    Sign out drops the app's session. The IdP's own session stays (the app doesn't
-    ...    sign out of the IdP), so signing in again needs no password while it lasts. (On the app
+    [Documentation]    Sign out drops the app's session. The IdP's own session stays (signing out at
+    ...    the IdP is off by default), so signing in again needs no password while it lasts. (On the app
     ...    without offline_access: Keycloak ends the browser's session once it gives an offline token.)
     Sign In With The IdP    alice    idp-no-refresh
     Click And Wait For Navigation    form[action="/logout"] button
@@ -126,6 +127,26 @@ Sign Out Ends The App's Session
     Should Be Equal    ${pill}    ${GLOBAL_PILL}
     Audit Should Show    alice@example.com    sign-out    app=idp-no-refresh
 
+Sign Out Can End The IdP Session Too
+    [Documentation]    With BEDROCK_FLEET_OIDC_IDP_LOGOUT, Sign out sends the browser to the IdP's
+    ...    end_session_endpoint with the session's ID token as the hint. The IdP ends its session
+    ...    without asking and sends the browser back to /signed-out, so the next sign-in needs the
+    ...    password. The page allows the IdP in its CSP form-action, or the browser would block it.
+    Sign In With The IdP    alice    idp-logout
+    Forget Navigations
+    Sign Out
+    ${visited}=    Visited The IdP
+    Should Be True    ${visited}    Sign out went by the IdP
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /signed-out
+    ${msg}=    Get Text    .card p
+    Should Contain    ${msg}    signed out of the app and of your identity provider
+    @{cookies}=    Cookie Names
+    Should Not Contain    ${cookies}    bedrock-fleet
+    ${asked}=    The IdP Asks For A Password    /users
+    Should Be True    ${asked}    the IdP's session should be over
+    Audit Should Show    alice@example.com    sign-out    app=idp-logout
+
 
 *** Keywords ***
 Start The Fleet With The IdP
@@ -135,6 +156,7 @@ Start The Fleet With The IdP
     Start Web App With The IdP    idp    bedrock-fleet    scopes=openid,email,profile,offline_access
     ...    group_refresh=${REFRESH}
     Start Web App With The IdP    idp-no-refresh    bedrock-fleet-no-refresh    group_refresh=${REFRESH}
+    Start Web App With The IdP    idp-logout    bedrock-fleet-no-refresh    idp_logout=${True}
 
 Should Not Have Visited The IdP
     ${visited}=    Visited The IdP

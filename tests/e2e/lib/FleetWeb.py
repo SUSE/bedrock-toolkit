@@ -290,12 +290,15 @@ class FleetWeb:
         """Starts bedrock-fleet serve as `name`, signing everyone in with IdP `groups`. Returns its base URL."""
         return self.fleet.start_app(name, groups)
 
-    def start_web_app_with_the_idp(self, name, client_id, scopes="openid,email,profile", group_refresh="1m"):
-        """Starts bedrock-fleet serve as `name`, signing in with the IdP's client `client_id`. Returns its base URL."""
+    def start_web_app_with_the_idp(self, name, client_id, scopes="openid,email,profile", group_refresh="1m",
+                                   idp_logout=False):
+        """Starts bedrock-fleet serve as `name`, signing in with the IdP's client `client_id`. With
+        idp_logout, Sign out ends the IdP session too. Returns its base URL."""
         self._need_idp()
         return self.fleet.start_app(name, "", oidc={
             "OIDC_ISSUER": self.idp.issuer, "OIDC_CLIENT_ID": client_id, "OIDC_CLIENT_SECRET": IdP.CLIENT_SECRET,
-            "OIDC_SCOPES": scopes, "GROUP_REFRESH": group_refresh})
+            "OIDC_SCOPES": scopes, "GROUP_REFRESH": group_refresh,
+            "OIDC_IDP_LOGOUT": "true" if str(idp_logout).lower() == "true" else "false"})
 
     def wait_for_the_idp(self, timeout=120):
         """Waits until the IdP serves the realm's discovery document; skips the suite without an IdP."""
@@ -394,6 +397,28 @@ class FleetWeb:
             self.page.click("#kc-login")
         self.page.wait_for_load_state("load")
         return login, nav.value.status if nav.value else 0
+
+    def sign_out(self):
+        """Clicks Sign out and waits until the browser is back on the app's /signed-out page, by
+        way of the IdP when the app signs out there too."""
+        self.page.locator('form[action="/logout"] button').first.click()
+        self.page.wait_for_url(lambda u: u.startswith(self.base + "/signed-out"))
+        self.page.wait_for_load_state("load")
+
+    def the_idp_asks_for_a_password(self, path="/"):
+        """Opens path signed out: True when the IdP shows its login form, False when its single
+        sign-on sends the browser back to the app without one."""
+        self._need_idp()
+        self.page.goto(self.base + path)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            self.page.wait_for_load_state("load")
+            if self.page.url.startswith(self.base + "/"):
+                return False
+            if self.page.locator("#username").count():
+                return True
+            time.sleep(0.2)
+        raise AssertionError(f"neither the IdP's login form nor the app: {self.page.url}")
 
     def forget_navigations(self):
         """Forgets the current session's page loads so far (see Visited The IdP)."""
