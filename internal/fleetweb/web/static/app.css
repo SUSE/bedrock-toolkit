@@ -32,8 +32,40 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--pane
 
 /* Shell */
 .app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
-aside{background:var(--side);color:var(--side-ink);padding:18px 14px;position:sticky;top:0;height:100vh;overflow:auto}
-.logo{display:flex;gap:10px;align-items:center;font-weight:700;color:#fff;font-size:15px;margin:0 6px 22px;text-decoration:none}
+aside{background:var(--side);color:var(--side-ink);padding:18px 14px 14px;position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column}
+.side-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 0 22px}
+.logo{display:flex;gap:10px;align-items:center;font-weight:700;color:#fff;font-size:15px;margin:0 6px;text-decoration:none;white-space:nowrap;min-width:0}
+.ico{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.ico .fill{fill:currentColor;stroke:none}
+aside button{font:inherit;color:var(--side-ink);background:none;border:0;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;padding:6px 8px;min-height:var(--ctl)}
+aside button:hover{background:#ffffff14;color:#fff}
+.rail-toggle{padding:6px;color:var(--side-muted)}
+aside nav{flex:1 0 auto}
+aside nav a .lbl{flex:1;margin-left:10px}
+.acct{border-top:1px solid #ffffff1a;margin-top:16px;padding:14px 4px 0;font-size:13px}
+.me{display:flex;gap:10px;align-items:center;min-width:0}
+.me .lbl{display:flex;flex-direction:column;min-width:0}
+.me .user{color:#fff;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.me .role{color:var(--side-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct .avatar{background:var(--side-on);color:#7ee2b0}
+.asof{display:flex;gap:6px;align-items:center;margin:12px 0 6px;padding:0 4px;color:var(--side-muted);font-size:11.5px;white-space:nowrap}.asof .ico{width:15px;height:15px}
+.asof.stale{color:#fbbf24;font-weight:600}
+.acts{display:flex;gap:2px;flex-wrap:wrap}.acts form{margin:0}
+.ver{display:block;padding:6px 8px 0;color:var(--side-muted);font-size:11px}.ver:hover{color:#fff}
+/* The rail: icons only. Labels stay in the page for screen readers. */
+:root.rail .app{grid-template-columns:68px minmax(0,1fr)}
+:root.rail aside{padding:18px 10px 14px}
+:root.rail aside .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:root.rail .side-head{flex-direction:column;gap:12px}
+:root.rail .logo{margin:0}
+:root.rail .rail-toggle .ico{transform:scaleX(-1)}
+:root.rail aside nav a{justify-content:center;position:relative;padding:9px 0}
+:root.rail aside nav .count{position:absolute;top:1px;right:2px;padding:0 4px;font-size:10px;line-height:15px}
+:root.rail aside nav small{height:1px;margin:12px 6px;background:#ffffff1a;font-size:0}
+:root.rail .acct{padding:12px 0 0;display:flex;flex-direction:column;align-items:center;gap:6px}
+:root.rail .me{justify-content:center}
+:root.rail .asof{margin:0;padding:6px}
+:root.rail .acts{flex-direction:column;align-items:center}
+:root.rail .ver{display:none}
 .logo:hover{text-decoration:none}
 .logo img{width:42px;height:22px;flex:none}
 /* The SUSE brand has a light-background chameleon (dot eye) and a dark-background one (filled eye). */
@@ -48,11 +80,6 @@ aside nav small{color:var(--side-muted);font-size:11px;text-transform:uppercase;
 main{padding:0 28px 40px;min-width:0}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;height:60px;border-bottom:1px solid var(--line);margin:0 -28px 20px;padding:0 28px;background:var(--panel);position:sticky;top:0;z-index:5}
 .crumbs{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.crumbs a{color:var(--muted)}.crumbs b{color:var(--text);font-weight:600}
-.who{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:13px}
-.who form{margin:0}
-.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:var(--panel);font-size:13px;color:var(--muted);white-space:nowrap}
-.pill.scope{background:var(--brand-soft);border-color:transparent;color:var(--brand-ink)}
-button.pill{cursor:pointer;font:inherit;font-size:13px}button.pill:hover{color:var(--text)}
 .avatar{width:30px;height:30px;border-radius:50%;background:var(--brand-soft);display:grid;place-items:center;font-weight:600;color:var(--brand-ink);font-size:12px;flex:none}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--accent);cursor:pointer}
 
@@ -164,15 +191,21 @@ dt{color:var(--muted)}dd{margin:0;min-width:0}
 @media (max-width:1200px){.k5{grid-template-columns:repeat(3,minmax(0,1fr))}.c3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:960px){
   .app{grid-template-columns:minmax(0,1fr)}
-  aside{position:static;height:auto;padding:10px 14px}
+  aside,:root.rail aside{position:static;height:auto;padding:10px 14px}
+  :root.rail .app{grid-template-columns:minmax(0,1fr)}
+  .side-head,:root.rail .side-head{flex-direction:row;margin-bottom:10px}
+  .rail-toggle{display:none}
   aside nav{display:flex;flex-wrap:wrap;gap:4px}aside nav small{display:none}
-  .logo{margin-bottom:10px}
+  aside nav .ico{display:none}aside nav a .lbl{margin-left:0}
+  :root.rail aside .lbl{position:static;width:auto;height:auto;overflow:visible;clip:auto}
+  :root.rail aside nav a{padding:8px 10px}:root.rail aside nav .count{position:static}
+  .acct,:root.rail .acct{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 0 0}
+  .asof,:root.rail .asof{margin:0}.acts,:root.rail .acts{flex-direction:row}.ver{padding:0}
   .c2,.c3,.c12,.k4{grid-template-columns:1fr}.k5{grid-template-columns:repeat(2,minmax(0,1fr))}
   main{padding:0 14px 32px}.top{margin:0 -14px 16px;padding:0 14px}
-  .who .user{display:none}
 }
 @media (max-width:640px){
-  .top{height:auto;flex-wrap:wrap;padding:8px 14px;row-gap:6px}.who{flex-wrap:wrap;gap:6px}
+  .top{height:auto;flex-wrap:wrap;padding:8px 14px;row-gap:6px}
   .k5{grid-template-columns:minmax(0,1fr)}
   .chead{flex-wrap:wrap;gap:8px}
 }

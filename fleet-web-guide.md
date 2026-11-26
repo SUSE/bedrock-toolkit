@@ -359,6 +359,12 @@ is a 404, the same as one that doesn't exist.
 | `/access` | Who may see what: the global IdP groups, and each group's IdP groups and setups (global admins) | `fleet group list` |
 | `/audit` | Sign-ins, sign-outs and denials (global admins) | |
 
+The foot of the sidebar shows who you are and your role (**Global admin**, or **Group admin:**
+and your groups), **Data as of** the time the app last loaded the reports (with **not updating**
+when it can't read its database or the last bucket sync failed; hover it for the latest report's
+time), the theme switch, **Sign out**, and the version with a link to this guide. The button next
+to the logo collapses the sidebar to icons; the app remembers it in this browser.
+
 Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
 months, sort). You pick filters from lists rather than type
 them: accounts (as `Name (ID)` when named), setups, products and groups come from the setups

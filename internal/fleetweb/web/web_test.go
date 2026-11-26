@@ -211,6 +211,29 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 	}
 }
 
+func TestSidebarAccount(t *testing.T) {
+	a := newApp(t, func(s *Server) { s.Version = "v9.9.9" })
+	for _, c := range []struct {
+		groups []string
+		role   string
+	}{{[]string{"idp-admins"}, "Global admin"}, {[]string{"idp-team-a", "idp-team-b"}, "Group admin: team-a, team-b"}} {
+		_, body, _ := a.get(t, "/products", signIn(t, c.groups...))
+		side := body[strings.Index(body, `<section class="acct"`):strings.Index(body, "</aside>")]
+		for _, want := range []string{`<span class="role">` + c.role + "</span>", "Data as of ", "not updating", "The last sync of the reports bucket failed", "v9.9.9 · Docs", `action="/logout"`} {
+			if !strings.Contains(side, want) {
+				t.Errorf("%v: no %q in\n%s", c.groups, want, side)
+			}
+		}
+		if strings.Contains(body, "Last report received") || strings.Contains(body, `class="who"`) {
+			t.Errorf("%v: freshness or account shown twice", c.groups)
+		}
+	}
+	a = newApp(t, func(s *Server) { s.Ingest = nil })
+	if _, body, _ := a.get(t, "/products", signIn(t, "idp-admins")); strings.Contains(body, "not updating") {
+		t.Errorf("fresh data marked stale")
+	}
+}
+
 func TestAccessFollowsTheCurrentGroups(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-team-a")

@@ -36,8 +36,8 @@ The Dashboard Shows Cards And Charts
     Should Be Equal    ${path}    /
     ${h1}=    Get Text    h1
     Should Be Equal    ${h1}    Fleet overview
-    ${scope}=    Get Text    .pill.scope
-    Should Be Equal    ${scope}    Global admin · all setups
+    ${scope}=    Get Text    .acct .role
+    Should Be Equal    ${scope}    Global admin
     ${kpis}=    Count Elements    .card.kpi
     Should Be Equal As Integers    ${kpis}    5
     ${spend}=    Get Text    .card.kpi >> nth=0 >> .val
@@ -170,6 +170,37 @@ The SUSE Logo Fits Each Background
     @{logos}=    Visible Logos
     Lists Should Be Equal    ${logos}    ${{['suse-chameleon-dark.svg', 'suse-chameleon-light.svg']}}
 
+The Sidebar Collapses To A Rail And Remembers It
+    [Documentation]    The account sits at the foot of the sidebar; the toggle leaves icons only,
+    ...    kept across pages, with the labels still there for screen readers and tooltips.
+    Sign In As    global    /setups
+    ${asof}=    Get Text    .acct .asof
+    Should Match Regexp    ${asof}    ^Data as of \\d+ \\w+ \\d\\d:\\d\\d UTC$
+    ${foot}=    Count Elements    main .hint:has-text("Last report received")
+    Should Be Equal As Integers    ${foot}    0    freshness is shown once, in the sidebar
+    ${expanded}=    Get Attribute    \#rail    aria-expanded
+    Should Be Equal    ${expanded}    true
+    ${wide}=    Run JavaScript    document.querySelector('aside').getBoundingClientRect().width
+    Click    \#rail
+    ${expanded}=    Get Attribute    \#rail    aria-expanded
+    Should Be Equal    ${expanded}    false
+    ${narrow}=    Run JavaScript    document.querySelector('aside').getBoundingClientRect().width
+    Should Be True    ${narrow} < 80 < ${wide}    the rail is ${narrow}px, the sidebar ${wide}px
+    ${labels}=    Run JavaScript    [...document.querySelectorAll('aside nav a .lbl, .acct .user')].filter(e => e.getBoundingClientRect().width > 1).length
+    Should Be Equal As Integers    ${labels}    0    the rail shows icons only
+    ${tip}=    Get Attribute    aside nav a[href="/regions"]    title
+    Should Be Equal    ${tip}    Regions
+    Click And Wait For Navigation    aside nav a[href="/regions"]
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /regions
+    ${rail}=    Run JavaScript    document.documentElement.classList.contains('rail')
+    Should Be True    ${rail}    the rail is kept across pages
+    Buttons Should Be Readable    4.5
+    Click    \#rail
+    ${expanded}=    Get Attribute    \#rail    aria-expanded
+    Should Be Equal    ${expanded}    true
+    No Browser Errors
+
 The Theme Toggle Remembers Dark
     Sign In As    global
     ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
@@ -289,8 +320,8 @@ Column Headers Sort The Tables
 
 A Group Admin Sees Only Their Group
     Sign In As    group
-    ${scope}=    Get Text    .pill.scope
-    Should Be Equal    ${scope}    Group admin · platform-team
+    ${scope}=    Get Text    .acct .role
+    Should Be Equal    ${scope}    Group admin: platform-team
     ${admin}=    Count Elements    aside nav a[href="/access"], aside nav a[href="/audit"]
     Should Be Equal As Integers    ${admin}    0
     @{accounts}=    Get Texts    table#setups tbody tr td:nth-child(2)

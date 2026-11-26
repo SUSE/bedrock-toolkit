@@ -221,21 +221,25 @@ type crumb struct {
 type page struct {
 	Title string
 	// Nav is the sidebar entry of the page.
-	Nav      string
-	Crumbs   []crumb
-	View     string
-	Views    []string
-	Q        query
-	Groups   []string
-	User     string
-	Roles    string
-	CSRF     string
-	Global   bool
-	Result   result
-	Error    string
-	Updated  string
-	Loaded   string
+	Nav     string
+	Crumbs  []crumb
+	View    string
+	Views   []string
+	Q       query
+	Groups  []string
+	User    string
+	Roles   string
+	CSRF    string
+	Global  bool
+	Result  result
+	Error   string
+	Updated string
+	Loaded  string
+	// LoadedShort is Loaded for the sidebar's "Data as of" line.
+	LoadedShort string
+	// Stale says why the data is not updating, if it isn't.
 	Stale    string
+	Version  string
 	Problems []string
 	Audit    []store.AuditEvent
 	Dash     *dashboard
@@ -305,8 +309,13 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		pg.Updated = v.Updated.UTC().Format("2006-01-02 15:04 UTC")
 	}
 	pg.Loaded = v.LoadedAt.UTC().Format("2006-01-02 15:04:05 UTC")
-	if s.Data.Err() != nil {
+	pg.LoadedShort = v.LoadedAt.UTC().Format("2 Jan 15:04 UTC")
+	pg.Version = s.Version
+	switch {
+	case s.Data.Err() != nil:
 		pg.Stale = "The app can't read its database now: these are the reports as of " + pg.Loaded + "."
+	case s.Ingest != nil && s.Ingest.Status().LastSyncError != "":
+		pg.Stale = "The last sync of the reports bucket failed: newer reports may be missing."
 	}
 	return pg
 }

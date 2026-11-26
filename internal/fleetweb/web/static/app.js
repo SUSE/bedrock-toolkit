@@ -1,4 +1,4 @@
-// Bedrock fleet: charts (Apache ECharts), the theme toggle, and table search, sort and pages.
+// Bedrock fleet: charts (Apache ECharts), the theme and sidebar toggles, and table search, sort and pages.
 // Every chart draws data the page already shows in a table; without JS the table is shown.
 (function () {
   "use strict";
@@ -259,8 +259,30 @@
     });
   }
 
+  // The sidebar toggle: the rail shows icons only; the choice is kept like the theme.
+  function rail() {
+    var b = document.getElementById("rail");
+    if (!b) return;
+    var label = b.querySelector(".sr-only");
+    function sync() {
+      var on = root.classList.contains("rail");
+      var text = on ? "Expand the sidebar" : "Collapse the sidebar";
+      b.setAttribute("aria-expanded", on ? "false" : "true");
+      b.title = text; label.textContent = text;
+    }
+    b.hidden = false;
+    sync();
+    b.addEventListener("click", function () {
+      var on = root.classList.toggle("rail");
+      try { localStorage.setItem("sidebar", on ? "rail" : "full"); } catch (e) {}
+      sync();
+      charts.forEach(function (c) { c.chart.resize(); });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     theme();
+    rail();
     // The ID list follows the account: IDs of other accounts are hidden, and a chosen ID that
     // the new account lacks goes back to All, before the filters submit (registered first).
     // Without JavaScript, Show does it on the server.
