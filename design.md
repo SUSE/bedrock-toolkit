@@ -801,8 +801,12 @@ admin makes a group of its account.
   account area: one "Updated" line with the snapshot's load time (amber "Not updating" when the
   database or the last bucket sync fails), then one account row (initials, name, role) that opens a
   menu (a `details` element, no ARIA menu role; app.js keeps `aria-expanded` and closes it on Esc or
-  an outside click) with the theme (light, dark or system), docs, the version and Sign out; the top bar keeps only
-  the breadcrumbs. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
+  an outside click) with the theme (light, dark or system), docs, the version and Sign out. The top bar has the
+  breadcrumbs, a search (a `dialog` with an ARIA combobox and listbox, opened by its button or
+  ⌘K/Ctrl+K, over `/api/search`: the scope's installed setups, accounts, report users and models
+  with spend this month or last, fetched once per page and filtered in the browser; `no-store`), a
+  Needs attention popover (stale setups, paused and near-limit users of the scope, linking to the
+  cards' filtered pages; hidden at zero) and a scope chip. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
   readers, link titles as tooltips), kept in `localStorage` like the theme and applied before the
   first paint by `theme.js`; below 960 px it stays a top bar. Notes use one notice component
   (info, warning, error; `role="status"`, or `alert` for errors), right under the title bar and
@@ -813,7 +817,7 @@ admin makes a group of its account.
   (newest period first, unlike the chart; sortable by header), which is what shows without
   JavaScript. Static files are content-hashed (`?h=`, immutable
   caching, ETag, gzip). `/api/dashboard` and `/api/setups/...` return the same models as JSON,
-  401 when signed out. The sums (forecast, compare, region, model ranking) come from
+  and `/api/search` the search index, 401 when signed out. The sums (forecast, compare, region, model ranking) come from
   `internal/fleet`, shared with the CLI. As in `fleet report`, a report's spend is its setup's tracked
   spend when the usage file of its month is fresh (`UseTrackedSpend`, applied when the snapshot is
   built), and `/setups` and the dashboard's setups table hide uninstalled and moved setups of

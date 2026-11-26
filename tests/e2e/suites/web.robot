@@ -410,6 +410,67 @@ Time Tables List The Newest First
     ${sorted}=    Evaluate    sorted($dates, reverse=True)
     Should Be Equal    ${dates}    ${sorted}
 
+Top Bar Search Opens What It Finds In Scope
+    [Documentation]    Ctrl+K opens the search; Enter opens the result; Esc closes it; a group admin finds only their own.
+    Sign In As    global
+    Wait Until Visible    \#find-open
+    Press Key    Control+k
+    Wait Until Visible    \#find-q
+    Fill    \#find-q    dev-user01@
+    Wait Until Visible    \#find-list li
+    ${kind}=    Get Text    \#find-list li >> nth=0 >> .k
+    Should Be Equal    ${kind}    User    ignore_case=True
+    ${active}=    Get Attribute    \#find-q    aria-activedescendant
+    Should Be Equal    ${active}    find-o0
+    Press Key And Wait For Navigation    Enter
+    ${path}=    Current Path
+    Should Start With    ${path}    /users?account=111122223333&id=
+    ${shown}=    Run JavaScript    [...document.querySelectorAll("table[data-table] tbody tr")].filter(r => !r.hidden && r.textContent.includes("dev-user01@")).length
+    Should Be True    ${shown} > 0    the user's row is on the page
+    Press Key    Control+k
+    Wait Until Visible    \#find-q
+    Press Key    Escape
+    ${open}=    Run JavaScript    document.getElementById("find").open
+    Should Not Be True    ${open}
+    ${chip}=    Get Text    .scope
+    Should Contain    ${chip}    Global
+    Sign In As    group
+    ${chip}=    Get Text    .scope >> span[aria-hidden=true]
+    Should Be Equal    ${chip}    Group: platform-team
+    Wait Until Visible    \#find-open
+    Click    \#find-open
+    Fill    \#find-q    platform
+    Wait Until Visible    \#find-list li
+    Fill    \#find-q    apac
+    ${hits}=    Count Elements    \#find-list li
+    Should Be Equal As Integers    ${hits}    0    another group's account
+    ${hint}=    Get Text    \#find-hint
+    Should Be Equal    ${hint}    Nothing in your scope matches.
+    No Browser Errors
+
+Needs Attention Counts And Links To The Rows
+    [Documentation]    The bell's count adds up its items, each opens its filtered page, and a group admin sees only theirs.
+    Sign In As    global
+    ${badge}=    Get Text    \#attn .badge
+    Click    \#attn summary
+    @{items}=    Get Texts    \#attn li
+    ${sum}=    Evaluate    sum(int(i.split()[0]) for i in $items)
+    Should Be Equal As Integers    ${badge}    ${sum}
+    Click And Wait For Navigation    \#attn a[href="/setups?reporting=stale"]
+    ${rows}=    Count Elements    table#t0 tbody tr
+    Should Be Equal As Integers    ${rows}    1
+    Page Should Contain    apac
+    Click    \#attn summary
+    Click And Wait For Navigation    \#attn a[href="/users?status=paused"]
+    @{emails}=    Table Column    Email
+    Should Contain    ${emails}    dev-user01@example.com
+    Sign In As    group
+    ${stale}=    Count Elements    \#attn a[href="/setups?reporting=stale"]
+    Should Be Equal As Integers    ${stale}    0    apac is another group's
+    ${paused}=    Count Elements    \#attn a[href="/users?status=paused"]
+    Should Be Equal As Integers    ${paused}    1
+    No Browser Errors
+
 Spend Over Time Has A Chart Over Its Table
     [Documentation]    Days and months are one page; the old pages redirect with their query.
     Sign In As    global

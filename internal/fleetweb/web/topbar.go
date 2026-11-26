@@ -1,0 +1,155 @@
+package web
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
+	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
+)
+
+// attention is one thing in the top bar's Needs attention list: how many, what, and the page that
+// lists them (the dashboard cards' targets).
+type attention struct {
+	Count int
+	Text  string
+	Href  string
+}
+
+// attentionOf is what needs an admin's attention in their scope now: installed setups without a
+// report for a day, and paused users and users near their limit, counted as the dashboard does.
+func attentionOf(v *data.View, now time.Time) []attention {
+	var stale, paused, near int
+	for _, r := range v.Reports {
+		if r.Status != fleet.StatusActive {
+			continue
+		}
+		if fleet.Stale(r, now) {
+			stale++
+		}
+		paused += r.Users.Paused
+		near += r.Users.NearLimit
+	}
+	plural := func(n int, one, many string) string {
+		if n == 1 {
+			return one
+		}
+		return many
+	}
+	var out []attention
+	if stale > 0 {
+		out = append(out, attention{stale, fmt.Sprintf("%d %s with no report for over 24 h", stale, plural(stale, "setup", "setups")),
+			"/setups?reporting=stale"})
+	}
+	if paused > 0 {
+		out = append(out, attention{paused, fmt.Sprintf("%d %s paused", paused, plural(paused, "user", "users")), "/users?status=paused"})
+	}
+	if near > 0 {
+		out = append(out, attention{near, fmt.Sprintf("%d %s near the limit (≥ %d%%)", near, plural(near, "user", "users"), fleet.NearLimitPercent),
+			"/users?dir=desc&sort=limit-used&status=near"})
+	}
+	return out
+}
+
+// AttentionCount is the number of things in the Needs attention list.
+func (pg page) AttentionCount() int {
+	n := 0
+	for _, a := range pg.Attention {
+		n += a.Count
+	}
+	return n
+}
+
+// ScopeChip is the top bar's scope: "Global", or the first group and how many more.
+func (pg page) ScopeChip() string {
+	switch {
+	case pg.Global:
+		return "Global"
+	case len(pg.Groups) == 0:
+		return "No groups"
+	case len(pg.Groups) == 1:
+		return "Group: " + pg.Groups[0]
+	}
+	return fmt.Sprintf("Group: %s +%d", pg.Groups[0], len(pg.Groups)-1)
+}
+
+// searchItem is one entry of the top bar's search: its kind, what it's called, a detail line,
+// and the page it opens.
+type searchItem struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	Sub   string `json:"sub,omitempty"`
+	Href  string `json:"href"`
+}
+
+// searchIndex lists the setups, accounts, users and models of the admin's scope (installed setups
+// only; users from the setups' latest reports; models with spend this month or last).
+func searchIndex(v *data.View, names map[string]string, now time.Time) []searchItem {
+	var setups, accounts, users []searchItem
+	count := map[string]int{}
+	for _, r := range v.Reports {
+		if r.Status != fleet.StatusActive {
+			continue
+		}
+		count[r.Account]++
+		acct := r.Account
+		if n := names[r.Account]; n != "" {
+			acct = n + " (" + r.Account + ")"
+		}
+		sub := "Account " + acct
+		if gs := groupsOf(v.Groups, r.Account, r.ID); len(gs) > 0 {
+			sub += " · " + strings.Join(gs, ", ")
+		}
+		setups = append(setups, searchItem{"Setup", r.ID, sub, "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)})
+		seen := map[string]bool{}
+		for _, p := range r.People {
+			if p.Email == "" || seen[p.Email] {
+				continue
+			}
+			seen[p.Email] = true
+			q := url.Values{"account": {r.Account}, "id": {r.ID}}
+			users = append(users, searchItem{"User", p.Email, r.Account + "/" + r.ID, "/users?" + q.Encode() + "#find=" + url.QueryEscape(p.Email)})
+		}
+	}
+	for a, n := range count {
+		label, sub := a, fmt.Sprintf("%d %s", n, map[bool]string{true: "setup", false: "setups"}[n == 1])
+		if name := names[a]; name != "" {
+			label, sub = name, a+" · "+sub
+		}
+		accounts = append(accounts, searchItem{"Account", label, sub, "/setups?account=" + url.QueryEscape(a)})
+	}
+	reports := slices.DeleteFunc(slices.Clone(v.Reports), func(r fleet.Report) bool { return r.Status != fleet.StatusActive })
+	cur := now.UTC().Format("2006-01")
+	models := map[string]bool{}
+	for _, m := range []string{cur, prevMonth(cur)} {
+		for _, s := range fleet.UsageByModel(usageOf(v.Usage[m], reports), "") {
+			models[s.Key] = true
+		}
+	}
+	var out []searchItem
+	byLabel := func(a, b searchItem) int { return cmp.Or(cmp.Compare(a.Label, b.Label), cmp.Compare(a.Sub, b.Sub)) }
+	for _, list := range [][]searchItem{setups, accounts, users} {
+		slices.SortFunc(list, byLabel)
+		out = append(out, list...)
+	}
+	for _, m := range slices.Sorted(maps.Keys(models)) {
+		out = append(out, searchItem{"Model", m, "Spend this month or last", "/models#find=" + url.QueryEscape(m)})
+	}
+	return out
+}
+
+// searchAPI serves the search index of the caller's scope, for the top bar's Search.
+func (s *Server) searchAPI(w http.ResponseWriter, r *http.Request) {
+	_, v, ok := s.sessionFor(w, r, true)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, map[string]any{"items": searchIndex(v, s.AccountNames, s.Now())})
+}

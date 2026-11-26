@@ -275,10 +275,9 @@
     mark();
   }
 
-  // The account menu (a details element): aria-expanded on its summary, Esc and a click outside close it.
-  function menu() {
-    var d = document.getElementById("acct-menu");
-    if (!d) return;
+  // The account menu and the Needs attention list (details elements): aria-expanded on the summary,
+  // Esc and a click outside close them, and opening one closes the other.
+  function menu(d) {
     var sum = d.querySelector("summary");
     function sync() { sum.setAttribute("aria-expanded", String(d.open)); }
     d.addEventListener("toggle", sync);
@@ -289,6 +288,113 @@
       if (e.key === "Escape" && d.open) { d.open = false; sync(); sum.focus(); }
     });
     document.addEventListener("click", function (e) { if (d.open && !d.contains(e.target)) { d.open = false; sync(); } });
+  }
+
+  // Search (the top bar's button, or Cmd/Ctrl+K): a combobox over the scope's setups, accounts,
+  // users and models, loaded once from /api/search; arrows move, Enter opens, Esc closes.
+  function find() {
+    var open = document.getElementById("find-open"), dlg = document.getElementById("find");
+    if (!open || !dlg || !dlg.showModal) return;
+    var input = document.getElementById("find-q"), list = document.getElementById("find-list"), hint = document.getElementById("find-hint");
+    var items = null, hits = [], active = -1;
+    open.hidden = false;
+    if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) open.querySelector("kbd").textContent = "⌘K";
+    function load() {
+      if (items) return;
+      items = [];
+      hint.textContent = "Loading…";
+      fetch("/api/search", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+        .then(function (d) { items = d.items || []; render(); })
+        .catch(function () { items = null; hint.textContent = "Search isn't available right now. Try again later."; });
+    }
+    // Names starting with the text first, then names containing it, then details containing it.
+    function score(it, q) {
+      var l = it.label.toLowerCase();
+      if (l.indexOf(q) === 0) return 0;
+      if (l.indexOf(q) > 0) return 1;
+      return (it.sub || "").toLowerCase().indexOf(q) >= 0 ? 2 : -1;
+    }
+    function mark() {
+      Array.prototype.forEach.call(list.children, function (li, i) { li.setAttribute("aria-selected", String(i === active)); });
+      if (active >= 0) {
+        input.setAttribute("aria-activedescendant", "find-o" + active);
+        list.children[active].scrollIntoView({ block: "nearest" });
+      } else input.removeAttribute("aria-activedescendant");
+    }
+    function render() {
+      if (!items) return;
+      var q = input.value.trim().toLowerCase(), scored = [];
+      if (q) items.forEach(function (it, i) { var s = score(it, q); if (s >= 0) scored.push([s, i, it]); });
+      scored.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+      hits = scored.slice(0, 12).map(function (h) { return h[2]; });
+      list.textContent = "";
+      hits.forEach(function (it, i) {
+        var li = document.createElement("li"), k = document.createElement("span"), l = document.createElement("span"), s = document.createElement("span");
+        li.id = "find-o" + i; li.setAttribute("role", "option");
+        k.className = "k"; k.textContent = it.kind;
+        l.className = "l"; l.textContent = it.label;
+        s.className = "s"; s.textContent = it.sub || "";
+        li.append(k, l, s);
+        li.addEventListener("mousemove", function () { if (active !== i) { active = i; mark(); } });
+        li.addEventListener("click", function () { go(i); });
+        list.append(li);
+      });
+      active = hits.length ? 0 : -1;
+      mark();
+      input.setAttribute("aria-expanded", String(hits.length > 0));
+      hint.textContent = !q ? "Type a setup, account, email or model." :
+        hits.length ? (scored.length > hits.length ? "Top " + hits.length + " of " + scored.length : hits.length + (hits.length === 1 ? " result" : " results")) + " · ↑ ↓ to move, Enter to open" :
+          "Nothing in your scope matches.";
+    }
+    function go(i) {
+      var to = hits[i].href;
+      dlg.close();
+      location.href = to;
+    }
+    function show() {
+      if (dlg.open) return;
+      document.querySelectorAll("details[open]").forEach(function (d) { d.open = false; });
+      input.value = "";
+      dlg.showModal();
+      load();
+      render();
+      input.focus();
+    }
+    open.addEventListener("click", show);
+    document.addEventListener("keydown", function (e) {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        if (dlg.open) dlg.close(); else show();
+      }
+    });
+    input.addEventListener("input", render);
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!hits.length) return;
+        active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
+        mark();
+      } else if (e.key === "Enter" && active >= 0) {
+        e.preventDefault();
+        go(active);
+      }
+    });
+    dlg.addEventListener("close", function () { input.setAttribute("aria-expanded", "false"); open.focus(); });
+    // A click on the backdrop (the dialog itself, outside its content) closes it.
+    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+  }
+
+  // #find=<text> (from Search): fill the page's table search with it, or mark the first row with it.
+  function findHash() {
+    var m = /^#find=(.*)$/.exec(location.hash);
+    if (!m) return;
+    var text = decodeURIComponent(m[1].replace(/\+/g, " "));
+    var box = document.querySelector("input[data-search]");
+    if (box) { box.value = text; box.dispatchEvent(new Event("input")); }
+    document.querySelectorAll("tr.hit").forEach(function (r) { r.classList.remove("hit"); });
+    var row = Array.prototype.find.call(document.querySelectorAll("table[data-table] tbody tr"), function (r) { return !r.hidden && r.textContent.indexOf(text) >= 0; });
+    if (row) { row.classList.add("hit"); row.scrollIntoView({ block: "center" }); }
   }
 
   // The sidebar toggle: the rail shows icons only; the choice is kept like the theme.
@@ -328,7 +434,11 @@
   document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("mouseover", tip);
     document.addEventListener("focusin", tip);
-    menu();
+    document.querySelectorAll("details.menu-wrap, details.pop").forEach(menu);
+    document.addEventListener("toggle", function (e) {
+      if (e.target.open) document.querySelectorAll("details.menu-wrap[open], details.pop[open]").forEach(function (d) { if (d !== e.target) d.open = false; });
+    }, true);
+    find();
     theme();
     rail();
     // The ID list follows the account: IDs of other accounts are hidden, and a chosen ID that
@@ -364,6 +474,8 @@
     });
     document.querySelectorAll("[data-chart]").forEach(setup);
     document.querySelectorAll("table[data-table]").forEach(table);
+    findHash();
+    window.addEventListener("hashchange", findHash);
     var t;
     window.addEventListener("resize", function () {
       clearTimeout(t);

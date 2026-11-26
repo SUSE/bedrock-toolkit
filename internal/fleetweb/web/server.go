@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /access", s.access)
 	mux.HandleFunc("GET /{$}", s.dashboard)
 	mux.HandleFunc("GET /api/dashboard", s.dashboardAPI)
+	mux.HandleFunc("GET /api/search", s.searchAPI)
 	mux.HandleFunc("GET /setups/{account}/{id}", s.setup)
 	mux.HandleFunc("GET /api/setups/{account}/{id}", s.setupAPI)
 	for _, v := range Views {
@@ -254,6 +255,8 @@ type page struct {
 	Access   *accessPage
 	Setups   int
 	NGroups  int
+	// Attention is the top bar's Needs attention list, in the caller's scope.
+	Attention []attention
 	// Pickers are the report filters' values, from the caller's scope.
 	Pickers struct{ Account, ID, Product picker }
 	// MonthOptions are the months with data, newest first; MonthCounts the months view's sizes.
@@ -370,6 +373,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		pg.LoadedShort = v.LoadedAt.UTC().Format("15:04 UTC")
 	}
 	pg.Version = s.Version
+	pg.Attention = attentionOf(v, now)
 	switch {
 	case s.Data.Err() != nil:
 		pg.Stale = "The app can't read its database now: these are the reports as of " + pg.Loaded + "."

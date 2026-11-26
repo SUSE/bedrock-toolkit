@@ -379,6 +379,21 @@ closes the menu. The button next to the logo collapses the sidebar to icons; the
 in this browser. The rail keeps the freshness icon (amber when stale) and your initials, which
 open the same menu.
 
+The top bar shows where you are on the left and three things on the right:
+
+- **Search** (or ⌘K on a Mac, Ctrl+K elsewhere) finds setups (by ID), accounts (by name or ID),
+  users (by email) and models in your scope. Arrow keys move through the results, Enter opens one
+  and Esc closes the search. A setup opens its page; an account its setups; a user the users of
+  their setup with their row marked; a model the models page with its row marked. A group admin
+  finds only their groups' setups, accounts and users.
+- **Needs attention**, a bell with a count, shown only when something needs it: setups with no
+  report for over 24 hours, paused users and users near their limit, in your scope. Each line
+  opens the page that lists them, as the dashboard's cards do.
+- Your **scope**: **Global**, or **Group:** and your group (with **+N** for more groups; hover it
+  for the full list).
+
+Below 960 px wide, the search shrinks to an icon.
+
 Every page shows its notices the same way: in boxes right under the title and filters, above the
 tables, marked **info** (for example how many removed setups are hidden), **warning** (missing
 daily usage, users a report doesn't list, objects the app can't read) or **error** (a bad filter).
@@ -402,7 +417,7 @@ uninstalled or moved before this month (a notice says how many); tick **Show rem
 `--all`) to show them, with a `moved to <account>/<id>` status for moved ones. Spend is the setup's
 tracked spend from its daily usage when that is fresh, else its budgets' spend, as in the CLI. A group admin's `group` filter offers only
 their own groups. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
-for the signed-in user, with the same filters; signed out, they answer 401 rather than redirect.
+for the signed-in user, with the same filters, and `/api/search` the search's index of their scope; signed out, they answer 401 rather than redirect.
 
 Click a column header to sort a report page's table by it; click it again to flip the order. The
 order is in the URL (`sort=<column>&dir=asc|desc`), so the filters, `format=csv` and bookmarks keep

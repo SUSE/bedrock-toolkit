@@ -488,6 +488,16 @@ class FleetWeb:
         """Presses a key (Playwright's name, e.g. Escape) on whatever has the focus."""
         self.page.keyboard.press(key)
 
+    def press_key_and_wait_for_navigation(self, key):
+        """Presses a key on whatever has the focus and waits for the page it opens."""
+        with self.page.expect_navigation():
+            self.page.keyboard.press(key)
+        self.page.wait_for_load_state("load")
+
+    def wait_until_visible(self, selector, timeout=10):
+        """Waits until the first element matching selector is visible."""
+        self.page.locator(selector).first.wait_for(state="visible", timeout=float(timeout) * 1000)
+
     def click_and_wait_for_navigation(self, selector):
         with self.page.expect_navigation():
             self.page.locator(selector).first.click()
