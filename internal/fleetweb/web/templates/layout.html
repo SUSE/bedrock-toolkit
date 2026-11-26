@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Bedrock fleet</title>
+<link rel="icon" type="image/svg+xml" href="{{asset "suse-chameleon-light.svg"}}">
 <link rel="stylesheet" href="{{asset "app.css"}}">
 <script src="{{asset "theme.js"}}"></script>
 {{if .User}}<script src="{{asset "vendor/echarts/echarts.min.js"}}" defer></script>
@@ -13,7 +14,7 @@
 {{if .User}}<a class="skip" href="#main">Skip to content</a>
 <div class="app">
 <aside>
-<a class="logo" href="/"><i aria-hidden="true"></i>Bedrock Fleet</a>
+<a class="logo" href="/"><img src="{{asset "suse-chameleon-dark.svg"}}" alt="SUSE" width="42" height="22">Bedrock Fleet</a>
 <nav aria-label="Main">
 {{template "navlink" (list "/" "Dashboard" "dashboard" .Nav "")}}
 {{template "navlink" (list "/setups" "Setups" "setup" .Nav (printf "%d" .Setups))}}
@@ -40,7 +41,7 @@
 </div>
 </div>
 {{else}}<main id="main" class="plain">
-<a class="logo" href="/"><i aria-hidden="true"></i>Bedrock Fleet</a>
+<a class="logo" href="/"><img class="on-light" src="{{asset "suse-chameleon-light.svg"}}" alt="SUSE" width="42" height="22"><img class="on-dark" src="{{asset "suse-chameleon-dark.svg"}}" alt="SUSE" width="42" height="22">Bedrock Fleet</a>
 {{end}}
 {{if .Stale}}<p class="notice warn" role="status">{{.Stale}}</p>{{end}}
 {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}

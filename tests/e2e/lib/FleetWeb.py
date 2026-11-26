@@ -554,6 +554,17 @@ class FleetWeb:
             raise AssertionError(f"misaligned filter controls on {self.page.url}: {boxes}")
         return len(boxes)
 
+    def visible_logos(self):
+        """The file names of the visible logo images, failing if one did not load, plus the favicon's."""
+        found = self.page.evaluate("""() => ({
+          logos: [...document.querySelectorAll('.logo img')].filter(e => e.checkVisibility())
+                   .map(e => ({src: e.src.split('/').pop().split('?')[0], ok: e.complete && e.naturalWidth > 0, alt: e.alt})),
+          icon: (document.querySelector('link[rel=icon]') || {}).href || ''})""")
+        bad = [lg for lg in found["logos"] if not lg["ok"] or lg["alt"] != "SUSE"]
+        if bad:
+            raise AssertionError(f"logo not loaded or without alt text on {self.page.url}: {bad}")
+        return [lg["src"] for lg in found["logos"]] + [found["icon"].split("/").pop().split("?")[0]]
+
     def buttons_should_be_readable(self, minimum=4.5):
         """Every visible button and button-styled link has a text/background contrast ratio of at
         least `minimum` (WCAG AA). The background is the first opaque one up the tree."""

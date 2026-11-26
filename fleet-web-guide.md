@@ -417,7 +417,12 @@ Health, for load balancers and monitoring, without signing in:
 - Pages send a strict Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no inline
   script or style, no other origin), `X-Frame-Options: DENY` and HSTS over https. The charts use
   [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0), built into the binary and
-  served by the app: no CDN, nothing loaded from elsewhere. Static files are served with a content
+  served by the app: no CDN, nothing loaded from elsewhere. The logo and favicon are the SUSE
+  chameleon, embedded too: the dark-background variant is the chameleon of
+  `https://www.suse.com/siteassets/layout/suse-white-logo-green.svg` and the light-background one
+  `https://static.scc.suse.com/assets/landing/chameleon-….svg`, both unchanged. SUSE and the
+  chameleon are trademarks of SUSE LLC, used under the [SUSE brand guidelines](https://brand.suse.com/suse-logo);
+  if you rebrand the app, replace `internal/fleetweb/web/static/suse-chameleon-*.svg`. Static files are served with a content
   hash, so browsers cache them until the next release. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
 - Sign-ins, sign-outs, denials and group changes found by the group check (`access-changed`) go to the audit log (`/audit`) with the subject, email, roles and the client
   address (from `X-Forwarded-For` when present: trust it only behind your own proxy).

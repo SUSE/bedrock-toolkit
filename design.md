@@ -785,10 +785,13 @@ admin makes a group of its account.
   sorts, numbers descending and text ascending first, missing values last; an unknown column is
   a 400. Filter values (accounts, setup IDs, products, groups, months with data) are listed from
   the caller's scoped view, never the whole fleet, and apply on change through `app.js`; a
-  `<noscript>`-style Show button (hidden when the script runs) keeps the pages usable without it. The dashboard (`/`; the setups table moved to `/setups`) and each
+  Show button in `<noscript>` keeps the pages usable without it. The dashboard (`/`; the setups table moved to `/setups`) and each
   setup's page (`/setups/<account>/<id>`, a 404 outside the caller's scope) add charts: Apache
   ECharts 5.5.1 (SVG renderer), vendored into the binary with its sha256 pinned by a test and
-  served only by `bedrock-fleet`, never a CDN, under `script-src 'self'`. Chart data is a JSON
+  served only by `bedrock-fleet`, never a CDN, under `script-src 'self'`. The logo and favicon
+  are the SUSE chameleon from suse.com (see the [web app guide](fleet-web-guide.md#security)), also
+  embedded: the dark-background variant in the always-dark sidebar, the light or dark one by theme
+  on the sign-in and signed-out pages, the light one as the favicon. Chart data is a JSON
   `<script type="application/json">` block, and every chart has a table with the same numbers,
   which is what shows without JavaScript. Static files are content-hashed (`?h=`, immutable
   caching, ETag, gzip). `/api/dashboard` and `/api/setups/...` return the same models as JSON,
@@ -1056,7 +1059,7 @@ and a real AWS account (except `cli` and `web`):
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
-| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin and a group admin: sign-in redirect, dashboard cards and charts with no console or CSP errors, month compare, filters in the URL, a setup's page, regions and models, All setups, `format=csv` with no download buttons, dark theme, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the group admin's scope, sign out. The `oidc` tests sign in through a local Keycloak instead (no dev sign-in): the redirect and return with PKCE, the groups claim deciding global, group or no access, IdP group removals taking effect at the next group check (with and without a refresh token, audited), and sign out, of the app only by default or of the IdP too (the next sign-in asks for the password). `./run.sh web-preview` serves the same data to click through |
+| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin and a group admin: sign-in redirect, dashboard cards and charts with no console or CSP errors, month compare, filters in the URL, a setup's page, regions and models, All setups, `format=csv` with no download buttons, dark theme, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the group admin's scope, sign out. The `oidc` tests sign in through a local Keycloak instead (no dev sign-in): the redirect and return with PKCE, the groups claim deciding global, group or no access, IdP group removals taking effect at the next group check (with and without a refresh token, audited), and sign out, of the app only by default or of the IdP too (the next sign-in asks for the password). `./run.sh web-preview` serves the same data to click through |
 | `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
 
 The e2e suites are run by hand with `tests/e2e/run.sh`, not in CI. Each run applies its own setup

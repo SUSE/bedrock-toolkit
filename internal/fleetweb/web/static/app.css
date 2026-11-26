@@ -34,7 +34,11 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--pane
 aside{background:var(--side);color:var(--side-ink);padding:18px 14px;position:sticky;top:0;height:100vh;overflow:auto}
 .logo{display:flex;gap:10px;align-items:center;font-weight:700;color:#fff;font-size:15px;margin:0 6px 22px;text-decoration:none}
 .logo:hover{text-decoration:none}
-.logo i{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#30ba78,#0b6e4f);flex:none}
+.logo img{width:42px;height:22px;flex:none}
+/* The SUSE brand has a light-background chameleon (dot eye) and a dark-background one (filled eye). */
+.logo .on-dark{display:none}
+:root[data-theme=dark] .logo .on-light{display:none}:root[data-theme=dark] .logo .on-dark{display:block}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .logo .on-light{display:none}:root:not([data-theme=light]) .logo .on-dark{display:block}}
 aside nav a{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;color:var(--side-ink);margin-bottom:2px;transition:background .15s}
 aside nav a:hover{background:#ffffff0d;text-decoration:none}
 aside nav a[aria-current]{background:var(--side-on);color:#fff;font-weight:600}

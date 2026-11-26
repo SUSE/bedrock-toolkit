@@ -150,6 +150,23 @@ CSV Export Follows The Filters
     @{lines}=    Split To Lines    ${csv}
     Length Should Be    ${lines}    5    a header and the four installed setups
 
+The SUSE Logo Fits Each Background
+    [Documentation]    The sidebar is dark in both themes, so it has the dark-background chameleon; the
+    ...    plain pages switch variants with the theme. The favicon is the light-background one.
+    Sign In As    global
+    FOR    ${theme}    IN    light    dark
+        Run JavaScript    document.documentElement.setAttribute('data-theme', '${theme}')
+        @{logos}=    Visible Logos
+        Lists Should Be Equal    ${logos}    ${{['suse-chameleon-dark.svg', 'suse-chameleon-light.svg']}}
+    END
+    Go To    /signed-out
+    Run JavaScript    document.documentElement.setAttribute('data-theme', 'light')
+    @{logos}=    Visible Logos
+    Lists Should Be Equal    ${logos}    ${{['suse-chameleon-light.svg', 'suse-chameleon-light.svg']}}
+    Run JavaScript    document.documentElement.setAttribute('data-theme', 'dark')
+    @{logos}=    Visible Logos
+    Lists Should Be Equal    ${logos}    ${{['suse-chameleon-dark.svg', 'suse-chameleon-light.svg']}}
+
 The Theme Toggle Remembers Dark
     Sign In As    global
     ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
