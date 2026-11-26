@@ -499,6 +499,8 @@ Spend Over Time Has A Chart Over Its Table
     ${path}=    Current Path
     Should Be Equal    ${path}    /spend?by=month
     ${current}=    Get Attribute    nav[aria-label=Main] a[href="/spend"]    aria-current
+    ${label}=    Get Text    nav[aria-label=Main] a[href="/spend"] .lbl
+    Should Be Equal    ${label}    Spend
     Should Be Equal    ${current}    page
     Go To    /
     Click And Wait For Navigation    .chart[data-chart=trend] .tools a >> text=View all
@@ -554,6 +556,13 @@ A Group Admin Sees Only Their Group
     Should Be Equal    ${scope}    Group admin: platform-team
     ${admin}=    Count Elements    aside nav a[href="/access"], aside nav a[href="/audit"]
     Should Be Equal As Integers    ${admin}    0
+    ${picker}=    Count Elements    select[name="group"]
+    Should Be Equal As Integers    ${picker}    0    one group: nothing to pick
+    Set Viewport Size    1107    800
+    Go To    /
+    ${overflow}=    Run JavaScript    [...document.querySelectorAll('.card table.fit')].filter(t => t.getBoundingClientRect().right > t.closest('.card').getBoundingClientRect().right + 1).length
+    Should Be Equal As Integers    ${overflow}    0    Top models fits its card, cutting long model names
+    Set Viewport Size    1440    900
     @{accounts}=    Get Texts    table#setups tbody tr td:nth-child(2)
     Length Should Be    ${accounts}    2
     FOR    ${acc}    IN    @{accounts}

@@ -6,7 +6,7 @@
 <label>Month<select name="month">{{range $d.MonthOptions}}<option value="{{.}}"{{if eq . $d.Query.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>
 <label>Compare to<select name="compare"><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $d.MonthOptions}}{{if ne . $d.Query.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
 <label>And<select name="compare"><option value="">—</option>{{range $d.MonthOptions}}{{if and (ne . $d.Query.Month) (ne . $cmp)}}<option value="{{.}}"{{if and (gt (len $d.Query.Compare) 1) (eq . (index $d.Query.Compare 1))}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
-{{if $d.GroupOptions}}<label>Group<select name="group"><option value="">All{{if not $.Global}} of yours{{end}}</option>{{range $d.GroupOptions}}<option{{if eq . $d.Query.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+{{if and $d.GroupOptions (or $.Global (gt (len $d.GroupOptions) 1))}}<label>Group<select name="group"><option value="">All{{if not $.Global}} of yours{{end}}</option>{{range $d.GroupOptions}}<option{{if eq . $d.Query.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
 <label>Product<select name="product"><option value="">All</option>{{range $d.ProductOptions}}<option{{if eq . $d.Query.Product}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Called from<select name="call_region"><option value="">All regions</option>{{range $d.RegionOptions}}<option{{if eq . $d.Query.CallRegion}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <noscript><button class="btn ghost" type="submit">Apply</button></noscript>
@@ -49,7 +49,7 @@
 </div>
 </div>
 
-<div class="grid c2">
+<div class="grid c2 wide-side">
 <div class="card chart" data-chart="rank" data-src="dash-data">
 <div class="chead"><div><h3>Model ranking over time</h3><div class="hint">Rank by spend · hover for spend, share and users</div></div>
 <div class="tools"><span class="seg" data-metric><button type="button" data-v="rank" aria-pressed="true">Rank</button><button type="button" data-v="share" aria-pressed="false">Share %</button><button type="button" data-v="spend" aria-pressed="false">Spend</button></span>
@@ -58,9 +58,9 @@
 <div class="fallback scroll">{{range $p := list "monthly" "daily"}}{{range $m := list "rank" "share" "spend"}}{{template "ranktable" (dict "R" (or (and (eq $p "daily") $d.Charts.Daily) $d.Charts.Monthly) "Period" $p "Metric" $m)}}{{end}}{{end}}</div>
 </div>
 <div class="card">
-<div class="chead"><div><h3>Top models · {{short $d.Query.Month}}</h3><div class="hint">Spend · users · rank change vs the month before</div></div><a href="/models?month={{$d.Query.Month}}">View all</a></div>
-<table><thead><tr><th>#</th><th>Model</th><th class="num">Spend</th><th class="num">Users</th><th class="num">Δ rank</th></tr></thead><tbody>
-{{range $d.TopModels}}<tr><td>{{.Rank}}</td><td>{{.Model}}</td><td class="num">${{dollars .USD}}</td><td class="num">{{.Users}}</td><td class="num delta">{{if .Change}}{{$c := derefi .Change}}{{if gt $c 0}}<span class="good">▲ {{$c}}</span>{{else if lt $c 0}}<span class="bad">▼ {{mul -1 $c}}</span>{{else}}<span class="flat">—</span>{{end}}{{else}}<span class="flat">new</span>{{end}}</td></tr>
+<div class="chead"><div><h3>Top models · {{short $d.Query.Month}}</h3><div class="hint">Spend · rank change vs the month before</div></div><a href="/models?month={{$d.Query.Month}}">View all</a></div>
+<table class="fit"><thead><tr><th>#</th><th>Model</th><th class="num">Spend</th><th class="num opt">Users</th><th class="num">Δ rank</th></tr></thead><tbody>
+{{range $d.TopModels}}<tr><td>{{.Rank}}</td><td class="key" title="{{.Model}}">{{.Model}}</td><td class="num">${{dollars .USD}}</td><td class="num opt">{{.Users}}</td><td class="num delta">{{if .Change}}{{$c := derefi .Change}}{{if gt $c 0}}<span class="good">▲ {{$c}}</span>{{else if lt $c 0}}<span class="bad">▼ {{mul -1 $c}}</span>{{else}}<span class="flat">—</span>{{end}}{{else}}<span class="flat">new</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="5" class="empty">No model usage this month yet.</td></tr>{{end}}
 </tbody></table>
 </div>
@@ -79,7 +79,7 @@
 <div class="chead"><div><h3>Setups</h3><div class="hint">By spend in {{short $d.Query.Month}} · open a setup for its report</div></div>
 <div class="tools"><input class="search" type="search" placeholder="Search setups, accounts…" aria-label="Search setups" data-search="setups"></div></div>
 <div class="scroll"><table id="setups" data-table data-page="25"><thead><tr><th class="sortable">Setup</th><th class="sortable">Account</th><th class="sortable">Region</th><th class="sortable">Groups</th><th class="sortable">Status</th><th class="num sortable">Users</th><th class="num sortable" aria-sort="descending">Spend{{template "tip" (list "help-spend" $d.SpendHelp "Spend")}}</th>{{if $cmp}}<th class="num sortable">vs {{short $cmp}}</th>{{end}}<th class="num sortable">Forecast</th><th class="sortable">Last report</th></tr></thead><tbody>
-{{range $d.Setups}}<tr><td><a href="{{.Href}}?month={{$d.Query.Month}}">{{.Report.ID}}</a></td><td>{{acct .Report.Account}}</td><td>{{.Report.Region}}</td><td>{{if .Groups}}{{joinComma .Groups}}{{else}}<span class="flat">—</span>{{end}}</td>
+{{range $d.Setups}}<tr><td class="key" title="{{.Report.ID}}"><a href="{{.Href}}?month={{$d.Query.Month}}">{{.Report.ID}}</a></td><td class="key" title="{{acct .Report.Account}}">{{acct .Report.Account}}</td><td class="key">{{.Report.Region}}</td><td class="key" title="{{joinComma .Groups}}">{{if .Groups}}{{joinComma .Groups}}{{else}}<span class="flat">—</span>{{end}}</td>
 <td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.Report.Users.Onboarded}}">{{if .Active}}{{.Active}}{{else}}{{.Report.Users.Onboarded}}{{end}}</td>
 <td class="num" data-v="{{.Stats.TrackedUSD}}">{{if .Stats.HasUsage}}${{dollars .Stats.TrackedUSD}}{{else}}<span class="flat" title="No daily usage file">—</span>{{end}}</td>
 {{if $cmp}}<td class="num delta" data-v="{{with .Stats.ChangePercent}}{{.}}{{end}}">{{with change .Stats.ChangePercent true}}<span class="{{.Class}}">{{.Text}}</span>{{else}}<span class="flat">—</span>{{end}}</td>{{end}}

@@ -340,7 +340,8 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
   **Table** view lists the newest first: the days and months top down (with the forecast in its
   own column), and in the ranking the periods left to right, rows by the newest period's rank,
   the model column fixed while the table scrolls sideways. **Top models** lists the month's
-  first five and their move since the month before.
+  first five, their spend and users and their move since the month before; in a narrow window
+  it drops the users column rather than cut the model names.
 - Spend by the region users call from (as billed), by product and by group, with the change.
 - The setups, with their status, users, spend, change, forecast and last report; search, sort,
   CSV, and a link to each setup's page. Setups uninstalled or moved before this month are left
@@ -364,7 +365,7 @@ is a 404, the same as one that doesn't exist.
 | `/regions` | Spend by the region users call from | `fleet report --by region` |
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
-| `/spend` | Spend over time: a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
+| `/spend` | Spend over time (**Spend** in the sidebar): a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
 | `/groups` | Each group's setups, users and spend | `fleet report --by group` |
 | `/access` | Who may see what: the global IdP groups, and each group's IdP groups and setups (global admins) | `fleet group list` |
 | `/audit` | Sign-ins, sign-outs and denials (global admins) | |
@@ -416,7 +417,9 @@ Only the tables' search boxes take free text. Like `fleet report`, `/setups` hid
 uninstalled or moved before this month (a notice says how many); tick **Show removed setups** (`all=1`, like
 `--all`) to show them, with a `moved to <account>/<id>` status for moved ones. Spend is the setup's
 tracked spend from its daily usage when that is fresh, else its budgets' spend, as in the CLI. A group admin's `group` filter offers only
-their own groups. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
+their own groups, and doesn't show for an admin of one group (a `group=` link still works).
+Amounts show as dollars (`$1,234.56`); setup IDs, accounts, emails, regions and models stay on one
+line, cut with an ellipsis when long (hover for the full text). `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
 for the signed-in user, with the same filters, and `/api/search` the search's index of their scope; signed out, they answer 401 rather than redirect.
 
 Click a column header to sort a report page's table by it; click it again to flip the order. The

@@ -569,7 +569,7 @@ func TestSpendOverTime(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("by=%s: %d", by, code)
 		}
-		for _, want := range []string{chart, `id="spend-data"`, `href="/spend" title="Spend over time" aria-current="page"`,
+		for _, want := range []string{chart, `id="spend-data"`, `href="/spend" title="Spend" aria-current="page"`, "<title>Spend over time",
 			`<input type="hidden" name="by" value="` + by + `">`, `aria-current="page">` + map[string]string{"day": "Day", "month": "Month"}[by] + `</a>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("by=%s: no %s", by, want)
@@ -585,5 +585,33 @@ func TestSpendOverTime(t *testing.T) {
 	}
 	if code, _, _ := a.get(t, "/spend?by=week", c); code != http.StatusBadRequest {
 		t.Errorf("by=week: %d, want 400", code)
+	}
+}
+
+func TestGroupFilterAndCells(t *testing.T) {
+	a := newApp(t)
+	for _, c := range []struct {
+		groups []string
+		path   string
+		want   bool
+	}{
+		{[]string{"idp-admins"}, "/", true},
+		{[]string{"idp-admins"}, "/setups", true},
+		{[]string{"idp-team-a"}, "/", false},
+		{[]string{"idp-team-a"}, "/setups?group=team-a", false},
+		{[]string{"idp-team-a", "idp-team-b"}, "/setups", true},
+	} {
+		code, page, _ := a.get(t, c.path, signIn(t, c.groups...))
+		if code != http.StatusOK || strings.Contains(page, `<select name="group">`) != c.want {
+			t.Errorf("%v %s: %d, group filter shown %v, want %v", c.groups, c.path, code, !c.want, c.want)
+		}
+	}
+	_, page, _ := a.get(t, "/groups", signIn(t, "idp-admins"))
+	if !strings.Contains(page, `<td class="num">$20.00</td>`) || !strings.Contains(page, `<td class="key" title="team-b">team-b</td>`) {
+		t.Errorf("/groups spend not as currency or group not a key cell:\n%s", page)
+	}
+	_, page, _ = a.get(t, "/setups", signIn(t, "idp-admins"))
+	if !strings.Contains(page, `<td class="key" title="a1 · `) {
+		t.Error("/setups: setup ID not a key cell")
 	}
 }

@@ -202,6 +202,9 @@ type cell struct {
 	Sub  string
 	// SortNum is the value the cell sorts by when its text doesn't say it (a time).
 	SortNum *float64
+	// Key is an identifier (setup, account, email, region, model): kept on one line, cut with an
+	// ellipsis when long, with the full text as its tooltip.
+	Key bool
 }
 
 type table struct {
@@ -250,10 +253,14 @@ const (
 	helpSpendBilled = helpSpend + " * marks a period still being billed: AWS adds spend up to a day late."
 )
 
-func txt(s string) cell         { return cell{Text: s} }
-func num(v any) cell            { return cell{Text: fmt.Sprint(v), Numeric: true} }
-func money(v float64) cell      { return cell{Text: usd(v), Numeric: true} }
-func usd(v float64) string      { return fmt.Sprintf("%.2f", v) }
+func txt(s string) cell    { return cell{Text: s} }
+func key(s string) cell    { return cell{Text: s, Key: true} }
+func num(v any) cell       { return cell{Text: fmt.Sprint(v), Numeric: true} }
+func money(v float64) cell { return cell{Text: cur(v), Numeric: true} }
+func usd(v float64) string { return fmt.Sprintf("%.2f", v) }
+
+// cur is dollars and cents as the pages show them: $12,345.67 (the CSV keeps usd's plain numbers).
+func cur(v float64) string      { return "$" + money2(v) }
 func yesNo(b bool) string       { return map[bool]string{true: "yes", false: "no"}[b] }
 func bar(v, top float64) cell   { return cell{Bar: v, BarMax: top} }
 func partialMark(p bool) string { return map[bool]string{true: "*", false: ""}[p] }
@@ -397,7 +404,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		}
 		forecast, csvForecast := "-", ""
 		if st.ForecastUSD != nil {
-			forecast, csvForecast = money2(*st.ForecastUSD), usd(*st.ForecastUSD)
+			forecast, csvForecast = cur(*st.ForecastUSD), usd(*st.ForecastUSD)
 		}
 		vs, csvVs := cell{Text: "-", Numeric: true}, ""
 		if c := change(st.ChangePercent, true); c != nil {
@@ -405,8 +412,8 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		}
 		stat := setupStatus(r, now)
 		products := strings.Join(fleet.ProductNames(r), ", ")
-		t.Rows = append(t.Rows, []cell{{Text: r.ID, Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
-			txt(r.Region), txt(r.Version), txt(products), num(r.Users.Onboarded),
+		t.Rows = append(t.Rows, []cell{{Key: true, Text: r.ID, Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
+			key(r.Region), key(r.Version), txt(products), num(r.Users.Onboarded),
 			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), {Text: forecast, Numeric: true}, vs,
 			reported(now, r.ReportedAt), {Text: stat.Text, Badge: stat.Class}})
 		row := []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
@@ -425,7 +432,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 	if len(totals.Products) > 0 {
 		pt := table{Title: "Installed setups by product", Header: []string{"Product", "Setups", "Onboarded", "Set up", "Paused", "Spend (USD)"}}
 		for _, p := range totals.Products {
-			pt.Rows = append(pt.Rows, []cell{txt(p.Product), num(p.Setups), num(p.Users.Onboarded), num(p.Users.SetUp), num(p.Users.Paused), money(p.SpendUSD)})
+			pt.Rows = append(pt.Rows, []cell{key(p.Product), num(p.Setups), num(p.Users.Onboarded), num(p.Users.SetUp), num(p.Users.Paused), money(p.SpendUSD)})
 		}
 		res.Tables = append(res.Tables, pt)
 	}
@@ -477,7 +484,7 @@ func byUser(reports []fleet.Report, q query) result {
 		}
 		cells := make([]cell, len(row), len(row)+3)
 		for i, s := range row {
-			cells[i] = txt(s)
+			cells[i] = key(s)
 		}
 		used := cell{Text: "-", Numeric: true}
 		limit := cell{Text: "-", Numeric: true}
@@ -552,7 +559,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		var active, onboarded int
 		var total float64
 		for _, p := range ps {
-			t.Rows = append(t.Rows, []cell{txt(p.Product), num(p.Setups), {Text: fmt.Sprintf("%d/%d", p.ActiveUsers, p.Onboarded), Numeric: true},
+			t.Rows = append(t.Rows, []cell{key(p.Product), num(p.Setups), {Text: fmt.Sprintf("%d/%d", p.ActiveUsers, p.Onboarded), Numeric: true},
 				money(p.TrackedUSD), bar(p.TrackedUSD, top)})
 			res.CSVRows = append(res.CSVRows, []string{p.Product, fmt.Sprint(p.Setups), fmt.Sprint(p.ActiveUsers), fmt.Sprint(p.Onboarded), usd(p.TrackedUSD)})
 			active, onboarded, total = active+p.ActiveUsers, onboarded+p.Onboarded, total+p.TrackedUSD
@@ -578,7 +585,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 			if total > 0 {
 				share = x.TrackedUSD / total * 100
 			}
-			t.Rows = append(t.Rows, []cell{txt(x.Key), num(x.Setups), num(x.ActiveUsers), money(x.TrackedUSD), {Text: fmt.Sprintf("%.1f%%", share), Numeric: true}, bar(x.TrackedUSD, top)})
+			t.Rows = append(t.Rows, []cell{key(x.Key), num(x.Setups), num(x.ActiveUsers), money(x.TrackedUSD), {Text: fmt.Sprintf("%.1f%%", share), Numeric: true}, bar(x.TrackedUSD, top)})
 			res.CSVRows = append(res.CSVRows, []string{x.Key, fmt.Sprint(x.Setups), fmt.Sprint(x.ActiveUsers), usd(x.TrackedUSD), fmt.Sprintf("%.1f", share)})
 		}
 		res.Tables = []table{t}
@@ -597,7 +604,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		res.CSVHeader = []string{"DATE", "ACTIVE", "SPEND (USD)", "PARTIAL"}
 		for _, d := range ds {
 			partial = partial || d.Partial
-			t.Rows = append(t.Rows, []cell{txt(d.Date), num(d.ActiveUsers), {Text: usd(d.TrackedUSD) + partialMark(d.Partial), Numeric: true}, bar(d.TrackedUSD, top)})
+			t.Rows = append(t.Rows, []cell{key(d.Date), num(d.ActiveUsers), {Text: cur(d.TrackedUSD) + partialMark(d.Partial), Numeric: true}, bar(d.TrackedUSD, top)})
 			res.CSVRows = append(res.CSVRows, []string{d.Date, fmt.Sprint(d.ActiveUsers), usd(d.TrackedUSD), yesNo(d.Partial)})
 		}
 		res.Tables = []table{t}
@@ -650,7 +657,7 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 		if m.Setups > 0 {
 			active = fmt.Sprintf("%d/%d", m.ActiveUsers, m.Onboarded)
 		}
-		t.Rows = append(t.Rows, []cell{txt(m.Month), num(m.Setups), {Text: active, Numeric: true}, {Text: usd(m.TrackedUSD) + partialMark(m.Partial), Numeric: true}, bar(m.TrackedUSD, top)})
+		t.Rows = append(t.Rows, []cell{key(m.Month), num(m.Setups), {Text: active, Numeric: true}, {Text: cur(m.TrackedUSD) + partialMark(m.Partial), Numeric: true}, bar(m.TrackedUSD, top)})
 		res.CSVRows = append(res.CSVRows, []string{m.Month, fmt.Sprint(m.Setups), fmt.Sprint(m.ActiveUsers), fmt.Sprint(m.Onboarded), usd(m.TrackedUSD), yesNo(m.Partial)})
 	}
 	res.Tables = []table{t}
@@ -674,7 +681,7 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		if g.Active != nil {
 			active, csvActive = fmt.Sprintf("%d/%d", *g.Active, g.Onboarded), fmt.Sprint(*g.Active)
 		}
-		t.Rows = append(t.Rows, []cell{txt(g.Group), num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
+		t.Rows = append(t.Rows, []cell{key(g.Group), num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
 		res.CSVRows = append(res.CSVRows, []string{g.Group, fmt.Sprint(len(g.Members)), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
 	}
 	t.Empty = "No groups yet: bedrock-admin fleet group create makes one."

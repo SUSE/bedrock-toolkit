@@ -595,6 +595,10 @@ class FleetWeb:
             raise AssertionError(f"{self.page.url}: {r['bad']}")
         return r["kinds"]
 
+    def set_viewport_size(self, width, height):
+        """Resizes the window, to check a layout at another width."""
+        self.page.set_viewport_size({"width": int(width), "height": int(height)})
+
     def column_help(self, header, table="table"):
         """Focuses the info button in the header that starts with the given text and returns its
         tooltip's text, failing unless the tooltip shows in the window and describes the button."""
