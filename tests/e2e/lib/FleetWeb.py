@@ -511,6 +511,46 @@ class FleetWeb:
         self.page.wait_for_timeout(500)  # the charts animate for 250 ms
         return n
 
+    def filter_controls_should_line_up(self):
+        """Every visible filter control (input, select, checkbox row, button) has the same height and
+        bottom edge as the others in its row, within 1px. Returns the number of controls checked."""
+        boxes = self.page.evaluate("""() => [...document.querySelectorAll('form.filters > *')]
+          .filter(e => e.checkVisibility())
+          .map(e => { const c = e.matches('label:not(.check)') ? e.querySelector('input,select') : e;
+                      const r = c.getBoundingClientRect();
+                      return {name: (e.textContent || c.name || '').trim().split('\\n')[0].slice(0, 20),
+                              top: r.top, bottom: r.bottom, height: r.height}; })""")
+        if not boxes:
+            raise AssertionError("no filter controls on " + self.page.url)
+        rows = {}
+        for b in boxes:  # controls that wrapped onto another line form their own row
+            rows.setdefault(round(b["bottom"] / 8), []).append(b)
+        bad = []
+        for row in rows.values():
+            h, bottom = row[0]["height"], row[0]["bottom"]
+            bad += [b for b in row if abs(b["height"] - h) > 1 or abs(b["bottom"] - bottom) > 1]
+        if bad:
+            raise AssertionError(f"misaligned filter controls on {self.page.url}: {boxes}")
+        return len(boxes)
+
+    def buttons_should_be_readable(self, minimum=4.5):
+        """Every visible button and button-styled link has a text/background contrast ratio of at
+        least `minimum` (WCAG AA). The background is the first opaque one up the tree."""
+        found = self.page.evaluate("""() => {
+          const rgb = s => (s.match(/[\\d.]+/g) || []).map(Number);
+          const lum = ([r, g, b]) => [r, g, b].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+                                              .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const bg = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor);
+                              if (c.length === 3 || c[3] > 0) return c.slice(0, 3); } return [255, 255, 255]; };
+          return [...document.querySelectorAll('button, .btn')].filter(e => e.checkVisibility() && e.textContent.trim())
+            .map(e => { const a = lum(rgb(getComputedStyle(e).color)), b = lum(bg(e));
+                        return {text: e.textContent.trim().slice(0, 20), ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)}; });
+        }""")
+        bad = [f"{b['text']!r} {b['ratio']:.2f}" for b in found if b["ratio"] < float(minimum)]
+        if bad:
+            raise AssertionError(f"buttons below {minimum}:1 contrast on {self.page.url}: {', '.join(bad)}")
+        return len(found)
+
     def pop_browser_errors(self):
         """Returns the browser errors so far and forgets them."""
         errs, self.errors = self.errors, []

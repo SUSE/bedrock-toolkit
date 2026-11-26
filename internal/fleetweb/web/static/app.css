@@ -5,21 +5,21 @@
   --bad:#dc2626;--bad-soft:#fef3f2;--bad-ink:#b42318;--good:#059669;--warn-soft:#fffaeb;--warn-ink:#b54708;
   --track:#eef2f6;--side:#0c1b16;--side-ink:#cfe3da;--side-on:#1c3a30;--side-muted:#8fb3a4;
   --c0:#0b6e4f;--c1:#30ba78;--c2:#2563eb;--c3:#7c3aed;--c4:#d97706;--c5:#0891b2;--c6:#db2777;--c7:#98a2b3;
-  --shadow:0 1px 2px #1018280d;--radius:12px;color-scheme:light}
+  --on-brand:#fff;--ctl:32px;--shadow:0 1px 2px #1018280d;--radius:12px;color-scheme:light}
 :root[data-theme=dark]{
   --bg:#0b1210;--panel:#121b18;--panel2:#16211d;--line:#24322d;--line2:#1b2723;--text:#e6ede9;--muted:#98a9a1;--faint:#6b7d75;
   --brand:#3fcf8e;--brand2:#30ba78;--brand-soft:#123526;--brand-ink:#7ee2b0;--accent:#6ea0ff;
   --bad:#f87171;--bad-soft:#3a1715;--bad-ink:#fca5a5;--good:#34d399;--warn-soft:#3a2a0f;--warn-ink:#fbbf24;
   --track:#1f2c27;--side:#07100d;--side-on:#173329;
   --c0:#3fcf8e;--c1:#86efac;--c2:#6ea0ff;--c3:#a78bfa;--c4:#fbbf24;--c5:#22d3ee;--c6:#f472b6;--c7:#6b7d75;
-  --shadow:none;color-scheme:dark}
+  --on-brand:#06140e;--shadow:none;color-scheme:dark}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#0b1210;--panel:#121b18;--panel2:#16211d;--line:#24322d;--line2:#1b2723;--text:#e6ede9;--muted:#98a9a1;--faint:#6b7d75;
   --brand:#3fcf8e;--brand2:#30ba78;--brand-soft:#123526;--brand-ink:#7ee2b0;--accent:#6ea0ff;
   --bad:#f87171;--bad-soft:#3a1715;--bad-ink:#fca5a5;--good:#34d399;--warn-soft:#3a2a0f;--warn-ink:#fbbf24;
   --track:#1f2c27;--side:#07100d;--side-on:#173329;
   --c0:#3fcf8e;--c1:#86efac;--c2:#6ea0ff;--c3:#a78bfa;--c4:#fbbf24;--c5:#22d3ee;--c6:#f472b6;--c7:#6b7d75;
-  --shadow:none;color-scheme:dark}}
+  --on-brand:#06140e;--shadow:none;color-scheme:dark}}
 
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -57,14 +57,16 @@ h1{font-size:22px;margin:0;letter-spacing:-.01em;display:flex;align-items:center
 h2{font-size:15px;margin:22px 0 10px}
 .sub{color:var(--muted);margin-top:2px}
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:0}
-.filters label{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--muted);font-weight:500}
-.filters label.check{flex-direction:row;align-items:center;gap:6px;align-self:flex-end;padding-bottom:8px;font-size:12px;color:var(--text)}
-select,input[type=text],input[type=search],input[type=month],input[type=number],input:not([type]){font:inherit;font-size:13px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:32px}
+/* Every filter control shares one height (--ctl) and sits on the row's bottom edge. */
+.filters label{display:flex;flex-direction:column;gap:4px;font-size:11px;line-height:14px;color:var(--muted);font-weight:500}
+.filters label.check{flex-direction:row;align-items:center;gap:6px;height:var(--ctl);font-size:12px;color:var(--text)}
+.filters label.check input{margin:0}
+select,input[type=text],input[type=search],input[type=month],input[type=number],input:not([type]){font:inherit;font-size:13px;line-height:normal;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:0 10px;height:var(--ctl);margin:0}
 select{padding-right:28px}
-.btn{display:inline-flex;align-items:center;gap:6px;background:var(--brand);color:#fff;border:0;border-radius:8px;padding:0 12px;min-height:32px;font:600 13px/1 inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
-:root[data-theme=dark] .btn{color:#06140e}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--brand);color:var(--on-brand);border:1px solid transparent;border-radius:8px;padding:0 12px;height:var(--ctl);margin:0;font-family:inherit;font-size:13px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
 .btn:hover{text-decoration:none;filter:brightness(1.08)}
-.btn.ghost{background:var(--panel);color:var(--text);border:1px solid var(--line);font-weight:500}
+.btn.ghost{background:var(--panel);color:var(--text);border-color:var(--line);font-weight:500}
+.btn.ghost:hover{border-color:var(--muted);filter:none}
 .js .apply{display:none}
 
 /* Cards */

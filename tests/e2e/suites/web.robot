@@ -166,6 +166,21 @@ The Theme Toggle Remembers Dark
     Charts Should Render
     Take Screenshot    dashboard-dark
 
+Filter Controls Line Up And Buttons Are Readable In Both Themes
+    Sign In As    global
+    @{pages}=    Create List    /    /setups?all=1    /setups/111122223333/dev    /users    /products
+    ...    /days    /months    /regions    /models    /groups    /access    /audit
+    FOR    ${theme}    IN    light    dark
+        FOR    ${path}    IN    @{pages}
+            Go To    ${path}
+            Run JavaScript    document.documentElement.setAttribute('data-theme', '${theme}')
+            ${forms}=    Count Elements    form.filters
+            IF    ${forms}    Filter Controls Should Line Up
+            Buttons Should Be Readable    4.5
+        END
+    END
+    No Browser Errors
+
 A Group Admin Sees Only Their Group
     Sign In As    group
     ${scope}=    Get Text    .pill.scope
