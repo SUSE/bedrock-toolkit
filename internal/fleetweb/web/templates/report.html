@@ -8,7 +8,7 @@
 {{if or (eq .View "user") (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}{{template "picker" .Pickers.Product}}{{end}}
 {{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}<label>Month<select name="month">{{range .MonthOptions}}<option value="{{.}}"{{if eq . $.Q.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>{{end}}
 {{if eq .View "month"}}<label>Months<select name="months">{{range .MonthCounts}}<option value="{{.}}"{{if eq . $.Q.Months}} selected{{end}}>Last {{.}}</option>{{end}}</select></label>{{end}}
-{{if eq .View "setup"}}<label class="check"><input type="checkbox" name="all" value="1"{{if .Q.All}} checked{{end}}> All setups</label>{{end}}
+{{if eq .View "setup"}}<label class="check" title="Include setups uninstalled or moved to another account before this month"><input type="checkbox" name="all" value="1" aria-labelledby="all-label" aria-describedby="all-hint"{{if .Q.All}} checked{{end}}> <span id="all-label">Show removed setups</span><span id="all-hint" class="sr-only">Include setups uninstalled or moved to another account before this month</span></label>{{end}}
 {{if and .Q.Sort (not (and (eq .View "setup") (eq .Q.Sort "spend")))}}<input type="hidden" name="sort" value="{{.Q.Sort}}">{{end}}
 {{if .Q.Dir}}<input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
 <noscript><button class="btn ghost" type="submit">Show</button></noscript>

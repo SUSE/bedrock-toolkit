@@ -361,9 +361,10 @@ is a 404, the same as one that doesn't exist.
 
 Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
 months, sort). You pick filters from lists rather than type
-them: accounts (as `Name (ID)` when named), setup IDs, products and groups come from the setups
+them: accounts (as `Name (ID)` when named), setups, products and groups come from the setups
 you may see, so a group admin is offered only their groups' accounts and setups; months are the
-ones with data, newest first. The ID list follows the chosen account. A list longer than 50 is a
+ones with data, newest first. The **Setup** list (the `id` parameter) follows the chosen account,
+and every list's empty choice is **All**. A list longer than 50 is a
 text box that suggests the values as you type. A filter applies as soon as it changes (a text box
 when you leave it or press Enter); without JavaScript, a **Show** button applies them. The URL
 parameters are unchanged, so links and bookmarks with several accounts (`account=a,b`) still work.
@@ -371,7 +372,7 @@ The pages have no download button; `fleet report --format csv` is the main expor
 adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
 same filters and order, for the signed-in user.
 Only the tables' search boxes take free text. Like `fleet report`, `/setups` hides setups
-uninstalled or moved before this month (a note says how many); tick **All setups** (`all=1`, like
+uninstalled or moved before this month (a note says how many); tick **Show removed setups** (`all=1`, like
 `--all`) to show them, with a `moved to <account>/<id>` status for moved ones. Spend is the setup's
 tracked spend from its daily usage when that is fresh, else its budgets' spend, as in the CLI. A group admin's `group` filter offers only
 their own groups. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON

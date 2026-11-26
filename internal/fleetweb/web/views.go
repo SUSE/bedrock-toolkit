@@ -341,7 +341,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 
 // hiddenNote says how many removed setups the setups view left out.
 func hiddenNote(n int) string {
-	return fmt.Sprintf("%d uninstalled or moved setups from earlier months are hidden; tick All setups to show them.", n)
+	return fmt.Sprintf("%d uninstalled or moved setups from earlier months are hidden. Tick Show removed setups to include them.", n)
 }
 
 func byUser(reports []fleet.Report, q query) result {

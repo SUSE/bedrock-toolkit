@@ -24,7 +24,7 @@ type option struct {
 // picker is a filter whose values come from the data the signed-in admin may see.
 type picker struct {
 	Name, Label, Selected string
-	// All is the empty choice: "All accounts", or "Pick an account" where one is needed.
+	// All is the empty choice: "All", or "Pick an account" where one is needed.
 	All      string
 	Options  []option
 	Datalist bool
@@ -55,17 +55,17 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 			products[p] = true
 		}
 	}
-	account = picker{Name: "account", Label: "Account", All: "All accounts", Selected: strings.Join(q.Accounts, ",")}
+	account = picker{Name: "account", Label: "Account", All: "All", Selected: strings.Join(q.Accounts, ",")}
 	for _, a := range slices.Sorted(maps.Keys(accounts)) {
 		account.Options = append(account.Options, option{Value: a, Label: accountLabel(names, a)})
 	}
-	id = picker{Name: "id", Label: "ID", All: "All setups", Selected: strings.Join(q.IDs, ",")}
+	id = picker{Name: "id", Label: "Setup", All: "All", Selected: strings.Join(q.IDs, ",")}
 	for _, i := range slices.Sorted(maps.Keys(ids)) {
 		in := slices.Sorted(maps.Keys(ids[i]))
 		hide := len(q.Accounts) > 0 && !slices.ContainsFunc(in, func(a string) bool { return slices.Contains(q.Accounts, a) })
 		id.Options = append(id.Options, option{Value: i, Label: i, Accounts: strings.Join(in, " "), Hidden: hide && !slices.Contains(q.IDs, i)})
 	}
-	product = picker{Name: "product", Label: "Product", All: "All products", Selected: q.Product}
+	product = picker{Name: "product", Label: "Product", All: "All", Selected: q.Product}
 	for _, p := range slices.Sorted(maps.Keys(products)) {
 		product.Options = append(product.Options, option{Value: p, Label: p})
 	}

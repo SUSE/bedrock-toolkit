@@ -237,7 +237,7 @@ func TestSetupsHideRemoved(t *testing.T) {
 	_, body, _ := a.get(t, "/setups", c)
 	body = mainTable(body)
 	if strings.Contains(body, ">old<") || strings.Contains(body, ">gone<") || !strings.Contains(body, ">recent<") ||
-		!strings.Contains(body, "2 uninstalled or moved setups from earlier months are hidden") {
+		!strings.Contains(body, "2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups") {
 		t.Fatalf("hidden:\n%s", body)
 	}
 	_, body, _ = a.get(t, "/setups?all=1", c)

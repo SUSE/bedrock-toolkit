@@ -79,7 +79,7 @@ func TestUsersPickTheOnlyAccount(t *testing.T) {
 	if !strings.Contains(body, `<option value="">Pick an account</option>`) || strings.Contains(body, "@example.com") || strings.Contains(body, `placeholder="111122223333"`) {
 		t.Errorf("several accounts: pick one:\n%s", body)
 	}
-	if _, body, _ := a.get(t, "/products", signIn(t, "idp-admins")); !strings.Contains(body, `<option value="">All products</option>`) ||
+	if _, body, _ := a.get(t, "/products", signIn(t, "idp-admins")); !strings.Contains(body, `<option value="">All</option>`) ||
 		!strings.Contains(body, `<select name="month">`) {
 		t.Errorf("products page pickers:\n%s", body)
 	}

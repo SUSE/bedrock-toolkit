@@ -122,13 +122,16 @@ The Regions And Models Pages
     ${current}=    Get Attribute    aside nav a[aria-current="page"]    href
     Should Be Equal    ${current}    /models
 
-All Setups Shows The Removed Ones
+Show Removed Setups Shows The Removed Ones
+    [Documentation]    The checkbox has its own name, unlike the filters' "All" choices, and the note names it.
     Sign In As    global    /setups
     ${notes}=    Get Text    ul.notes
-    Should Contain    ${notes}    2 uninstalled or moved setups from earlier months are hidden
+    Should Contain    ${notes}    2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups
+    @{defaults}=    Get Texts    form.filters select option[value=""]
+    Lists Should Be Equal    ${defaults}    ${{['All', 'All', 'All']}}    group, account and setup
     ${table}=    Get Text    table#t0
     Should Not Contain    ${table}    euold
-    Click And Wait For Navigation    input[name="all"]
+    Click And Wait For Navigation    label:has-text("Show removed setups")
     ${path}=    Current Path
     Should Contain    ${path}    all=1
     ${table}=    Get Text    table#t0
