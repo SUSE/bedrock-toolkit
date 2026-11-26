@@ -253,6 +253,8 @@ type page struct {
 	// MonthOptions are the months with data, newest first; MonthCounts the months view's sizes.
 	MonthOptions []string
 	MonthCounts  []int
+	// StatusOptions are the users view's status choices: value and label.
+	StatusOptions [][2]string
 	// IdPLogout: Sign out ends the IdP session too.
 	IdPLogout bool
 }
@@ -276,6 +278,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	pg := s.page(p, v, q, now)
 	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product = pickers(v, q, s.AccountNames)
 	pg.MonthOptions, pg.MonthCounts = dataMonths(v, now.Format("2006-01"), q.Month), monthCounts(q.Months)
+	pg.StatusOptions = statusOptions(q.Status)
 	if err == nil {
 		pg.Result, err = build(v, q, now)
 	}

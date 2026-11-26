@@ -128,7 +128,7 @@ Show Removed Setups Shows The Removed Ones
     ${notes}=    Get Text    .notice.info
     Should Contain    ${notes}    2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups
     @{defaults}=    Get Texts    form.filters select option[value=""]
-    Lists Should Be Equal    ${defaults}    ${{['All', 'All', 'All']}}    group, account and setup
+    Lists Should Be Equal    ${defaults}    ${{['All', 'All', 'All', 'All']}}    group, account, setup and reporting
     ${table}=    Get Text    table#t0
     Should Not Contain    ${table}    euold
     Click And Wait For Navigation    label:has-text("Show removed setups")
@@ -368,6 +368,48 @@ Column Headers Sort The Tables
         Should Contain    ${id}    111122223333    a group admin's sorted table is still only their group
     END
     No Browser Errors Except Status Pages
+
+Dashboard Cards Link To Their Rows
+    [Documentation]    Each card opens the page and filter behind its number; a group admin stays in scope.
+    Sign In As    global
+    ${label}=    Get Attribute    .card.kpi >> nth=2 >> a.cardlink    aria-label
+    Should Be Equal    ${label}    View active users
+    Click And Wait For Navigation    .card.kpi >> nth=2
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /users?status=active
+    ${active}=    Count Elements    table#t0 tbody tr
+    Should Be True    ${active} > 20    active users of every account, with no account picked
+    Go To    /
+    Click And Wait For Navigation    .card.kpi >> nth=4
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /users?dir=desc&sort=limit-used&status=paused%2Cnear
+    @{emails}=    Table Column    Email
+    Should Contain    ${emails}    dev-user01@example.com    the paused user
+    @{used}=    Table Column    Limit used
+    Numbers Should Be Sorted    ${used}    desc
+    ${picked}=    Get Attribute    select[name="status"] option[selected]    value
+    Should Be Equal    ${picked}    paused,near
+    Go To    /
+    Click And Wait For Navigation    .card.kpi >> nth=3 >> a.sublink
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /setups?reporting=stale
+    ${rows}=    Count Elements    table#t0 tbody tr
+    Should Be Equal As Integers    ${rows}    1
+    Page Should Contain    apac
+    Go To    /
+    Click And Wait For Navigation    .card.kpi >> nth=1
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /setups?sort=forecast
+    Sign In As    group
+    Click And Wait For Navigation    .card.kpi >> nth=4
+    @{accounts}=    Table Column    Account
+    Should Not Be Empty    ${accounts}
+    FOR    ${acc}    IN    @{accounts}
+        Should Contain    ${acc}    111122223333
+    END
+    Go To    /
+    ${hint}=    Get Text    .card.kpi >> nth=4 >> .hint
+    Should Not Contain    ${hint}    eu-products    a group admin sees only their own groups
 
 A Group Admin Sees Only Their Group
     Sign In As    group

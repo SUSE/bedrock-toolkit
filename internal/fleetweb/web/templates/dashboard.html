@@ -1,4 +1,5 @@
-{{define "dashboard.html"}}{{template "head" .}}{{$d := .Dash}}{{$s := $d.Summary}}{{$cmp := $d.Query.CompareTo}}
+{{define "cardlbl"}}{{$href := index . 1}}{{if $href}}<a class="cardlink" href="{{$href}}" aria-label="{{index . 2}}">{{index . 0}}</a>{{else}}{{index . 0}}{{end}}{{end}}
+{{define "dashboard.html"}}{{template "head" .}}{{$d := .Dash}}{{$s := $d.Summary}}{{$cmp := $d.Query.CompareTo}}{{$l := $d.Links}}
 <div class="titlebar">
 <div><h1>Fleet overview</h1><div class="sub">{{long $d.Query.Month}}{{if $d.AsOf}} · data as of {{$d.AsOf}} (billing lags up to a day){{end}}</div></div>
 <form class="filters" method="get" action="/" data-autosubmit>
@@ -14,19 +15,19 @@
 {{template "notices" .}}
 
 <div class="grid k5">
-<div class="card kpi"><div class="lbl">Spend to date</div><div class="val">${{dollars $s.SpendUSD}}</div>
+<div class="card kpi"><div class="lbl">{{template "cardlbl" (list "Spend to date" $l.Spend $l.SpendLabel)}}</div><div class="val">${{dollars $s.SpendUSD}}</div>
 {{with change $s.ChangePercent true}}<div class="delta {{.Class}}">{{.Text}} vs {{if eq $d.Query.Month (index $d.MonthOptions 0)}}same day {{end}}{{short $cmp}}</div>{{else}}<div class="delta flat">{{if $cmp}}no spend in {{short $cmp}}{{else}}no comparison{{end}}</div>{{end}}</div>
-<div class="card kpi"><div class="lbl">End-of-month forecast</div>
+<div class="card kpi"><div class="lbl">{{template "cardlbl" (list "End-of-month forecast" $l.Forecast "View setups by forecast")}}</div>
 {{if $s.ForecastUSD}}<div class="val">${{dollars (deref $s.ForecastUSD)}}</div>
 {{with change (vs (deref $s.ForecastUSD) $s.CompareUSD) true}}<div class="delta {{.Class}}">{{.Text}} vs {{short $cmp}} total (${{dollars (deref $s.CompareUSD)}})</div>{{end}}
 <svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" $s.ElapsedPercent}}" height="6"/></svg><div class="hint">{{pct $s.ElapsedPercent}} of month elapsed</div>
 {{else}}<div class="val">—</div><div class="hint">{{if eq $d.Query.Month (index $d.MonthOptions 0)}}Needs a complete day of usage.{{else}}Past month: see spend.{{end}}</div>{{end}}</div>
-<div class="card kpi"><div class="lbl">Active users</div><div class="val">{{$s.ActiveUsers}}</div>
+<div class="card kpi"><div class="lbl">{{template "cardlbl" (list "Active users" $l.Active "View active users")}}</div><div class="val">{{$s.ActiveUsers}}</div>
 {{with diff $s.ActiveUsers $s.CompareActiveUsers}}<div class="delta {{.Class}}">{{.Text}} vs {{short $cmp}}</div>{{end}}<div class="hint">of {{$s.Onboarded}} onboarded</div></div>
-<div class="card kpi"><div class="lbl">Setups reporting</div><div class="val">{{add $s.Setups (mul -1 $s.Stale)}} <small>/ {{$s.Setups}}</small></div>
-{{if $s.Stale}}<div class="delta warn">{{$s.Stale}} stale &gt; 24 h</div>{{else}}<div class="delta good">all reporting</div>{{end}}<div class="hint">{{$s.Accounts}} accounts · {{$s.Regions}} regions called from</div></div>
-<div class="card kpi"><div class="lbl">Users near limit</div><div class="val">{{$s.NearLimit}}</div>
-{{if $s.Paused}}<div class="delta bad">{{$s.Paused}} paused</div>{{else}}<div class="delta flat">none paused</div>{{end}}<div class="hint">≥ 80% of their monthly limit</div></div>
+<div class="card kpi"><div class="lbl">{{template "cardlbl" (list "Setups reporting" $l.Reporting "View setups, stale first")}}</div><div class="val">{{add $s.Setups (mul -1 $s.Stale)}} <small>/ {{$s.Setups}}</small></div>
+{{if $s.Stale}}<div class="delta warn">{{if $l.Stale}}<a class="sublink" href="{{$l.Stale}}">{{$s.Stale}} stale &gt; 24 h</a>{{else}}{{$s.Stale}} stale &gt; 24 h{{end}}</div>{{else}}<div class="delta good">all reporting</div>{{end}}<div class="hint">{{$s.Accounts}} accounts · {{$s.Regions}} regions called from</div></div>
+<div class="card kpi"><div class="lbl">{{template "cardlbl" (list "Users near limit" $l.Near "View users paused or near their limit")}}{{template "tip" (list "help-near" "Users who spent at least 80% of their own monthly limit: each user's limit is their own, so the threshold differs per user." "Users near limit")}}</div><div class="val">{{$s.NearLimit}}</div>
+{{if $s.Paused}}<div class="delta bad">{{$s.Paused}} paused</div>{{else}}<div class="delta flat">none paused</div>{{end}}<div class="hint">{{if $d.NearBy}}{{range $i, $n := $d.NearBy}}{{if $i}} · {{end}}{{$n.Name}} {{$n.N}}{{end}}{{if $d.NearByMore}} · +{{$d.NearByMore}} more{{end}}{{else}}≥ 80% of their own limit{{end}}</div></div>
 </div>
 
 <script type="application/json" id="dash-data">{{json $d.Charts}}</script>

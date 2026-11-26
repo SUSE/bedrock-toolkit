@@ -178,6 +178,7 @@ func (s *Server) funcs() template.FuncMap {
 		"pct":       func(v float64) string { return fmt.Sprintf("%.0f%%", v) },
 		"pct1":      func(v float64) string { return fmt.Sprintf("%.1f%%", v) },
 		"joinComma": func(s []string) string { return strings.Join(s, ", ") },
+		"join":      func(s []string) string { return strings.Join(s, ",") },
 		"noProduct": func(p string) string {
 			return strings.TrimSpace(map[bool]string{true: fleet.NoProduct, false: p}[p == ""])
 		},

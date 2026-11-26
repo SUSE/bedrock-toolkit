@@ -271,12 +271,109 @@ type dashboard struct {
 	Notices   []notice   `json:"notices,omitempty"`
 	// SpendHelp explains the setups table's Spend column, with the filters that apply.
 	SpendHelp string `json:"-"`
+	// Links are the pages behind the cards, by card; a card without one is not a link.
+	Links cardLinks `json:"-"`
+	// NearBy splits the users near their limit by group (by setup when no setup is in a group),
+	// most first: the first nearByShown, then how many more.
+	NearBy     []nearCount `json:"near_limit_by,omitempty"`
+	NearByMore int         `json:"near_limit_by_more,omitempty"`
 
 	// Options of the filters.
 	MonthOptions   []string `json:"-"`
 	ProductOptions []string `json:"-"`
 	RegionOptions  []string `json:"-"`
 	GroupOptions   []string `json:"-"`
+}
+
+// cardLinks are the pages and filters behind the dashboard's cards.
+type cardLinks struct {
+	Spend, Forecast, Active, Reporting, Stale, Near string
+	// SpendLabel names where the spend card goes, for screen readers.
+	SpendLabel string
+}
+
+// linksOf links each card to the page that lists what it counts, keeping the filters that page
+// has. The users and setups pages show the setups' current state, so only the current month's
+// cards link there; a past month's spend links to its days.
+func linksOf(q dashQuery, cur string) cardLinks {
+	with := func(path string, kv ...string) string {
+		v := url.Values{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			if kv[i+1] != "" {
+				v.Set(kv[i], kv[i+1])
+			}
+		}
+		if len(v) == 0 {
+			return path
+		}
+		return path + "?" + v.Encode()
+	}
+	if q.Month != cur {
+		return cardLinks{Spend: with("/days", "month", q.Month, "group", q.Group, "product", q.Product),
+			SpendLabel: "View the month's spend by day"}
+	}
+	return cardLinks{
+		Spend:      with("/setups", "group", q.Group, "sort", "spend"),
+		SpendLabel: "View setups by spend",
+		Forecast:   with("/setups", "group", q.Group, "sort", "forecast"),
+		Active:     with("/users", "status", "active", "group", q.Group, "product", q.Product),
+		Reporting:  with("/setups", "group", q.Group, "sort", "reported", "dir", "asc"),
+		Stale:      with("/setups", "group", q.Group, "reporting", "stale"),
+		Near:       with("/users", "status", "paused,near", "group", q.Group, "product", q.Product, "sort", "limit-used", "dir", "desc"),
+	}
+}
+
+// nearByShown is how many groups (or setups) the near-limit card names.
+const nearByShown = 3
+
+// nearCount is how many users near their limit a group or setup has.
+type nearCount struct {
+	Name string `json:"name"`
+	N    int    `json:"near_limit"`
+}
+
+// nearBreakdown counts the installed setups' users near their limit (of product, if set) by
+// group, or by setup when none of the setups is in a group; setups in no group count as "no
+// group". A setup in two groups counts in each. Most first, then by name.
+func nearBreakdown(reports []fleet.Report, groups []fleet.Group, product string) ([]nearCount, int) {
+	count := map[string]int{}
+	grouped := slices.ContainsFunc(reports, func(r fleet.Report) bool { return len(groupsOf(groups, r.Account, r.ID)) > 0 })
+	for _, r := range reports {
+		if r.Status != fleet.StatusActive {
+			continue
+		}
+		n := r.Users.NearLimit
+		if product != "" {
+			n = 0
+			for _, p := range fleet.ReportProducts(r) {
+				if p.Product == product {
+					n = p.Users.NearLimit
+				}
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		names := []string{r.ID}
+		if grouped {
+			names = groupsOf(groups, r.Account, r.ID)
+			if len(names) == 0 {
+				names = []string{"no group"}
+			}
+		}
+		for _, g := range names {
+			count[g] += n
+		}
+	}
+	out := []nearCount{}
+	for name, n := range count {
+		out = append(out, nearCount{name, n})
+	}
+	slices.SortFunc(out, func(a, b nearCount) int { return cmp.Or(cmp.Compare(b.N, a.N), strings.Compare(a.Name, b.Name)) })
+	if len(out) > nearByShown {
+		return out[:nearByShown], len(out) - nearByShown
+	}
+	return out, 0
 }
 
 // groupsOf names the groups of groups that have the setup.
@@ -326,6 +423,8 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	d.MonthOptions = monthOptions(cm)
 
 	d.Summary = fleet.SummarizeFleet(reports, cur, prev, q.Month, compare, pick, now)
+	d.Links = linksOf(q, cm)
+	d.NearBy, d.NearByMore = nearBreakdown(reports, groups, q.Product)
 	if t, err := time.Parse(time.RFC3339, fleet.UsageAsOf(cur)); err == nil {
 		d.AsOf = t.UTC().Format("2 Jan 15:04 UTC")
 	}

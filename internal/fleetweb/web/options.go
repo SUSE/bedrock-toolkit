@@ -69,7 +69,7 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 	for _, p := range slices.Sorted(maps.Keys(products)) {
 		product.Options = append(product.Options, option{Value: p, Label: p})
 	}
-	if q.By == "user" {
+	if q.By == "user" && len(q.Status) == 0 {
 		account.All = "Pick an account"
 	}
 	for _, p := range []*picker{&account, &id, &product} {

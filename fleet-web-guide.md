@@ -321,7 +321,15 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
 
 - Cards: spend so far against the same day of the compare month, the end-of-month forecast against
   the compare month's total, active users, setups reporting (and stale ones), and users near their
-  limit or paused.
+  limit or paused. "Near" is at least 80% of each user's own limit, so the threshold differs per
+  user; the card splits the count by group (the first three, then "+N more"), or by setup when no
+  setup is in a group.
+
+  Each card opens the page behind its number, keeping the group and product filters: spend and
+  forecast open `/setups` sorted by them, active users `/users?status=active`, setups reporting
+  `/setups` oldest report first (its "N stale" line `/setups?reporting=stale`), and users near
+  their limit `/users?status=paused,near` by share of the limit used, highest first. Those pages
+  show the setups now, so for an earlier month only the spend card links, to that month's days.
 - **Spend, month over month**: the month's spend by day of month, cumulative or daily, with the
   forecast dashed to the month's end and a line for each compare month (up to 12; the first is the
   one the cards and breakdowns compare with, the previous month by default, `compare=none` for
@@ -347,9 +355,9 @@ is a 404, the same as one that doesn't exist.
 | Page | Shows | Like |
 | --- | --- | --- |
 | `/` | The dashboard | `fleet report` (the summary) |
-| `/setups` | Each setup's latest report, with forecast and change | `fleet report --compare` |
+| `/setups` | Each setup's latest report, with forecast and change; Reporting picks the stale ones (no report for 24 hours) | `fleet report --compare` |
 | `/setups/<account>/<id>` | One setup | `fleet show <account>/<id>` |
-| `/users` | An account's users (pick the account) | `fleet report --by user --account ...` |
+| `/users` | An account's users (pick the account), or, with a status (active this month, paused, near limit, not set up), those users of every account you see, with their spend, limit and share used | `fleet report --by user --account ...` |
 | `/regions` | Spend by the region users call from | `fleet report --by region` |
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |

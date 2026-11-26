@@ -36,6 +36,11 @@ type query struct {
 	Dir string
 	// All shows the uninstalled and moved setups that the setups view hides, as --all does.
 	All bool
+	// Status keeps the users view's users with any of these statuses (userStatuses); with one, the
+	// view lists the users of every account in scope rather than one account's.
+	Status []string
+	// Reporting is "stale" to keep only the setups that stopped reporting.
+	Reporting string
 	// names are the configured account names (not a filter).
 	names map[string]string
 }
@@ -103,7 +108,51 @@ func parseQuery(q url.Values, now time.Time) (query, error) {
 			return r, err
 		}
 	}
+	r.Status, r.Reporting = list(q, "status"), q.Get("reporting")
+	for _, s := range r.Status {
+		if !slices.Contains(userStatuses, s) {
+			return r, fmt.Errorf("status: one or more of %s", strings.Join(userStatuses, ", "))
+		}
+	}
+	if r.Reporting != "" && r.Reporting != "stale" {
+		return r, errors.New("reporting: stale, or nothing for every setup")
+	}
 	return r, nil
+}
+
+// userStatuses are the users view's status filters: spent this month, paused, near their limit
+// (fleet.NearLimitPercent of their own limit) and not set up.
+var userStatuses = []string{"active", "paused", "near", "notsetup"}
+
+// statusOptions are the users view's status choices; a combination from the URL that isn't one
+// stays, so the select sends it back.
+func statusOptions(picked []string) [][2]string {
+	out := [][2]string{{"", "All"}, {"active", "Active this month"}, {"paused", "Paused"},
+		{"near", fmt.Sprintf("Near limit (≥ %d%%)", fleet.NearLimitPercent)}, {"paused,near", "Paused or near limit"}, {"notsetup", "Not set up"}}
+	if p := strings.Join(picked, ","); !slices.ContainsFunc(out, func(o [2]string) bool { return o[0] == p }) {
+		out = append(out, [2]string{p, p})
+	}
+	return out
+}
+
+// userIs reports whether p has status s of userStatuses. Active is from the user's budget spend in
+// the report, so it can differ by a cent's rounding from the dashboard's count from daily usage.
+func userIs(p fleet.Person, s string) bool {
+	switch s {
+	case "active":
+		return p.SpendUSD >= 0.01
+	case "paused":
+		return p.Paused
+	case "near":
+		return nearLimit(p)
+	case "notsetup":
+		return !p.SetUp
+	}
+	return false
+}
+
+func nearLimit(p fleet.Person) bool {
+	return p.LimitUSD > 0 && p.SpendUSD >= p.LimitUSD*fleet.NearLimitPercent/100
 }
 
 // values is the query as URL values, for links and the CSV export.
@@ -132,6 +181,10 @@ func (q query) values() url.Values {
 	if q.All && q.By == "setup" {
 		v.Set("all", "1")
 	}
+	if len(q.Status) > 0 {
+		v.Set("status", strings.Join(q.Status, ","))
+	}
+	set("reporting", q.Reporting, "")
 	return v
 }
 
@@ -263,8 +316,8 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 	cur := now.UTC().Format("2006-01")
 	switch q.By {
 	case "user":
-		if len(q.Accounts) == 0 {
-			return result{Title: "Users", Notices: []notice{info("Pick an account to list its users: like fleet report --by user, the page lists one account's users at a time.")}}, nil
+		if len(q.Accounts) == 0 && len(q.Status) == 0 {
+			return result{Title: "Users", Notices: []notice{info("Pick an account to list its users, or a status to list such users of every account: like fleet report --by user, the page lists one account's users at a time.")}}, nil
 		}
 		return byUser(reports, q), nil
 	case "product", "day", "region", "model":
@@ -292,6 +345,9 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 	hidden := 0
 	if !q.All {
 		reports, hidden = fleet.HideRemoved(reports, month)
+	}
+	if q.Reporting == "stale" {
+		reports = slices.DeleteFunc(slices.Clone(reports), func(r fleet.Report) bool { return !fleet.Stale(r, now) })
 	}
 	stats := map[string]fleet.SetupStats{}
 	for _, r := range reports {
@@ -350,9 +406,13 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		res.Notices = append(res.Notices, hiddenNote(hidden))
 	}
 	if len(reports) == 0 {
-		res.Tables[0].Empty = "No setups report to the fleet yet: run bedrock-admin fleet join in a setup's account."
-		if hidden > 0 {
+		switch {
+		case q.Reporting == "stale":
+			res.Tables[0].Empty = "No stale setups: every setup reported in the last 24 hours."
+		case hidden > 0:
 			res.Tables[0].Empty = "No installed setups."
+		default:
+			res.Tables[0].Empty = "No setups report to the fleet yet: run bedrock-admin fleet join in a setup's account."
 		}
 		return res
 	}
@@ -374,28 +434,50 @@ func hiddenNote(n int) notice {
 func byUser(reports []fleet.Report, q query) result {
 	out := fleet.ListUsers(reports, q.Product, nil)
 	res := result{Title: "Users", CSVHeader: []string{"ACCOUNT", "ID", "EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}}
-	t := table{Header: []string{"Account", "ID", "Email", "Product", "Kind", "Set up", "Paused"}}
+	t := table{Header: []string{"Account", "ID", "Email", "Product", "Kind", "Set up", "Paused", "Spend (USD)", "Limit (USD)", "Limit used"}}
 	if len(q.names) > 0 {
 		res.CSVHeader = append([]string{"NAME"}, res.CSVHeader...)
 		t.Header = append([]string{"Name"}, t.Header...)
 	}
 	for _, u := range out.Users {
+		if len(q.Status) > 0 && !slices.ContainsFunc(q.Status, func(s string) bool { return userIs(u.Person, s) }) {
+			continue
+		}
 		product := cmp.Or(u.Product, fleet.NoProduct)
 		row := []string{u.Account, u.ID, u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused)}
 		if len(q.names) > 0 {
 			row = append([]string{q.names[u.Account]}, row...)
 		}
-		cells := make([]cell, len(row))
+		cells := make([]cell, len(row), len(row)+3)
 		for i, s := range row {
 			cells[i] = txt(s)
 		}
-		t.Rows = append(t.Rows, cells)
+		used := cell{Text: "-", Numeric: true}
+		limit := cell{Text: "-", Numeric: true}
+		if u.LimitUSD > 0 {
+			p := u.SpendUSD / u.LimitUSD * 100
+			used, limit = cell{Text: fmt.Sprintf("%.0f%%", p), Numeric: true, SortNum: &p}, money(u.LimitUSD)
+			switch {
+			case u.Paused:
+				used.Class = "bad"
+			case nearLimit(u.Person):
+				used.Class = "warn"
+			}
+		}
+		t.Rows = append(t.Rows, append(cells, money(u.SpendUSD), limit, used))
 		res.CSVRows = append(res.CSVRows, row)
 	}
 	t.Empty = "No users."
+	if len(q.Status) > 0 {
+		t.Empty = "No users with this status."
+	}
+	res.Help = map[string]string{
+		"Spend (USD)": "This month's spend against the user's budget, from the setup's last report.",
+		"Limit used":  fmt.Sprintf("Spend as a share of the user's own monthly limit; near the limit from %d%%.", fleet.NearLimitPercent),
+	}
 	res.Tables = []table{t}
-	if len(out.Users) > 0 {
-		res.Summary = fmt.Sprintf("%d users.", len(out.Users))
+	if n := len(t.Rows); n > 0 {
+		res.Summary = fmt.Sprintf("%d users.", n)
 	}
 	for _, n := range out.NotListed {
 		res.Notices = append(res.Notices, warn(n+"."))
