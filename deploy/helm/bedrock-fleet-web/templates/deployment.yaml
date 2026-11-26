@@ -3,20 +3,20 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "bedrock-fleet.fullname" . }}
-  labels: {{- include "bedrock-fleet.labels" . | nindent 4 }}
+  name: {{ include "bedrock-fleet-web.fullname" . }}
+  labels: {{- include "bedrock-fleet-web.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:
-    matchLabels: {{- include "bedrock-fleet.selector" . | nindent 6 }}
+    matchLabels: {{- include "bedrock-fleet-web.selector" . | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "bedrock-fleet.selector" . | nindent 8 }}
+      labels: {{- include "bedrock-fleet-web.selector" . | nindent 8 }}
     spec:
-      serviceAccountName: {{ include "bedrock-fleet.serviceAccount" . }}
+      serviceAccountName: {{ include "bedrock-fleet-web.serviceAccount" . }}
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
-        - name: bedrock-fleet
+        - name: bedrock-fleet-web
           image: "{{ required "image.repository is required" .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: [serve]
@@ -60,15 +60,15 @@ spec:
             - {name: BEDROCK_FLEET_ACCOUNT_NAMES, value: {{ join "," $names | quote }}}
             {{- end }}
             - name: BEDROCK_FLEET_DATABASE_URL
-              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet.secret" . }}, key: database-url}}
+              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet-web.secret" . }}, key: database-url}}
             - name: BEDROCK_FLEET_SESSION_SECRET
-              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet.secret" . }}, key: session-secret}}
+              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet-web.secret" . }}, key: session-secret}}
             - name: BEDROCK_FLEET_OIDC_CLIENT_SECRET
-              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet.secret" . }}, key: oidc-client-secret, optional: true}}
+              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet-web.secret" . }}, key: oidc-client-secret, optional: true}}
             {{- if $wi.roleArn }}
             - {name: AWS_ROLE_ARN, value: {{ $wi.roleArn | quote }}}
-            - {name: AWS_WEB_IDENTITY_TOKEN_FILE, value: /var/run/secrets/bedrock-fleet/aws/token}
-            - {name: AWS_ROLE_SESSION_NAME, value: bedrock-fleet}
+            - {name: AWS_WEB_IDENTITY_TOKEN_FILE, value: /var/run/secrets/bedrock-fleet-web/aws/token}
+            - {name: AWS_ROLE_SESSION_NAME, value: bedrock-fleet-web}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -76,7 +76,7 @@ spec:
           {{- if or $wi.roleArn .Values.extraVolumeMounts }}
           volumeMounts:
             {{- if $wi.roleArn }}
-            - {name: aws-token, mountPath: /var/run/secrets/bedrock-fleet/aws, readOnly: true}
+            - {name: aws-token, mountPath: /var/run/secrets/bedrock-fleet-web/aws, readOnly: true}
             {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}

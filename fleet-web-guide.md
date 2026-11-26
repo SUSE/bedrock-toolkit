@@ -1,6 +1,6 @@
 # Fleet web app guide
 
-`bedrock-fleet` serves a dashboard of the fleet and the views of `bedrock-admin fleet report` on
+`bedrock-fleet-web` serves a dashboard of the fleet and the views of `bedrock-admin fleet report` on
 the web, for people who shouldn't need AWS credentials to read them. Admins sign in with your identity provider (OIDC), and
 each sees what the CLI would show them:
 
@@ -50,7 +50,7 @@ fleet account`.
   the policy:
 
   ```text
-  $ bedrock-fleet policy --bucket bedrock-reports-111122223333 --region us-west-2 --account 111122223333
+  $ bedrock-fleet-web policy --bucket bedrock-reports-111122223333 --region us-west-2 --account 111122223333
   ```
 
   It allows `s3:ListBucket` and `s3:GetObject` on the bucket, and `sqs:ReceiveMessage`,
@@ -84,7 +84,7 @@ and optionally to sign in to RDS), it needs only the database and your identity 
 ### The image
 
 Each release is published on GitHub's registry as
-`ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3` (also `:v1.2` and `:latest`), and every commit
+`ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3` (also `:v1.2` and `:latest`), and every commit
 to `main` as `:main` and `:sha-<commit>`. It is public, so ECS and Kubernetes pull it without
 registry credentials. The image is distroless, without a shell, and runs as uid 65532. It carries
 build provenance and an SBOM.
@@ -93,14 +93,14 @@ Pin it by digest, so a moved tag never changes what runs. The digest is on the r
 page, or:
 
 ```text
-$ docker buildx imagetools inspect ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3 --format '{{.Manifest.Digest}}'
+$ docker buildx imagetools inspect ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3 --format '{{.Manifest.Digest}}'
 sha256:<digest>
 ```
 
-Then use `ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest>`. Where the app runs
+Then use `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest>`. Where the app runs
 needs egress to `ghcr.io`; on AWS, see [ECS Express Mode](#on-aws-ecs-express-mode). Any registry
 the platform can pull from works too, if you copy the image there. To build it yourself:
-`make image` (the tag `bedrock-fleet`).
+`make image` (the tag `bedrock-fleet-web`).
 
 ### On your machine, to try it
 
@@ -117,7 +117,7 @@ BEDROCK_FLEET_DATABASE_URL=sqlite:fleet.db \
 BEDROCK_FLEET_SESSION_SECRET="$(openssl rand -base64 48)" \
 BEDROCK_FLEET_DEV_IDP_GROUPS=fleet-admins \
 BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
-go run ./cmd/bedrock-fleet
+go run ./cmd/bedrock-fleet-web
 ```
 
 Open <http://localhost:8080>. With `BEDROCK_FLEET_DEV_IDP_GROUPS=fleet-team-a` instead you see what
@@ -134,12 +134,12 @@ docker run -p 8080:8080 \
   -e BEDROCK_FLEET_BUCKET=bedrock-reports-111122223333 -e BEDROCK_FLEET_REGION=us-west-2 \
   -e BEDROCK_FLEET_DATABASE_URL='postgres://fleet@db.example.com:5432/fleet?sslmode=require' \
   -e BEDROCK_FLEET_DATABASE_PASSWORD_FILE=/run/secrets/db-password \
-  -e BEDROCK_FLEET_OIDC_ISSUER=https://login.example.com -e BEDROCK_FLEET_OIDC_CLIENT_ID=bedrock-fleet \
+  -e BEDROCK_FLEET_OIDC_ISSUER=https://login.example.com -e BEDROCK_FLEET_OIDC_CLIENT_ID=bedrock-fleet-web \
   -e BEDROCK_FLEET_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc-client-secret \
   -e BEDROCK_FLEET_SESSION_SECRET_FILE=/run/secrets/session-secret \
   -e BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
   -v "$PWD/secrets:/run/secrets:ro" \
-  ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest>
+  ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest>
 ```
 
 With SQLite, mount a volume and use `sqlite:/data/fleet.db`; run one instance only. For the AWS
@@ -147,7 +147,7 @@ credentials, see [AWS credentials, wherever it runs](#aws-credentials-wherever-i
 
 ### On AWS: ECS Express Mode
 
-[`deploy/aws/bedrock-fleet-ecs.yaml`](deploy/aws/bedrock-fleet-ecs.yaml) runs the app on Fargate
+[`deploy/aws/bedrock-fleet-web-ecs.yaml`](deploy/aws/bedrock-fleet-web-ecs.yaml) runs the app on Fargate
 behind an HTTPS load balancer with ECS Express Mode, with RDS PostgreSQL in private subnets. The
 database password and the session key are generated into Secrets Manager. The task role may only
 read the bucket and receive its events. The tasks pull the image from `ghcr.io`, which has no VPC
@@ -156,13 +156,13 @@ then get a public IP) or private subnets with a NAT gateway. They need that egre
 identity provider too, unless it's inside the VPC. In the bucket's account and region:
 
 ```text
-$ aws cloudformation deploy --stack-name bedrock-fleet --template-file deploy/aws/bedrock-fleet-ecs.yaml \
+$ aws cloudformation deploy --stack-name bedrock-fleet-web --template-file deploy/aws/bedrock-fleet-web-ecs.yaml \
     --capabilities CAPABILITY_IAM --parameter-overrides \
-    Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest> \
-    Bucket=bedrock-reports-111122223333 OidcIssuer=https://login.example.com OidcClientId=bedrock-fleet \
+    Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest> \
+    Bucket=bedrock-reports-111122223333 OidcIssuer=https://login.example.com OidcClientId=bedrock-fleet-web \
     GlobalIdPGroups=fleet-admins VpcId=vpc-0abc VpcCidr=10.0.0.0/16 ServiceSubnetIds=subnet-0a,subnet-0b \
     DatabaseSubnetIds=subnet-0c,subnet-0d
-$ aws cloudformation describe-stacks --stack-name bedrock-fleet --query 'Stacks[0].Outputs'
+$ aws cloudformation describe-stacks --stack-name bedrock-fleet-web --query 'Stacks[0].Outputs'
 ```
 
 `VpcCidr` is the VPC's CIDR (`aws ec2 describe-vpcs --vpc-ids vpc-0abc --query 'Vpcs[0].CidrBlock'`):
@@ -181,7 +181,7 @@ Mode change made outside the stack can drop it.
 
 For a confidential client, put its secret in Secrets Manager and pass `OidcClientSecretArn`.
 `AccountNames` sets the account names. `DatabaseAuth=iam` signs the app in to the database with
-IAM tokens instead of a password: the stack turns on IAM authentication, runs `bedrock-fleet db
+IAM tokens instead of a password: the stack turns on IAM authentication, runs `bedrock-fleet-web db
 setup-iam` once in a task (its log group is in the stack), and gives the task role
 `rds-db:connect` on the `fleet_app` user only. The database has deletion protection and is
 snapshotted when the stack deletes it.
@@ -192,11 +192,11 @@ Create a Secret with `database-url`, `session-secret` and, for a confidential cl
 `oidc-client-secret`, then:
 
 ```text
-$ helm install fleet deploy/helm/bedrock-fleet \
+$ helm install fleet deploy/helm/bedrock-fleet-web \
     --set image.tag=v1.2.3,image.digest=sha256:<digest> \
-    --set existingSecret=bedrock-fleet \
+    --set existingSecret=bedrock-fleet-web \
     --set config.baseURL=https://fleet.example.com,config.bucket=bedrock-reports-111122223333,config.region=us-west-2 \
-    --set config.oidc.issuer=https://login.example.com,config.oidc.clientID=bedrock-fleet \
+    --set config.oidc.issuer=https://login.example.com,config.oidc.clientID=bedrock-fleet-web \
     --set 'config.globalIdPGroups={fleet-admins}' \
     --set ingress.enabled=true,ingress.host=fleet.example.com
 ```
@@ -206,12 +206,12 @@ The chart uses the [published image](#the-image). For the AWS credentials on EKS
 [IAM database authentication](#iam-database-authentication), set `config.databaseIAMAuth=true` and
 a `database-url` without a password.
 `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
-[`values.yaml`](deploy/helm/bedrock-fleet/values.yaml) for the rest.
+[`values.yaml`](deploy/helm/bedrock-fleet-web/values.yaml) for the rest.
 
 ### AWS credentials, wherever it runs
 
 The app reads AWS credentials the standard SDK way, so give it a role with the policy from
-`bedrock-fleet policy`, through the first of these that fits. All but the last are short-lived and
+`bedrock-fleet-web policy`, through the first of these that fits. All but the last are short-lived and
 renewed by themselves; the app holds no AWS secret.
 
 | Where | How | Set up |
@@ -236,10 +236,10 @@ extraContainers:
     args: [serve, --port, "9911", --certificate, /iamra/tls.crt, --private-key, /iamra/tls.key,
            --trust-anchor-arn, "arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/EXAMPLE",
            --profile-arn, "arn:aws:rolesanywhere:us-west-2:111122223333:profile/EXAMPLE",
-           --role-arn, "arn:aws:iam::111122223333:role/bedrock-fleet"]
+           --role-arn, "arn:aws:iam::111122223333:role/bedrock-fleet-web"]
     volumeMounts: [{name: iamra, mountPath: /iamra, readOnly: true}]
 extraVolumes:
-  - {name: iamra, secret: {secretName: bedrock-fleet-iamra}}   # tls.crt and tls.key, for example from cert-manager
+  - {name: iamra, secret: {secretName: bedrock-fleet-web-iamra}}   # tls.crt and tls.key, for example from cert-manager
 extraEnv:
   - {name: AWS_EC2_METADATA_SERVICE_ENDPOINT, value: "http://127.0.0.1:9911/"}
 ```
@@ -257,12 +257,12 @@ then, once, as the database's admin user:
 
 ```text
 $ BEDROCK_FLEET_DATABASE_URL='postgres://postgres@fleet.abc123.us-west-2.rds.amazonaws.com:5432/fleet?sslmode=require' \
-  BEDROCK_FLEET_DATABASE_PASSWORD_FILE=admin-password bedrock-fleet db setup-iam
+  BEDROCK_FLEET_DATABASE_PASSWORD_FILE=admin-password bedrock-fleet-web db setup-iam
 ```
 
 This creates the tables and the `fleet_app` user (`--user` to change it), grants it `rds_iam`, and
 gives it the tables. Add `rds-db:connect` on that user to the app's identity
-(`bedrock-fleet policy … --db-resource-id db-ABCDEFGHIJKL`, the database's resource ID), then run the
+(`bedrock-fleet-web policy … --db-resource-id db-ABCDEFGHIJKL`, the database's resource ID), then run the
 app with `BEDROCK_FLEET_DATABASE_IAM_AUTH=true`, the user in the URL, no password, and TLS:
 `postgres://fleet_app@fleet.abc123.us-west-2.rds.amazonaws.com:5432/fleet?sslmode=require`. A token
 is made for each new connection. Password URLs keep working everywhere else.

@@ -1,7 +1,7 @@
 """Robot Framework library for the web app's browser tests. Needs no AWS.
 
 It starts moto (a fake S3) in-process, seeds a fleet bucket with a year of reports, usage and
-groups, starts bedrock-fleet serve against it with SQLite, and drives the pages in headless Chromium
+groups, starts bedrock-fleet-web serve against it with SQLite, and drives the pages in headless Chromium
 with Playwright. With the dev sign-in, each app instance signs everyone in with fixed IdP groups, so
 a global admin and a group admin are two instances. With an identity provider (Keycloak, which
 run.sh web starts; E2E_OIDC_ISSUER), the browser signs in on its login page, and the IdP admin API
@@ -195,7 +195,7 @@ def _get(url, timeout=5):
 
 
 class Fleet:
-    """moto with the seeded bucket, and bedrock-fleet instances reading it."""
+    """moto with the seeded bucket, and bedrock-fleet-web instances reading it."""
 
     def __init__(self, workdir):
         self.work = Path(workdir)
@@ -225,7 +225,7 @@ class Fleet:
         return len(objs)
 
     def start_app(self, name, groups, port=0, base="", oidc=None):
-        """Starts bedrock-fleet serve on 127.0.0.1:port, signing everyone in with groups (comma-separated).
+        """Starts bedrock-fleet-web serve on 127.0.0.1:port, signing everyone in with groups (comma-separated).
 
         With oidc (a dict of BEDROCK_FLEET_ settings without the prefix), it signs in with that IdP
         instead, and groups is ignored. base is the URL the browser uses, http://127.0.0.1:<port> by
@@ -248,19 +248,19 @@ class Fleet:
             del env["BEDROCK_FLEET_DEV_IDP_GROUPS"]
             env.update({"BEDROCK_FLEET_" + k: v for k, v in oidc.items()})
         log = open(self.work / f"{name}.log", "wb")
-        proc = subprocess.Popen([str(BIN / "bedrock-fleet"), "serve"], env=env, stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([str(BIN / "bedrock-fleet-web"), "serve"], env=env, stdout=log, stderr=subprocess.STDOUT)
         self.apps[name] = (proc, log, base)
         deadline = time.time() + 60
         while time.time() < deadline:
             if proc.poll() is not None:
-                raise RuntimeError(f"bedrock-fleet {name} exited {proc.returncode}:\n" + (self.work / f"{name}.log").read_text())
+                raise RuntimeError(f"bedrock-fleet-web {name} exited {proc.returncode}:\n" + (self.work / f"{name}.log").read_text())
             try:
                 if _get(f"http://127.0.0.1:{port}/readyz", 2)[0] == 200:
                     return base
             except OSError:
                 pass
             time.sleep(0.3)
-        raise RuntimeError(f"bedrock-fleet {name} not ready in 60 s:\n" + (self.work / f"{name}.log").read_text())
+        raise RuntimeError(f"bedrock-fleet-web {name} not ready in 60 s:\n" + (self.work / f"{name}.log").read_text())
 
     def stop(self):
         for proc, log, _ in self.apps.values():
@@ -304,7 +304,7 @@ class FleetWeb:
         return self.fleet.start_bucket()
 
     def start_web_app(self, name, groups):
-        """Starts bedrock-fleet serve as `name`, signing everyone in with IdP `groups`. Returns its base URL."""
+        """Starts bedrock-fleet-web serve as `name`, signing everyone in with IdP `groups`. Returns its base URL."""
         return self.fleet.start_app(name, groups)
 
     def add_sign_ins(self, name, count):
@@ -326,7 +326,7 @@ class FleetWeb:
 
     def start_web_app_with_the_idp(self, name, client_id, scopes="openid,email,profile", group_refresh="1m",
                                    idp_logout=False):
-        """Starts bedrock-fleet serve as `name`, signing in with the IdP's client `client_id`. With
+        """Starts bedrock-fleet-web serve as `name`, signing in with the IdP's client `client_id`. With
         idp_logout, Sign out ends the IdP session too. Returns its base URL."""
         self._need_idp()
         return self.fleet.start_app(name, "", oidc={

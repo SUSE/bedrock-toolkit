@@ -10,15 +10,15 @@ is in the [README](README.md).
 | [`user-guide.md`](user-guide.md) | User setup, troubleshooting, what happens when you're paused |
 | [`admin-guide.md`](admin-guide.md) | Account setup, managing users, pauses, spend, cheat sheet |
 | [`central-admin-guide.md`](central-admin-guide.md) | The central report bucket and `bedrock-admin fleet` |
-| [`fleet-web-guide.md`](fleet-web-guide.md) | The fleet web app `bedrock-fleet`: sign-in, access, ingestion modes, deployment |
+| [`fleet-web-guide.md`](fleet-web-guide.md) | The fleet web app `bedrock-fleet-web`: sign-in, access, ingestion modes, deployment |
 | [`design.md`](design.md) | How and why it works: the model, each component, security, limits, testing, open items |
 | [`AGENTS.md`](AGENTS.md) | Instructions for coding agents: checks, AWS safety, e2e pitfalls, commits |
 | `cmd/bedrock-admin/` | Admin CLI |
 | `cmd/bedrock/` | User CLI |
-| `cmd/bedrock-fleet/` | The fleet web app; its packages are under `internal/fleetweb/` (store, ingest, data, auth, web, config) |
+| `cmd/bedrock-fleet-web/` | The fleet web app; its packages are under `internal/fleetweb/` (store, ingest, data, auth, web, config) |
 | `cmd/monthly-unpause/` | The monthly Lambda (`provided.al2023`), embedded in `bedrock-admin` by `make build` and releases (not `go install`) |
 | `internal/` | Shared packages: config, plan and apply, account steps, users, pause, usage (Parquet reader), fleet (`users` and central reports), the user CLI |
-| `deploy/` | The fleet web app's container image (`docker/`), Helm chart (`helm/bedrock-fleet/`) and ECS Express Mode stack (`aws/`) |
+| `deploy/` | The fleet web app's container image (`docker/`), Helm chart (`helm/bedrock-fleet-web/`) and ECS Express Mode stack (`aws/`) |
 | `tests/e2e/` | Robot Framework suites that run the real binaries against a real AWS account, by hand. See [tests/e2e/README.md](tests/e2e/README.md). |
 | `tests/fixtures/` | Synthetic cost export Parquet files and a snapshot, used by the unit tests and the `usage` suite |
 | `.github/workflows/` | `ci.yml` (vet, lint, unit tests, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag), `image.yml` (the web app's image to GHCR on `main` and `v*` tags) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
@@ -106,7 +106,7 @@ check workflow there.
 To release, push a `v*` tag. `.github/workflows/release.yml` runs GoReleaser
 (`.goreleaser.yaml`), which builds both CLIs and attaches the archives and checksums to the GitHub
 release, and `.github/workflows/image.yml` pushes the web app's image to
-`ghcr.io/suse/bedrock-toolkit/bedrock-fleet` with the same tag. GHCR creates the package private: after the first push, a
+`ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web` with the same tag. GHCR creates the package private: after the first push, a
 maintainer makes it public once (the package's settings, Change visibility). Otherwise ECS and
 Kubernetes need registry credentials to pull it (`repositoryCredentials`, an image pull secret),
 which the guide, chart and stack don't set up.

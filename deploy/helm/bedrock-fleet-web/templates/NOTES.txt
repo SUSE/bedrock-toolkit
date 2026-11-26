@@ -1,8 +1,8 @@
-bedrock-fleet serves {{ .Values.config.baseURL }}. Register {{ .Values.config.baseURL }}/callback as a
+bedrock-fleet-web serves {{ .Values.config.baseURL }}. Register {{ .Values.config.baseURL }}/callback as a
 redirect URI of the OIDC client {{ .Values.config.oidc.clientID }}.
 
 Ingest mode (event or pull), last sync and data age:
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bedrock-fleet.fullname" . }} 8080:{{ .Values.service.port }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bedrock-fleet-web.fullname" . }} 8080:{{ .Values.service.port }}
   curl -s localhost:8080/healthz
 {{- if .Values.devPostgres.enabled }}
 

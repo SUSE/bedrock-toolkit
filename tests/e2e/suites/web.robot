@@ -1,5 +1,5 @@
 *** Settings ***
-Documentation       The web app in a browser, with no AWS: bedrock-fleet serve reads a fake S3 bucket
+Documentation       The web app in a browser, with no AWS: bedrock-fleet-web serve reads a fake S3 bucket
 ...                 (moto) seeded with a year of reports, usage and groups, and stores it in SQLite. The
 ...                 dev sign-in stands in for the identity provider, so a global admin and a group admin
 ...                 are two app instances with different IdP groups. Headless Chromium (Playwright)

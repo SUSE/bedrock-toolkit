@@ -1,13 +1,13 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  bedrock-fleet, the fleet web app of bedrock-toolkit, on ECS Express Mode (Fargate behind an HTTPS
+  bedrock-fleet-web, the fleet web app of bedrock-toolkit, on ECS Express Mode (Fargate behind an HTTPS
   load balancer) with RDS PostgreSQL. Deploy it in the report bucket's account and region. See
   fleet-web-guide.md.
 
 Parameters:
   Image:
     Type: String
-    Description: The bedrock-fleet image, pinned by digest, for example ghcr.io/suse/bedrock-toolkit/bedrock-fleet:v1.2.3@sha256:<digest> (any public registry works)
+    Description: The bedrock-fleet-web image, pinned by digest, for example ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest> (any public registry works)
   Bucket:
     Type: String
     Description: The report bucket (fleet init made it)
@@ -84,7 +84,7 @@ Parameters:
     AllowedValues: [password, iam]
     Description: >-
       How the app signs in to the database: a password from Secrets Manager, or IAM tokens (the
-      stack then runs bedrock-fleet db setup-iam once in a task to create the fleet_app user).
+      stack then runs bedrock-fleet-web db setup-iam once in a task to create the fleet_app user).
   MaxTasks:
     Type: Number
     Default: 2
@@ -191,7 +191,7 @@ Resources:
   DatabaseSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      Description: bedrock-fleet database password
+      Description: bedrock-fleet-web database password
       GenerateSecretString:
         SecretStringTemplate: '{"username":"fleet"}'
         GenerateStringKey: password
@@ -201,7 +201,7 @@ Resources:
   SessionSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      Description: bedrock-fleet session cookie key
+      Description: bedrock-fleet-web session cookie key
       GenerateSecretString:
         PasswordLength: 48
         ExcludePunctuation: true
@@ -209,13 +209,13 @@ Resources:
   TaskSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: bedrock-fleet tasks
+      GroupDescription: bedrock-fleet-web tasks
       VpcId: !Ref VpcId
 
   DatabaseSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: bedrock-fleet database, reachable from the tasks only
+      GroupDescription: bedrock-fleet-web database, reachable from the tasks only
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
@@ -226,7 +226,7 @@ Resources:
   DatabaseSubnets:
     Type: AWS::RDS::DBSubnetGroup
     Properties:
-      DBSubnetGroupDescription: bedrock-fleet database
+      DBSubnetGroupDescription: bedrock-fleet-web database
       SubnetIds: !Ref DatabaseSubnetIds
 
   Database:
@@ -250,7 +250,7 @@ Resources:
       AutoMinorVersionUpgrade: true
       EnableIAMDatabaseAuthentication: !If [UseIAM, true, false]
 
-  # IAM authentication: run "bedrock-fleet db setup-iam" once, as the master user, in a task in
+  # IAM authentication: run "bedrock-fleet-web db setup-iam" once, as the master user, in a task in
   # the tasks' subnets, before the service starts. It creates the tables and the fleet_app user.
   SetupCluster:
     Type: AWS::ECS::Cluster
@@ -325,7 +325,7 @@ Resources:
     Type: AWS::Lambda::Function
     Condition: UseIAM
     Properties:
-      Description: bedrock-fleet, runs db setup-iam in a task and waits for it
+      Description: bedrock-fleet-web, runs db setup-iam in a task and waits for it
       Runtime: python3.13
       Handler: index.handler
       Timeout: 900
@@ -395,7 +395,7 @@ Resources:
   Service:
     Type: AWS::ECS::ExpressGatewayService
     Properties:
-      ServiceName: bedrock-fleet
+      ServiceName: bedrock-fleet-web
       Cpu: "512"
       Memory: "1024"
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
@@ -475,7 +475,7 @@ Resources:
     Type: AWS::Lambda::Function
     Condition: HasDomain
     Properties:
-      Description: bedrock-fleet, adds the custom domain to the Express Mode listener rule
+      Description: bedrock-fleet-web, adds the custom domain to the Express Mode listener rule
       Runtime: python3.13
       Handler: index.handler
       Timeout: 60

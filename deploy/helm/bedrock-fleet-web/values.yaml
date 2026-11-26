@@ -4,7 +4,7 @@ replicaCount: 2
 
 image:
   # The published image (linux/amd64 and linux/arm64).
-  repository: ghcr.io/suse/bedrock-toolkit/bedrock-fleet
+  repository: ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web
   tag: ""            # default: the chart's appVersion (latest); set a release, for example v1.2.3
   digest: ""         # recommended: pin it, for example sha256:<digest> (see fleet-web-guide.md)
   pullPolicy: IfNotPresent
@@ -30,7 +30,7 @@ config:
   sessionTTL: 8h
   # On RDS or Aurora with IRSA or Pod Identity: sign in with IAM tokens, no password. The
   # database-url key then names the user without a password, with sslmode=require
-  # (bedrock-fleet db setup-iam creates the user; see fleet-web-guide.md).
+  # (bedrock-fleet-web db setup-iam creates the user; see fleet-web-guide.md).
   databaseIAMAuth: false
   groupRefresh: 15m   # how often the IdP groups are checked again (add offline_access to the scopes for refresh tokens)
   auditRetention: 365d  # how long the Sign-ins page keeps events; "0" keeps them forever, else at least 1d
@@ -48,7 +48,7 @@ config:
 #   session-secret      at least 32 random bytes: openssl rand -base64 48
 existingSecret: ""
 
-# AWS credentials, with the policy printed by bedrock-fleet policy (see fleet-web-guide.md):
+# AWS credentials, with the policy printed by bedrock-fleet-web policy (see fleet-web-guide.md):
 # - EKS: EKS Pod Identity (nothing here), or IRSA (the service account annotation below).
 # - Another cluster: aws.webIdentity, or an IAM Roles Anywhere sidecar (extraContainers).
 # - Last resort: a static access key, as a credentials file from a Secret (extraVolumes and
@@ -57,7 +57,7 @@ serviceAccount:
   create: true
   name: ""
   annotations: {}
-    # eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/bedrock-fleet
+    # eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/bedrock-fleet-web
 
 # Outside EKS: assume roleArn with the pod's service account token. The cluster's service account
 # issuer must be an IAM OIDC identity provider for audience, and the role must trust it for

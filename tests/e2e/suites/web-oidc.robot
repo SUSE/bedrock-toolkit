@@ -1,5 +1,5 @@
 *** Settings ***
-Documentation       The web app's real sign-in, with no AWS: bedrock-fleet serve signs in with a local
+Documentation       The web app's real sign-in, with no AWS: bedrock-fleet-web serve signs in with a local
 ...                 identity provider (Keycloak, which run.sh web starts from
 ...                 resources/keycloak/fleet-realm.json) by authorization code with PKCE. Headless
 ...                 Chromium fills the IdP's login page; the IdP admin API changes users' groups.

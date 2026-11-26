@@ -1150,7 +1150,7 @@ class BedrockE2E:
             logger.info(f"deleted queue {name}", also_console=True)
 
     def start_fleet_web(self, pull_interval="30s"):
-        """Starts bedrock-fleet on a free loopback port with SQLite and the dev sign-in as a global
+        """Starts bedrock-fleet-web on a free loopback port with SQLite and the dev sign-in as a global
         admin, reading the run's report bucket with the admin profile. Returns its base URL."""
         import socket
         with socket.socket() as sock:
@@ -1171,24 +1171,24 @@ class BedrockE2E:
             "BEDROCK_FLEET_GLOBAL_IDP_GROUPS": "e2e-global",
             "BEDROCK_FLEET_PULL_INTERVAL": pull_interval,
         })
-        self._fleet_log = open(self.work / "bedrock-fleet.log", "a")
-        self._fleet = subprocess.Popen([str(BIN / "bedrock-fleet"), "serve"], env=env, cwd=self.cwd,
+        self._fleet_log = open(self.work / "bedrock-fleet-web.log", "a")
+        self._fleet = subprocess.Popen([str(BIN / "bedrock-fleet-web"), "serve"], env=env, cwd=self.cwd,
                                        stdout=self._fleet_log, stderr=subprocess.STDOUT)
         self._fleet_base = base
         self._fleet_opener = None
         deadline = time.time() + 120
         while time.time() < deadline:
             if self._fleet.poll() is not None:
-                raise Failure(f"bedrock-fleet exited with {self._fleet.returncode}; see {self.work}/bedrock-fleet.log")
+                raise Failure(f"bedrock-fleet-web exited with {self._fleet.returncode}; see {self.work}/bedrock-fleet-web.log")
             try:
                 with urllib.request.urlopen(base + "/readyz", timeout=5) as r:
                     if r.status == 200:
-                        logger.info(f"bedrock-fleet ready on {base}", also_console=True)
+                        logger.info(f"bedrock-fleet-web ready on {base}", also_console=True)
                         return base
             except (urllib.error.URLError, OSError):
                 pass
             time.sleep(2)
-        raise Failure("bedrock-fleet not ready after 2 minutes")
+        raise Failure("bedrock-fleet-web not ready after 2 minutes")
 
     def stop_fleet_web(self):
         p = getattr(self, "_fleet", None)
@@ -1201,7 +1201,7 @@ class BedrockE2E:
             p.kill()
         self._fleet = None
         self._fleet_log.close()
-        logger.info("--- bedrock-fleet.log\n" + (self.work / "bedrock-fleet.log").read_text())
+        logger.info("--- bedrock-fleet-web.log\n" + (self.work / "bedrock-fleet-web.log").read_text())
 
     def fleet_web_health(self):
         """/healthz, decoded."""

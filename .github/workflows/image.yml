@@ -1,6 +1,6 @@
 name: Image
 
-# The fleet web app's image, ghcr.io/<owner>/bedrock-toolkit/bedrock-fleet, for linux/amd64 and
+# The fleet web app's image, ghcr.io/<owner>/bedrock-toolkit/bedrock-fleet-web, for linux/amd64 and
 # linux/arm64. main pushes :main and :sha-<commit>; a v1.2.3 tag pushes :v1.2.3, :v1.2 and :latest.
 # CI (ci.yml) builds the image on pull requests; this workflow only publishes it.
 on:
@@ -26,7 +26,7 @@ jobs:
       - name: Image name
         id: name
         # Registry names must be lower case (SUSE/bedrock-toolkit -> suse/bedrock-toolkit).
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/bedrock-fleet" >> "$GITHUB_OUTPUT"
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/bedrock-fleet-web" >> "$GITHUB_OUTPUT"
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
@@ -40,7 +40,7 @@ jobs:
           # source links the package to this repository on GitHub (also in the index annotations).
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.title=bedrock-fleet
+            org.opencontainers.image.title=bedrock-fleet-web
             org.opencontainers.image.description=The fleet web app of bedrock-toolkit: Amazon Bedrock usage and spend for global and group admins
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}/blob/main/fleet-web-guide.md

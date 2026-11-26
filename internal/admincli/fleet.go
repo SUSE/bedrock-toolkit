@@ -237,7 +237,7 @@ Nothing expires: delete old versions yourself if you want to.
 
 --events also makes an SQS queue, bedrock-events-<bucket>, with a dead-letter queue, and has the
 bucket send it an event for each .json object written or deleted, so the fleet web app
-(bedrock-fleet) updates within seconds instead of pulling the bucket every few minutes. Only the
+(bedrock-fleet-web) updates within seconds instead of pulling the bucket every few minutes. Only the
 bucket may send to the queue. Once made, fleet init keeps the queue's settings; --events=false
 removes the queue and the notification (the web app then falls back to pulling).
 

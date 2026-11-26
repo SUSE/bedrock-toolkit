@@ -2,8 +2,8 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "bedrock-fleet.fullname" . }}
-  labels: {{- include "bedrock-fleet.labels" . | nindent 4 }}
+  name: {{ include "bedrock-fleet-web.fullname" . }}
+  labels: {{- include "bedrock-fleet-web.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
   annotations: {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -22,6 +22,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ include "bedrock-fleet.fullname" . }}
+                name: {{ include "bedrock-fleet-web.fullname" . }}
                 port: {name: http}
 {{- end }}

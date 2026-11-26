@@ -709,7 +709,7 @@ group to the account (`fleet account set`, below).
 
 ### Fleet web app
 
-`cmd/bedrock-fleet` serves the views of `fleet report` on the web, with OIDC sign-in, for people
+`cmd/bedrock-fleet-web` serves the views of `fleet report` on the web, with OIDC sign-in, for people
 without AWS credentials ([fleet-web-guide.md](fleet-web-guide.md)). It has three roles: global
 admins, group admins and account admins. A setup's admin uses `bedrock-admin usage`; for a web view
 of their account, or of one setup in it (an account can host several), the central admin maps
@@ -731,7 +731,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
 
 - **Binary**: Go, reusing `internal/fleet` (reports, groups, scopes, and the views' sums, so the CLI
   and the app show the same numbers) and `internal/usage`; one static, distroless, non-root image.
-  `bedrock-fleet policy` prints the app's IAM policy. Packages under `internal/fleetweb/`: `store`,
+  `bedrock-fleet-web policy` prints the app's IAM policy. Packages under `internal/fleetweb/`: `store`,
   `ingest`, `data`, `auth`, `web`, `config`.
 - **Authentication** (`auth`): generic OIDC in the app on every platform, so it doesn't depend on
   a load balancer or platform feature: authorization code with PKCE, state and nonce, the ID
@@ -815,7 +815,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   dashboard's two time charts link to it ("View all"). The dashboard (`/`; the setups table moved to `/setups`) and each
   setup's page (`/setups/<account>/<id>`, a 404 outside the caller's scope) add charts: Apache
   ECharts 5.5.1 (SVG renderer), vendored into the binary with its sha256 pinned by a test and
-  served only by `bedrock-fleet`, never a CDN, under `script-src 'self'`. The logo and favicon
+  served only by `bedrock-fleet-web`, never a CDN, under `script-src 'self'`. The logo and favicon
   are the SUSE chameleon from suse.com (see the [web app guide](fleet-web-guide.md#security)), also
   embedded: the dark-background variant in the always-dark sidebar, the light or dark one by theme
   on the sign-in and signed-out pages, the light one as the favicon. The sidebar ends in the
@@ -874,7 +874,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   and message-driven (S3 events through SQS, back-pressure by receiving only for free workers).
 - **Health**: `/readyz` is 503 until the first snapshot; `/healthz` is always 200 with `ok` or
   `degraded`, the mode and times, and no account IDs, queue URLs or error text, since it is public.
-- **Image**: `ghcr.io/suse/bedrock-toolkit/bedrock-fleet`, for linux/amd64 and linux/arm64, pushed by
+- **Image**: `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web`, for linux/amd64 and linux/arm64, pushed by
   `.github/workflows/image.yml` on `main` (`:main`, `:sha-<commit>`) and on `v*` tags (`:v1.2.3`,
   `:v1.2`, `:latest`) with only `GITHUB_TOKEN` and `packages: write`, OCI labels (source, licence)
   and BuildKit's SLSA provenance and SBOM in the registry. The Dockerfile cross-compiles on the
@@ -889,11 +889,11 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   service account token on other clusters (the chart's `aws.webIdentity`), IAM Roles Anywhere's
   signing helper as a loopback metadata sidecar (the image has no shell, so `credential_process`
   can't run), and a static key only as a last resort.
-- **Deployment** (`deploy/`): `docker/Dockerfile`; `aws/bedrock-fleet-ecs.yaml`, ECS Express Mode
+- **Deployment** (`deploy/`): `docker/Dockerfile`; `aws/bedrock-fleet-web-ecs.yaml`, ECS Express Mode
   (`AWS::ECS::ExpressGatewayService`) on Fargate with RDS PostgreSQL, the secrets in Secrets
   Manager (a generated database password rather than RDS's managed one, which rotates under
   running tasks) and the least-privilege task role (App Runner is closed to new customers from
-  2026-04-30); `helm/bedrock-fleet`, with probes, an Ingress, an IRSA-ready service account,
+  2026-04-30); `helm/bedrock-fleet-web`, with probes, an Ingress, an IRSA-ready service account,
   secrets from an existing Secret, a web identity, extra volumes and sidecars, and an optional
   throwaway PostgreSQL. Express Mode assigns the
   URL, so the first deploy runs with a placeholder base URL until the stack is updated with it,
@@ -905,7 +905,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   from a custom resource before the service starts.
 - **Database IAM authentication** (`BEDROCK_FLEET_DATABASE_IAM_AUTH`): on RDS or Aurora the app
   makes a 15-minute IAM token for each new connection (pgx `BeforeConnect`, signed in the
-  database's region with the app's credentials), so no password is stored. `bedrock-fleet db
+  database's region with the app's credentials), so no password is stored. `bedrock-fleet-web db
   setup-iam`, run once as the admin user, creates the tables and a login role with `rds_iam`, and
   gives it the tables (on PostgreSQL 16+ the admin first takes `SET` on the role it created, since
   `CREATEROLE` no longer implies it). The app's identity gets `rds-db:connect` on that one user.
@@ -1096,7 +1096,7 @@ and a real AWS account (except `cli` and `web`):
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS |
-| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `fleet show`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use`, `fleet report` and `fleet show`, reads outside the group are denied, `group remove` deletes the access point), the fleet web app (`fleet init --events` makes the queue, `bedrock-fleet` finds it, lists the setup on `/setups` and `/api/dashboard`, takes a new report from its event and falls back to pull when `--events=false` removes it), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `fleet show`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use`, `fleet report` and `fleet show`, reads outside the group are denied, `group remove` deletes the access point), the fleet web app (`fleet init --events` makes the queue, `bedrock-fleet-web` finds it, lists the setup on `/setups` and `/api/dashboard`, takes a new report from its event and falls back to pull when `--events=false` removes it), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role, `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
@@ -1120,14 +1120,14 @@ Differences from the original design spec:
 
 ## 14. Implementation and release
 
-- Go, one module, standard layout: `cmd/bedrock-admin`, `cmd/bedrock`, `cmd/bedrock-fleet` (the
+- Go, one module, standard layout: `cmd/bedrock-admin`, `cmd/bedrock`, `cmd/bedrock-fleet-web` (the
   fleet web app), `cmd/monthly-unpause` and `internal/`. One static binary per CLI, nothing else to
   install.
 - Libraries: the AWS SDK for Go v2, `parquet-go` for the cost export, `go.yaml.in/yaml/v3`, `cobra`,
-  and `text/tabwriter` for tables; for `bedrock-fleet`, `go-oidc`, `pgx` and the cgo-free
+  and `text/tabwriter` for tables; for `bedrock-fleet-web`, `go-oidc`, `pgx` and the cgo-free
   `modernc.org/sqlite`.
 - CI (`.github/workflows/ci.yml`): `go generate`, `go vet`, `golangci-lint`, `go test -race` on amd64
-  and arm64 Linux runners, a build of the CLIs and `bedrock-fleet` for every release target, and a `deploy` job (the
+  and arm64 Linux runners, a build of the CLIs and `bedrock-fleet-web` for every release target, and a `deploy` job (the
   image's build, `helm lint` and `cfn-lint`). Its `ci` job sums up
   the others, so branch protection on `main` requires only `ci` and `commits` (`commits.yml`:
   Conventional Commit subjects and sign-offs), and PRs merge by squash. `triage.yml` keeps one
@@ -1137,7 +1137,7 @@ Differences from the original design spec:
   major ones stay open for review.
 - Image (`.github/workflows/image.yml`): publishes the web app's image to GHCR on `main` and `v*`
   tags (see the fleet web app's Image).
-- Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds both CLIs and `bedrock-fleet` for macOS
+- Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds both CLIs and `bedrock-fleet-web` for macOS
   and Linux (amd64 and arm64; no Windows), with the Lambda embedded in `bedrock-admin`, and attaches
   them and checksums to the GitHub release. `install.sh` (sh and curl only) installs either CLI from a
   release, checking `checksums.txt`.

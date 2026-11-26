@@ -1,4 +1,4 @@
-// Command bedrock-fleet serves the fleet report on the web: the views of bedrock-admin fleet report
+// Command bedrock-fleet-web serves the fleet report on the web: the views of bedrock-admin fleet report
 // for global and group admins, signed in with OIDC, from a database the report bucket feeds.
 package main
 
@@ -39,7 +39,7 @@ import (
 
 var version = "dev"
 
-const usageText = `Usage: bedrock-fleet [command]
+const usageText = `Usage: bedrock-fleet-web [command]
 
 Commands:
   serve     serve the app (the default); configured by BEDROCK_FLEET_* variables
@@ -57,7 +57,7 @@ func main() {
 	err := run(ctx, os.Args[1:], os.Stdout, os.Getenv)
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "bedrock-fleet:", err)
+		fmt.Fprintln(os.Stderr, "bedrock-fleet-web:", err)
 		os.Exit(1)
 	}
 }
@@ -151,7 +151,7 @@ func iamToken(awsCfg aws.Config) store.PasswordFunc {
 // BEDROCK_FLEET_DATABASE_PASSWORD), make the tables and the IAM user the app signs in as.
 func setupDB(ctx context.Context, args []string, out io.Writer, getenv func(string) string) error {
 	if len(args) == 0 || args[0] != "setup-iam" {
-		return errors.New("usage: bedrock-fleet db setup-iam [--user fleet_app]")
+		return errors.New("usage: bedrock-fleet-web db setup-iam [--user fleet_app]")
 	}
 	fs := flag.NewFlagSet("db setup-iam", flag.ContinueOnError)
 	user := fs.String("user", "fleet_app", "the database user the app signs in as with IAM")
@@ -187,7 +187,7 @@ func setupDB(ctx context.Context, args []string, out io.Writer, getenv func(stri
 	if err := st.SetupIAMUser(ctx, *user); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Database user %s signs in with IAM and owns the app's tables. Give the app rds-db:connect on it (bedrock-fleet policy --db-resource-id).\n", *user)
+	_, err = fmt.Fprintf(out, "Database user %s signs in with IAM and owns the app's tables. Give the app rds-db:connect on it (bedrock-fleet-web policy --db-resource-id).\n", *user)
 	return err
 }
 

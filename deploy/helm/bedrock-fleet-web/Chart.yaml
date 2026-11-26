@@ -1,5 +1,5 @@
 apiVersion: v2
-name: bedrock-fleet
+name: bedrock-fleet-web
 description: The fleet web app of bedrock-toolkit, the views of bedrock-admin fleet report for global and group admins
 type: application
 version: 0.1.0
