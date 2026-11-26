@@ -19,7 +19,7 @@ import (
 // Views are the report's views, as fleet report --by.
 var Views = []string{"setup", "group", "user", "region", "model", "product", "day", "month"}
 
-var viewTitles = map[string]string{"setup": "Setups", "user": "Users", "product": "Products", "day": "Days", "month": "Months", "group": "Groups",
+var viewTitles = map[string]string{"setup": "Setups", "user": "Users", "product": "Products", "day": "Spend over time", "month": "Spend over time", "group": "Groups",
 	"region": "Regions", "model": "Models"}
 
 // query is a report request's filters.
@@ -224,8 +224,10 @@ type result struct {
 	// Summary is the main table's one-line total, under its heading.
 	Summary string
 	// Help explains columns of the main table, by header, in the header's tooltip.
-	Help      map[string]string
-	Notices   []notice
+	Help    map[string]string
+	Notices []notice
+	// Charts is what Spend over time draws above its table.
+	Charts    *chartData
 	CSVHeader []string
 	CSVRows   [][]string
 }
@@ -320,10 +322,35 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 			return result{Title: "Users", Notices: []notice{info("Pick an account to list its users, or a status to list such users of every account: like fleet report --by user, the page lists one account's users at a time.")}}, nil
 		}
 		return byUser(reports, q), nil
-	case "product", "day", "region", "model":
+	case "product", "region", "model":
 		return byUsage(reports, usageOf(v.Usage[q.Month], reports), q, now)
+	case "day":
+		us := usageOf(v.Usage[q.Month], reports)
+		res, err := byUsage(reports, us, q, now)
+		if err == nil {
+			pick := fleet.Pick{Product: q.Product}
+			s := monthSeries(us, q.Month, pick, now)
+			compare := prevMonth(q.Month)
+			sum := fleet.SummarizeFleet(reports, us, usageOf(v.Usage[compare], reports), q.Month, compare, pick, now)
+			res.Charts = &chartData{Series: []series{s}, Forecast: forecastOf(s, q.Month, sum.ForecastUSD, now)}
+		}
+		return res, err
 	case "month":
-		return byMonth(reports, v.Usage, q, now)
+		res, err := byMonth(reports, v.Usage, q, now)
+		if err == nil {
+			pick := fleet.Pick{Product: q.Product}
+			months := fleet.LastMonths(q.Month, q.Months)
+			byMonth := map[string]map[string]*usage.FleetUsage{}
+			for _, m := range months {
+				byMonth[m] = usageOf(v.Usage[m], reports)
+			}
+			res.Charts = &chartData{Trend: fleet.UsageByMonth(byMonth, months, pick, now)}
+			if q.Month == cur {
+				compare := prevMonth(cur)
+				res.Charts.TrendForecast = fleet.SummarizeFleet(reports, byMonth[cur], usageOf(v.Usage[compare], reports), cur, compare, pick, now).ForecastUSD
+			}
+		}
+		return res, err
 	case "group":
 		return byGroup(groups, reports, usageOf(v.Usage[cur], reports), cur), nil
 	}

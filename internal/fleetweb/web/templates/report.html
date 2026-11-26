@@ -1,7 +1,7 @@
 {{define "picker"}}<label>{{.Label}}{{if .Datalist}}<input name="{{.Name}}" value="{{.Selected}}" list="{{.Name}}-values" placeholder="{{.All}}" autocomplete="off"><datalist id="{{.Name}}-values">{{range .Options}}<option value="{{.Value}}">{{if ne .Label .Value}}{{.Label}}{{end}}</option>{{end}}</datalist>{{else}}<select name="{{.Name}}"><option value="">{{.All}}</option>{{range .Options}}<option value="{{.Value}}"{{if .Accounts}} data-accounts="{{.Accounts}}"{{end}}{{if .Hidden}} hidden disabled{{end}}{{if eq .Value $.Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}</label>{{end}}
 {{define "report.html"}}{{template "head" .}}
 <div class="titlebar">
-<div><h1>{{.Result.Title}}</h1>{{if eq .View "region"}}<div class="sub">Called from region: where users call Bedrock from, from billing</div>{{end}}</div>
+<div><h1>{{.Result.Title}}</h1>{{if eq .View "region"}}<div class="sub">Called from region: where users call Bedrock from, from billing</div>{{end}}{{with .SpendTabs}}<nav class="seg tabs" aria-label="Spend per">{{range .}}<a href="{{.Href}}"{{if eq .Text (or (and (eq $.View "day") "Day") "Month")}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>{{end}}</div>
 {{if ne .View "group"}}<form class="filters" method="get" data-autosubmit>
 {{if and .Groups (ne .View "group")}}<label>Group<select name="group"><option value="">All{{if not .Global}} of yours{{end}}</option>{{range .Groups}}<option{{if eq . $.Q.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
 {{if ne .View "group"}}{{template "picker" .Pickers.Account}}{{template "picker" .Pickers.ID}}{{end}}
@@ -13,10 +13,20 @@
 {{if eq .View "setup"}}<label class="check" title="Include setups uninstalled or moved to another account before this month"><input type="checkbox" name="all" value="1" aria-labelledby="all-label" aria-describedby="all-hint"{{if .Q.All}} checked{{end}}> <span id="all-label">Show removed setups</span><span id="all-hint" class="sr-only">Include setups uninstalled or moved to another account before this month</span></label>{{end}}
 {{if and .Q.Sort (not (and (eq .View "setup") (eq .Q.Sort "spend")))}}<input type="hidden" name="sort" value="{{.Q.Sort}}">{{end}}
 {{if .Q.Dir}}<input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
+{{if .SpendTabs}}<input type="hidden" name="by" value="{{.View}}">{{end}}
 <noscript><button class="btn ghost" type="submit">Show</button></noscript>
 </form>{{end}}
 </div>
 {{template "notices" .}}
+{{with .Result.Charts}}<script type="application/json" id="spend-data">{{json .}}</script>
+{{if eq $.View "day"}}<div class="card chart nofallback section" data-chart="spend" data-src="spend-data">
+<div class="chead"><div><h3>Spend by day</h3><div class="hint">{{short $.Q.Month}}{{if .Forecast}} · outlined: forecast{{end}}</div></div>
+<div class="tools"><span class="seg" data-mode><button type="button" data-v="daily" aria-pressed="true">Daily</button><button type="button" data-v="cumulative" aria-pressed="false">Cumulative</button></span></div></div>
+<div class="plot" role="img" aria-label="Spend by day of {{short $.Q.Month}}; the table below has the numbers"></div>
+</div>{{else}}<div class="card chart nofallback section" data-chart="trend" data-src="spend-data">
+<div class="chead"><div><h3>Spend per month</h3><div class="hint">Last {{$.Q.Months}} months{{if .TrendForecast}} · outline: forecast remainder{{end}}</div></div></div>
+<div class="plot" role="img" aria-label="Spend per month; the table below has the numbers"></div>
+</div>{{end}}{{end}}
 {{range $ti, $t := .Result.Tables}}
 <div class="card section">
 {{$sum := and (eq $ti 0) $.Result.Summary}}{{$search := and (eq $ti 0) (gt (len .Rows) 10)}}

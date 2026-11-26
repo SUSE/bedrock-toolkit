@@ -787,7 +787,11 @@ admin makes a group of its account.
   the caller's scoped view, never the whole fleet, and apply on change through `app.js`; a
   Show button in `<noscript>` keeps the pages usable without it. The dashboard's cards are links to the
   rows behind them (`/users?status=...`, `/setups?reporting=stale` or sorted), in the same scope;
-  the users and setups pages show the current state, so for a past month only spend links. The dashboard (`/`; the setups table moved to `/setups`) and each
+  the users and setups pages show the current state, so for a past month only spend links. Days and
+  months are one page, Spend over time (`/spend?by=day|month`): the dashboard's spend chart (daily or
+  cumulative) or monthly trend over the sortable table, with the same filters; `/days` and `/months`
+  answer 301 to it with their query, so bookmarks and `format=csv` scripts keep working, and the
+  dashboard's two time charts link to it ("View all"). The dashboard (`/`; the setups table moved to `/setups`) and each
   setup's page (`/setups/<account>/<id>`, a 404 outside the caller's scope) add charts: Apache
   ECharts 5.5.1 (SVG renderer), vendored into the binary with its sha256 pinned by a test and
   served only by `bedrock-fleet`, never a CDN, under `script-src 'self'`. The logo and favicon

@@ -63,6 +63,11 @@ aside nav a .lbl{flex:1;margin-left:10px}
 .menu-theme[hidden]{display:none}
 .menu .seg button{min-height:0;padding:4px 8px;color:var(--muted);border-radius:0;font-size:12px}
 .menu .seg button[aria-pressed=true]{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
+.seg a{padding:4px 12px;color:var(--muted);text-decoration:none;transition:background .15s,color .15s}
+.seg a+a{border-left:1px solid var(--line)}
+.seg a:hover{color:var(--text);background:var(--panel2);text-decoration:none}
+.seg a[aria-current=page]{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
+.seg.tabs{display:flex;width:max-content;margin-top:8px;font-size:13px;background:var(--panel)}
 .menu .ver{display:block;padding:4px 8px 8px;color:var(--muted);font-size:12px}
 .menu hr{border:0;border-top:1px solid var(--line);margin:0 0 8px}
 /* The rail: icons only. Labels stay in the page for screen readers. */
@@ -156,6 +161,7 @@ select{padding-right:28px}
 .js .chart.drawn.as-table .plot{display:none}
 .js .chart.drawn.as-table .fallback{display:block}
 .fallback{max-height:280px;overflow:auto}
+.chart.nofallback:not(.drawn){display:none}
 .ranktable td:first-child{position:sticky;left:0;z-index:1;background:var(--panel);white-space:nowrap}
 .ranktable th:first-child{left:0;z-index:2}
 .ranktable tbody tr:hover td:first-child{background:var(--panel2)}

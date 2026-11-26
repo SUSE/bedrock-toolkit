@@ -88,7 +88,8 @@
     });
     return merge(base(), {
       legend: { show: false },
-      xAxis: { type: "category", data: d.trend.map(function (m) { return short(m.month).split(" ")[0]; }) },
+      // Month names alone, or with the year's last two digits when the bars span more than a year.
+      xAxis: { type: "category", data: d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; }) },
       yAxis: money({ type: "value" }),
       tooltip: { valueFormatter: function (v) { return usd(v); } },
       series: [

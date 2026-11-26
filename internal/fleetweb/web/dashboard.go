@@ -305,6 +305,8 @@ type cardLinks struct {
 	Spend, Forecast, Active, Reporting, Stale, Near string
 	// SpendLabel names where the spend card goes, for screen readers.
 	SpendLabel string
+	// Days and Months are Spend over time behind the spend and trend charts.
+	Days, Months string
 }
 
 // linksOf links each card to the page that lists what it counts, keeping the filters that page
@@ -323,11 +325,14 @@ func linksOf(q dashQuery, cur string) cardLinks {
 		}
 		return path + "?" + v.Encode()
 	}
+	days := with("/spend", "by", "day", "month", q.Month, "group", q.Group, "product", q.Product)
+	months := with("/spend", "by", "month", "month", q.Month, "months", "12", "group", q.Group, "product", q.Product)
 	if q.Month != cur {
-		return cardLinks{Spend: with("/days", "month", q.Month, "group", q.Group, "product", q.Product),
-			SpendLabel: "View the month's spend by day"}
+		return cardLinks{Spend: days, SpendLabel: "View the month's spend by day", Days: days, Months: months}
 	}
 	return cardLinks{
+		Days:       days,
+		Months:     months,
 		Spend:      with("/setups", "group", q.Group, "sort", "spend"),
 		SpendLabel: "View setups by spend",
 		Forecast:   with("/setups", "group", q.Group, "sort", "forecast"),

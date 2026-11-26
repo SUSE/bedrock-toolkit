@@ -34,14 +34,14 @@
 <div class="grid c2">
 <div class="card chart" data-chart="spend" data-src="dash-data">
 <div class="chead"><div><h3>Spend, month over month</h3><div class="hint">Aligned by day of month{{if $d.Charts.Forecast}} · dashed: forecast{{end}}</div></div>
-<div class="tools"><span class="seg" data-mode><button type="button" data-v="cumulative" aria-pressed="true">Cumulative</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
+<div class="tools"><a href="{{$d.Links.Days}}">View all</a><span class="seg" data-mode><button type="button" data-v="cumulative" aria-pressed="true">Cumulative</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
 <div class="plot" role="img" aria-label="Spend by day of month"></div>
 {{$f := $d.Charts.Forecast}}<div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Day</th>{{range $d.Charts.Series}}<th class="sortable num">{{.Name}} (cumulative)</th>{{end}}{{if $f}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
 {{range $day := days $d.Charts.Series $f}}<tr><td>{{$day}}</td>{{range $d.Charts.Series}}<td class="num">{{with atDay .Cumul $day}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}{{if $f}}<td class="num">{{with forecastOn $f $day true}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
 </tbody></table></div>
 </div>
 <div class="card chart small" data-chart="trend" data-src="dash-data">
-<div class="chead"><div><h3>Monthly trend</h3><div class="hint">Last 12 months{{if $d.Charts.TrendForecast}} · outline: forecast remainder{{end}}</div></div>{{template "charttable"}}</div>
+<div class="chead"><div><h3>Monthly trend</h3><div class="hint">Last 12 months{{if $d.Charts.TrendForecast}} · outline: forecast remainder{{end}}</div></div><div class="tools"><a href="{{$d.Links.Months}}">View all</a>{{template "charttable"}}</div></div>
 <div class="plot" role="img" aria-label="Spend per month"></div>
 {{$tf := $d.Charts.TrendForecast}}<div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Month</th><th class="sortable num">Active</th><th class="sortable num">Spend</th>{{if $tf}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
 {{range newestMonths $d.Charts.Trend}}<tr><td data-v="{{monthNum .Month}}">{{short .Month}}{{if .Partial}} *{{end}}</td><td class="num">{{.ActiveUsers}}</td><td class="num">${{money .TrackedUSD}}</td>{{if $tf}}<td class="num">{{if eq .Month $d.Query.Month}}${{money (deref $tf)}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}

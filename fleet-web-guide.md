@@ -364,8 +364,7 @@ is a 404, the same as one that doesn't exist.
 | `/regions` | Spend by the region users call from | `fleet report --by region` |
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
-| `/days` | Each day of a month | `fleet report --by day` |
-| `/months` | The last months | `fleet report --by month` |
+| `/spend` | Spend over time: a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
 | `/groups` | Each group's setups, users and spend | `fleet report --by group` |
 | `/access` | Who may see what: the global IdP groups, and each group's IdP groups and setups (global admins) | `fleet group list` |
 | `/audit` | Sign-ins, sign-outs and denials (global admins) | |
@@ -412,7 +411,7 @@ dashes and units left out (`spend`, `set-up`, `region`, `vs` for the change colu
 column is a 400 that lists the page's columns. Numbers sort largest first and text A to Z unless
 `dir` says otherwise; cells with no value (`-`) go last either way, and ties keep the page's
 order. **Active** (`3/9`) sorts by the active users, not the share. The day and month tables
-(`/days`, `/months`) list the newest first by default, and so does their CSV; `sort=date&dir=asc`
+(`/spend?by=day`, `/spend?by=month`) list the newest first by default, and so does their CSV; `sort=date&dir=asc`
 or `sort=month&dir=asc` gives the oldest first. `/setups` sorts by spend by
 default; the CLI's `fleet report --sort` keys (`spend`, `forecast`, `set-up`, `onboarded`) work
 the same here, and the other columns are web-only. The dashboard's setups, a setup's users, and

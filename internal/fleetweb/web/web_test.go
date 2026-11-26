@@ -173,7 +173,7 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-team-a", "idp-other")
 	for _, path := range []string{"/", "/api/dashboard", "/?compare=2026-04", "/setups", "/setups?format=csv", "/setups/111122223333/a1",
-		"/api/setups/111122223333/a1", "/regions", "/models?format=csv", "/products", "/products?format=csv", "/days", "/months?format=csv", "/groups", "/groups?format=csv",
+		"/api/setups/111122223333/a1", "/regions", "/models?format=csv", "/products", "/products?format=csv", "/spend", "/spend?by=month&format=csv", "/groups", "/groups?format=csv",
 		"/users?account=111122223333"} {
 		code, body, _ := a.get(t, path, c)
 		if code != 200 {
@@ -237,7 +237,7 @@ func TestSidebarAccount(t *testing.T) {
 func TestNoticesOneWay(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
-	for _, path := range []string{"/", "/setups", "/setups/111122223333/a1", "/groups", "/products", "/regions", "/models", "/days", "/months",
+	for _, path := range []string{"/", "/setups", "/setups/111122223333/a1", "/groups", "/products", "/regions", "/models", "/spend?by=day", "/spend?by=month",
 		"/users", "/users?account=111122223333", "/access", "/audit", "/setups?month=1999-01"} {
 		_, body, _ := a.get(t, path, c)
 		_, main, ok := strings.Cut(body, "<main")
@@ -359,7 +359,7 @@ func TestAccountNames(t *testing.T) {
 func TestBadFilters(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
-	for _, path := range []string{"/products?month=2026-13", "/products?month=2027-01", "/months?months=99", "/products?product=nope",
+	for _, path := range []string{"/products?month=2026-13", "/products?month=2027-01", "/spend?by=month&months=99", "/spend?by=week", "/products?product=nope",
 		"/setups?account=12", "/?month=2026-13", "/?month=2027-01", "/?compare=2026-05", "/?call_region=nowhere",
 		"/?compare=2026-01&compare=2026-02&compare=2026-03&compare=2026-04&compare=2025-01&compare=2025-02&compare=2025-03&compare=2025-04&compare=2025-05&compare=2025-06&compare=2025-07&compare=2025-08&compare=2025-09",
 		"/api/dashboard?month=2026-13"} {
@@ -445,7 +445,7 @@ func TestDashboardAndSetup(t *testing.T) {
 		t.Fatalf("setup: %d\n%s", code, body)
 	}
 	for _, path := range []string{"/?compare=2026-04&compare=2026-03", "/?compare=none&product=rancher&call_region=us-east-1", "/?month=2026-04",
-		"/setups/111122223333/a1?compare=2026-04", "/setups/444455556666/b1", "/regions", "/models", "/groups", "/products", "/days", "/months", "/audit"} {
+		"/setups/111122223333/a1?compare=2026-04", "/setups/444455556666/b1", "/regions", "/models", "/groups", "/products", "/spend", "/spend?by=month", "/audit"} {
 		if code, body, _ := a.get(t, path, c); code != 200 {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
@@ -547,5 +547,43 @@ func TestIdPLogoutPages(t *testing.T) {
 	_, body, _ = a.get(t, "/signed-out?idp=unavailable", nil)
 	if !strings.Contains(body, "couldn&#39;t be asked to sign you out") || strings.Contains(body, "and of your identity provider") {
 		t.Fatalf("IdP unavailable:\n%s", body)
+	}
+}
+
+func TestSpendOverTime(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	// The old pages redirect with their query, so bookmarks and CSV scripts keep working.
+	for path, want := range map[string]string{
+		"/days":                          "/spend?by=day",
+		"/months?format=csv&product=p1":  "/spend?by=month&format=csv&product=p1",
+		"/days?month=2026-04&group=team": "/spend?by=day&group=team&month=2026-04",
+	} {
+		code, _, h := a.get(t, path, c)
+		if code != http.StatusMovedPermanently || h.Get("Location") != want {
+			t.Errorf("%s: %d to %q, want 301 to %q", path, code, h.Get("Location"), want)
+		}
+	}
+	for by, chart := range map[string]string{"day": `data-chart="spend"`, "month": `data-chart="trend"`} {
+		code, body, _ := a.get(t, "/spend?by="+by, c)
+		if code != http.StatusOK {
+			t.Fatalf("by=%s: %d", by, code)
+		}
+		for _, want := range []string{chart, `id="spend-data"`, `href="/spend" title="Spend over time" aria-current="page"`,
+			`<input type="hidden" name="by" value="` + by + `">`, `aria-current="page">` + map[string]string{"day": "Day", "month": "Month"}[by] + `</a>`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("by=%s: no %s", by, want)
+			}
+		}
+		// Header sort links stay on the page and its view.
+		if !strings.Contains(body, `class="sorter" href="/spend?by=`+by+`&amp;`) {
+			t.Errorf("by=%s: sort links leave the view", by)
+		}
+	}
+	if _, body, _ := a.get(t, "/spend", c); !strings.Contains(body, `name="by" value="day"`) {
+		t.Error("/spend: want the day view by default")
+	}
+	if code, _, _ := a.get(t, "/spend?by=week", c); code != http.StatusBadRequest {
+		t.Errorf("by=week: %d, want 400", code)
 	}
 }

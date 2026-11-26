@@ -146,7 +146,9 @@ func (t table) columns(path string, q query) []sortColumn {
 			continue
 		}
 		v := q.values()
-		v.Del("by")
+		if path != "/spend" {
+			v.Del("by")
+		}
 		v.Set("sort", out[i].Key)
 		v.Del("dir")
 		if i+1 == t.sorted {
@@ -174,5 +176,5 @@ func (pg page) SortColumns() []sortColumn {
 	if pg.Result.Tables == nil {
 		return nil
 	}
-	return pg.Result.Tables[0].columns("/"+pg.View+"s", pg.Q)
+	return pg.Result.Tables[0].columns(viewPath(pg.View), pg.Q)
 }

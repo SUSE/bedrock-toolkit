@@ -242,7 +242,7 @@ The Theme Toggle Remembers Dark
 Filter Controls Line Up And Buttons Are Readable In Both Themes
     Sign In As    global
     @{pages}=    Create List    /    /setups?all=1    /setups/111122223333/dev    /users    /products
-    ...    /days    /months    /regions    /models    /groups    /access    /audit
+    ...    /spend    /spend?by=month    /regions    /models    /groups    /access    /audit
     FOR    ${theme}    IN    light    dark
         FOR    ${path}    IN    @{pages}
             Go To    ${path}
@@ -259,7 +259,7 @@ Notices Look The Same On Every Page
     ...    in an info button's tooltip, by keyboard too.
     Sign In As    global
     @{pages}=    Create List    /    /setups    /setups/111122223333/dev    /users    /users?account=111122223333
-    ...    /products    /days    /months    /regions    /models    /groups    /access    /audit
+    ...    /products    /spend    /spend?by=month    /regions    /models    /groups    /access    /audit
     FOR    ${path}    IN    @{pages}
         Go To    ${path}
         Notices Should Be Shared
@@ -399,16 +399,51 @@ Time Tables List The Newest First
     Should Be Equal    ${shown}    ${{['monthly-spend']}}
     ${wrap}=    Run Javascript    getComputedStyle(document.querySelector('table[data-for="monthly-spend"] tbody td')).whiteSpace + ' ' + getComputedStyle(document.querySelector('table[data-for="monthly-spend"] tbody td')).position
     Should Be Equal    ${wrap}    nowrap sticky
-    Go To    /months
+    Go To    /spend?by=month
     ${months}=    Table Column    Month
     ${sorted}=    Evaluate    sorted($months, reverse=True)
     Should Be Equal    ${months}    ${sorted}
     ${sort}=    Get Attribute    table#t0 th >> nth=0    aria-sort
     Should Be Equal    ${sort}    descending
-    Go To    /days
+    Go To    /spend?by=day
     ${dates}=    Table Column    Date
     ${sorted}=    Evaluate    sorted($dates, reverse=True)
     Should Be Equal    ${dates}    ${sorted}
+
+Spend Over Time Has A Chart Over Its Table
+    [Documentation]    Days and months are one page; the old pages redirect with their query.
+    Sign In As    global
+    Click And Wait For Navigation    nav[aria-label=Main] a[href="/spend"]
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /spend
+    Charts Should Render
+    ${drawn}=    Count Elements    .chart.drawn[data-chart=spend]
+    Should Be Equal As Integers    ${drawn}    1
+    ${rows}=    Count Elements    table#t0 tbody tr
+    Should Be True    ${rows} > 0
+    Click    .chart[data-chart=spend] .seg[data-mode] button[data-v=cumulative]
+    ${pressed}=    Get Attribute    .chart[data-chart=spend] .seg[data-mode] button[data-v=cumulative]    aria-pressed
+    Should Be Equal    ${pressed}    true
+    Click And Wait For Navigation    nav.seg.tabs >> text=Month
+    ${path}=    Current Path
+    Should Start With    ${path}    /spend?by=month
+    Charts Should Render
+    ${head}=    Get Text    table#t0 th
+    Should Start With    ${head}    Month
+    @{months}=    Option Values    select[name="month"]
+    Go To    /days?month=${months}[1]
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /spend?by=day&month=${months}[1]
+    Go To    /months
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /spend?by=month
+    ${current}=    Get Attribute    nav[aria-label=Main] a[href="/spend"]    aria-current
+    Should Be Equal    ${current}    page
+    Go To    /
+    Click And Wait For Navigation    .chart[data-chart=trend] .tools a >> text=View all
+    ${path}=    Current Path
+    Should Start With    ${path}    /spend?by=month
+    No Browser Errors
 
 Dashboard Cards Link To Their Rows
     [Documentation]    Each card opens the page and filter behind its number; a group admin stays in scope.

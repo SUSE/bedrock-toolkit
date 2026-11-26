@@ -91,8 +91,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /setups/{account}/{id}", s.setup)
 	mux.HandleFunc("GET /api/setups/{account}/{id}", s.setupAPI)
 	for _, v := range Views {
-		mux.HandleFunc("GET /"+v+"s", s.report)
+		if v != "day" && v != "month" {
+			mux.HandleFunc("GET /"+v+"s", s.report)
+		}
 	}
+	// Days and months are one page, Spend over time; the old paths keep bookmarks and scripts working.
+	mux.HandleFunc("GET /spend", s.report)
+	mux.HandleFunc("GET /days", spendRedirect("day"))
+	mux.HandleFunc("GET /months", spendRedirect("month"))
 	return headers(mux, s.Auth.FormActions)
 }
 
@@ -266,7 +272,18 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now().UTC()
 	vals := r.URL.Query()
-	vals.Set("by", strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "s"))
+	by := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "s")
+	if r.URL.Path == "/spend" {
+		by = vals.Get("by")
+		if by == "" {
+			by = "day"
+		}
+		if by != "day" && by != "month" {
+			http.Error(w, fmt.Sprintf("by: use day or month, not %q", by), http.StatusBadRequest)
+			return
+		}
+	}
+	vals.Set("by", by)
 	q, err := parseQuery(vals, now)
 	q.names = s.AccountNames
 	if q.By == "user" && len(q.Accounts) == 0 {
@@ -302,8 +319,43 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "report.html", pg)
 }
 
+// spendRedirect sends /days and /months to Spend over time, with the same query.
+func spendRedirect(by string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v := r.URL.Query()
+		v.Set("by", by)
+		http.Redirect(w, r, "/spend?"+v.Encode(), http.StatusMovedPermanently)
+	}
+}
+
+// SpendTabs are Spend over time's Day and Month switch, keeping the filters both have.
+func (pg page) SpendTabs() []crumb {
+	if pg.View != "day" && pg.View != "month" {
+		return nil
+	}
+	var out []crumb
+	for _, by := range []string{"day", "month"} {
+		q := pg.Q
+		q.By, q.Sort, q.Dir, q.Months = by, "", "", 6
+		out = append(out, crumb{map[string]string{"day": "Day", "month": "Month"}[by], "/spend?" + q.values().Encode()})
+	}
+	return out
+}
+
+// viewPath is the page of a view.
+func viewPath(view string) string {
+	if view == "day" || view == "month" {
+		return "/spend"
+	}
+	return "/" + view + "s"
+}
+
 func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) page {
-	pg := page{Title: viewTitles[q.By], Nav: q.By, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
+	nav := q.By
+	if nav == "day" || nav == "month" {
+		nav = "spend"
+	}
+	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
 		Global: v.Access.Global, Problems: v.Problems, Setups: len(v.Reports), NGroups: len(v.Groups),
 		Crumbs: []crumb{{"Fleet", "/"}, {viewTitles[q.By], ""}}}
 	for _, g := range v.Groups {

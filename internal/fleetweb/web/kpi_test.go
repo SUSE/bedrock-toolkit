@@ -99,7 +99,7 @@ func TestDashboardCardLinks(t *testing.T) {
 		}
 	}
 	_, page, _ = a.get(t, "/?month=2026-04", signIn(t, "idp-admins"))
-	if !strings.Contains(page, `href="/days?month=2026-04"`) || strings.Contains(page, `href="/users?`) || strings.Contains(page, `class="cardlink" href="/setups`) {
+	if !strings.Contains(page, `href="/spend?by=day&amp;month=2026-04"`) || strings.Contains(page, `href="/users?`) || strings.Contains(page, `class="cardlink" href="/setups`) {
 		t.Errorf("past month links:\n%s", page)
 	}
 }
