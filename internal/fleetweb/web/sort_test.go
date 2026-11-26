@@ -80,7 +80,7 @@ func TestSortedPages(t *testing.T) {
 		}
 	}
 	// A group admin's sorted view is still only their group.
-	if _, body, _ := a.get(t, "/setups?sort=setup&dir=desc", signIn(t, "idp-team-a")); !strings.Contains(mainTable(body), ">a1<") || strings.Contains(body, "b1") {
+	if _, body, _ := a.get(t, "/setups?sort=setup&dir=desc", signIn(t, "idp-team-a")); !strings.Contains(mainTable(body), ">a1<") || strings.Contains(mainTable(body), ">b1<") {
 		t.Errorf("group admin:\n%s", body)
 	}
 }

@@ -401,7 +401,8 @@ class FleetWeb:
 
     def sign_out(self):
         """Clicks Sign out and waits until the browser is back on the app's /signed-out page, by
-        way of the IdP when the app signs out there too."""
+        way of the IdP when the app signs out there too. Sign out is in the account menu."""
+        self.page.locator(".acct summary").click()
         self.page.locator('form[action="/logout"] button').first.click()
         self.page.wait_for_url(lambda u: u.startswith(self.base + "/signed-out"))
         self.page.wait_for_load_state("load")
@@ -482,6 +483,10 @@ class FleetWeb:
     def click(self, selector):
         self.page.locator(selector).first.click()
         self.page.wait_for_load_state("load")
+
+    def press_key(self, key):
+        """Presses a key (Playwright's name, e.g. Escape) on whatever has the focus."""
+        self.page.keyboard.press(key)
 
     def click_and_wait_for_navigation(self, selector):
         with self.page.expect_navigation():

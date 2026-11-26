@@ -219,7 +219,7 @@ func TestSidebarAccount(t *testing.T) {
 	}{{[]string{"idp-admins"}, "Global admin"}, {[]string{"idp-team-a", "idp-team-b"}, "Group admin: team-a, team-b"}} {
 		_, body, _ := a.get(t, "/products", signIn(t, c.groups...))
 		side := body[strings.Index(body, `<section class="acct"`):strings.Index(body, "</aside>")]
-		for _, want := range []string{`<span class="role">` + c.role + "</span>", "Data as of ", "not updating", "The last sync of the reports bucket failed", "v9.9.9 · Docs", `action="/logout"`} {
+		for _, want := range []string{`<span class="role">` + c.role + "</span>", "Not updating · ", "The last sync of the reports bucket failed", `<details class="menu-wrap" id="acct-menu">`, `data-theme-pick="system"`, "Version v9.9.9", `action="/logout"`} {
 			if !strings.Contains(side, want) {
 				t.Errorf("%v: no %q in\n%s", c.groups, want, side)
 			}
@@ -229,7 +229,7 @@ func TestSidebarAccount(t *testing.T) {
 		}
 	}
 	a = newApp(t, func(s *Server) { s.Ingest = nil })
-	if _, body, _ := a.get(t, "/products", signIn(t, "idp-admins")); strings.Contains(body, "not updating") {
+	if _, body, _ := a.get(t, "/products", signIn(t, "idp-admins")); strings.Contains(body, "Not updating") || !strings.Contains(body, "Updated ") {
 		t.Errorf("fresh data marked stale")
 	}
 }

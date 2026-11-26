@@ -246,18 +246,44 @@
     show();
   }
 
+  // The theme picker in the account menu: light, dark, or the system's (no saved choice).
   function theme() {
-    var b = document.getElementById("theme");
-    if (!b) return;
-    b.hidden = false;
-    b.addEventListener("click", function () {
-      var dark = root.getAttribute("data-theme") === "dark" ||
-        (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
-      var next = dark ? "light" : "dark";
-      root.setAttribute("data-theme", next);
-      try { localStorage.setItem("theme", next); } catch (e) {}
-      charts.forEach(function (c) { c.draw(); });
+    var box = document.getElementById("theme");
+    if (!box) return;
+    box.hidden = false;
+    var picks = box.querySelectorAll("[data-theme-pick]");
+    function mark() {
+      var cur = root.getAttribute("data-theme") || "system";
+      picks.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-pick") === cur)); });
+    }
+    picks.forEach(function (b) {
+      b.addEventListener("click", function () {
+        var t = b.getAttribute("data-theme-pick");
+        try {
+          if (t === "system") localStorage.removeItem("theme"); else localStorage.setItem("theme", t);
+        } catch (e) {}
+        if (t === "system") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", t);
+        mark();
+        charts.forEach(function (c) { c.draw(); });
+      });
     });
+    mark();
+  }
+
+  // The account menu (a details element): aria-expanded on its summary, Esc and a click outside close it.
+  function menu() {
+    var d = document.getElementById("acct-menu");
+    if (!d) return;
+    var sum = d.querySelector("summary");
+    function sync() { sum.setAttribute("aria-expanded", String(d.open)); }
+    d.addEventListener("toggle", sync);
+    // The toggle event comes a task later; the click (or Enter/Space) flips the state right away.
+    sum.addEventListener("click", function () { sum.setAttribute("aria-expanded", String(!d.open)); });
+    sync();
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && d.open) { d.open = false; sync(); sum.focus(); }
+    });
+    document.addEventListener("click", function (e) { if (d.open && !d.contains(e.target)) { d.open = false; sync(); } });
   }
 
   // The sidebar toggle: the rail shows icons only; the choice is kept like the theme.
@@ -297,6 +323,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("mouseover", tip);
     document.addEventListener("focusin", tip);
+    menu();
     theme();
     rail();
     // The ID list follows the account: IDs of other accounts are hidden, and a chosen ID that

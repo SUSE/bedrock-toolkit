@@ -359,11 +359,15 @@ is a 404, the same as one that doesn't exist.
 | `/access` | Who may see what: the global IdP groups, and each group's IdP groups and setups (global admins) | `fleet group list` |
 | `/audit` | Sign-ins, sign-outs and denials (global admins) | |
 
-The foot of the sidebar shows who you are and your role (**Global admin**, or **Group admin:**
-and your groups), **Data as of** the time the app last loaded the reports (with **not updating**
-when it can't read its database or the last bucket sync failed; hover it for the latest report's
-time), the theme switch, **Sign out**, and the version with a link to this guide. The button next
-to the logo collapses the sidebar to icons; the app remembers it in this browser.
+The foot of the sidebar shows **Updated** and the time the app last loaded the reports (with the
+date when it isn't today; hover it for the latest report's time). It turns amber and reads **Not
+updating** when the app can't read its database or the last bucket sync failed. Below it is your
+account: who you are and your role (**Global admin**, or **Group admin:** and your groups). Click
+it, or press Enter on it, for the account menu: the theme (**Light**, **Dark**, or **System** to
+follow the browser), **Docs** (this guide), the version, and **Sign out**. Esc or a click outside
+closes the menu. The button next to the logo collapses the sidebar to icons; the app remembers it
+in this browser. The rail keeps the freshness icon (amber when stale) and your initials, which
+open the same menu.
 
 Every page shows its notices the same way: in boxes right under the title and filters, above the
 tables, marked **info** (for example how many removed setups are hidden), **warning** (missing

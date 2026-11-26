@@ -41,16 +41,30 @@ aside button:hover{background:#ffffff14;color:#fff}
 .rail-toggle{padding:6px;color:var(--side-muted)}
 aside nav{flex:1 0 auto}
 aside nav a .lbl{flex:1;margin-left:10px}
-.acct{border-top:1px solid #ffffff1a;margin-top:16px;padding:14px 4px 0;font-size:13px}
-.me{display:flex;gap:10px;align-items:center;min-width:0}
-.me .lbl{display:flex;flex-direction:column;min-width:0}
-.me .user{color:#fff;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.me .role{color:var(--side-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Account area: the data's freshness, then one row that opens the account menu. */
+.acct{border-top:1px solid #ffffff1a;margin-top:16px;padding-top:12px;position:relative}
+.asof{display:flex;gap:8px;align-items:center;margin:0 0 4px;padding:0 10px;color:var(--side-muted);font-size:12px;line-height:16px;white-space:nowrap;overflow:hidden}.asof .ico{width:14px;height:14px}
+.asof .lbl{overflow:hidden;text-overflow:ellipsis}
+.asof.stale{color:#fbbf24}
+.menu-wrap>summary{list-style:none}.menu-wrap>summary::-webkit-details-marker{display:none}
+.me{display:flex;gap:10px;align-items:center;min-width:0;padding:8px 10px;border-radius:8px;cursor:pointer;transition:background .15s}
+.me:hover,.menu-wrap[open]>.me{background:var(--side-on)}
+.me>.lbl{display:flex;flex-direction:column;min-width:0;flex:1}
+.me .user{color:#fff;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:18px}
+.me .role{color:var(--side-muted);font-size:12px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.me .more{color:var(--side-muted);display:flex;flex:none}.me:hover .more{color:#fff}
 .acct .avatar{background:var(--side-on);color:#7ee2b0}
-.asof{display:flex;gap:6px;align-items:center;margin:12px 0 6px;padding:0 4px;color:var(--side-muted);font-size:11.5px;white-space:nowrap}.asof .ico{width:15px;height:15px}
-.asof.stale{color:#fbbf24;font-weight:600}
-.acts{display:flex;gap:2px;flex-wrap:wrap}.acts form{margin:0}
-.ver{display:block;padding:6px 8px 0;color:var(--side-muted);font-size:11px}.ver:hover{color:#fff}
+.menu{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:30;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.28);padding:8px;font-size:14px}
+.menu .item{display:flex;align-items:center;gap:8px;width:100%;padding:8px;border-radius:6px;color:var(--text);font:inherit;background:none;border:0;cursor:pointer;text-align:left;min-height:0}
+.menu .item:hover{background:var(--panel2);text-decoration:none}.menu .item .ico{color:var(--muted)}
+.menu form{margin:0}
+.menu-theme{display:flex;flex-direction:column;gap:4px;padding:4px 8px 8px;color:var(--muted);font-size:12px}
+.menu .seg{display:flex}.menu .seg button{flex:1}
+.menu-theme[hidden]{display:none}
+.menu .seg button{min-height:0;padding:4px 8px;color:var(--muted);border-radius:0;font-size:12px}
+.menu .seg button[aria-pressed=true]{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
+.menu .ver{display:block;padding:4px 8px 8px;color:var(--muted);font-size:12px}
+.menu hr{border:0;border-top:1px solid var(--line);margin:0 0 8px}
 /* The rail: icons only. Labels stay in the page for screen readers. */
 :root.rail .app{grid-template-columns:68px minmax(0,1fr)}
 :root.rail aside{padding:18px 10px 14px}
@@ -58,14 +72,14 @@ aside nav a .lbl{flex:1;margin-left:10px}
 :root.rail .side-head{flex-direction:column;gap:12px}
 :root.rail .logo{margin:0}
 :root.rail .rail-toggle .ico{transform:scaleX(-1)}
+:root.rail aside{overflow:visible;z-index:20}
+:root.rail .acct{display:flex;flex-direction:column;align-items:center;gap:4px}
+:root.rail .asof{padding:4px;justify-content:center}
+:root.rail .me{padding:4px;justify-content:center}
+:root.rail .menu{left:calc(100% + 12px);right:auto;bottom:0;width:240px}
 :root.rail aside nav a{justify-content:center;position:relative;padding:9px 0}
 :root.rail aside nav .count{position:absolute;top:1px;right:2px;padding:0 4px;font-size:10px;line-height:15px}
 :root.rail aside nav small{height:1px;margin:12px 6px;background:#ffffff1a;font-size:0}
-:root.rail .acct{padding:12px 0 0;display:flex;flex-direction:column;align-items:center;gap:6px}
-:root.rail .me{justify-content:center}
-:root.rail .asof{margin:0;padding:6px}
-:root.rail .acts{flex-direction:column;align-items:center}
-:root.rail .ver{display:none}
 .logo:hover{text-decoration:none}
 .logo img{width:42px;height:22px;flex:none}
 /* The SUSE brand has a light-background chameleon (dot eye) and a dark-background one (filled eye). */
@@ -209,8 +223,10 @@ dt{color:var(--muted)}dd{margin:0;min-width:0}
   aside nav .ico{display:none}aside nav a .lbl{margin-left:0}
   :root.rail aside .lbl{position:static;width:auto;height:auto;overflow:visible;clip:auto}
   :root.rail aside nav a{padding:8px 10px}:root.rail aside nav .count{position:static}
-  .acct,:root.rail .acct{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 0 0}
-  .asof,:root.rail .asof{margin:0}.acts,:root.rail .acts{flex-direction:row}.ver{padding:0}
+  aside,:root.rail aside{overflow:visible;position:relative;z-index:20}
+  .acct,:root.rail .acct{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px}
+  .asof,:root.rail .asof{margin:0;padding:0}
+  .menu,:root.rail .menu{top:calc(100% + 8px);bottom:auto;left:auto;right:0;width:260px}
   .c2,.c3,.c12,.k4{grid-template-columns:1fr}.k5{grid-template-columns:repeat(2,minmax(0,1fr))}
   main{padding:0 14px 32px}.top{margin:0 -14px 16px;padding:0 14px}
 }

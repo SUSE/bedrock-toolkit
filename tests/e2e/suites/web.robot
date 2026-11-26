@@ -175,7 +175,9 @@ The Sidebar Collapses To A Rail And Remembers It
     ...    kept across pages, with the labels still there for screen readers and tooltips.
     Sign In As    global    /setups
     ${asof}=    Get Text    .acct .asof
-    Should Match Regexp    ${asof}    ^Data as of \\d+ \\w+ \\d\\d:\\d\\d UTC$
+    Should Match Regexp    ${asof}    ^Updated (\\d+ \\w+ )?\\d\\d:\\d\\d UTC$
+    ${lines}=    Run JavaScript    Math.round(document.querySelector('.acct .asof').getBoundingClientRect().height)
+    Should Be True    ${lines} <= 20    the freshness line does not wrap (${lines}px)
     ${foot}=    Count Elements    main .hint:has-text("Last report received")
     Should Be Equal As Integers    ${foot}    0    freshness is shown once, in the sidebar
     ${expanded}=    Get Attribute    \#rail    aria-expanded
@@ -196,16 +198,32 @@ The Sidebar Collapses To A Rail And Remembers It
     ${rail}=    Run JavaScript    document.documentElement.classList.contains('rail')
     Should Be True    ${rail}    the rail is kept across pages
     Buttons Should Be Readable    4.5
+    Click    .acct summary
+    ${expanded}=    Get Attribute    .acct summary    aria-expanded
+    Should Be Equal    ${expanded}    true
+    ${menu}=    Run JavaScript    (r => r.width > 200 && r.left >= document.querySelector('aside').getBoundingClientRect().right)(document.querySelector('.acct .menu').getBoundingClientRect())
+    Should Be True    ${menu}    the rail's avatar opens the menu beside the rail
+    Press Key    Escape
+    ${expanded}=    Get Attribute    .acct summary    aria-expanded
+    Should Be Equal    ${expanded}    false
+    ${focus}=    Run JavaScript    document.activeElement === document.querySelector('.acct summary')
+    Should Be True    ${focus}    Esc gives the focus back to the account button
     Click    \#rail
     ${expanded}=    Get Attribute    \#rail    aria-expanded
     Should Be Equal    ${expanded}    true
     No Browser Errors
 
 The Theme Toggle Remembers Dark
+    [Documentation]    The theme is picked in the account menu: Light, Dark, or the system's.
     Sign In As    global
     ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
     Should Be Equal    ${theme}    ${None}
-    Click    \#theme
+    Click    .acct summary
+    ${pressed}=    Get Attribute    [data-theme-pick="system"]    aria-pressed
+    Should Be Equal    ${pressed}    true
+    ${docs}=    Get Attribute    .acct .menu a.item    href
+    Should End With    ${docs}    /fleet-web-guide.md
+    Click    [data-theme-pick="dark"]
     ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
     Should Be Equal    ${theme}    dark
     Reload Page
@@ -216,6 +234,10 @@ The Theme Toggle Remembers Dark
     Should Not Contain    ${light}    ${bg}
     Charts Should Render
     Take Screenshot    dashboard-dark
+    Click    .acct summary
+    Click    [data-theme-pick="system"]
+    ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme') + ' ' + localStorage.getItem('theme')
+    Should Be Equal    ${theme}    null null    System follows the browser again
 
 Filter Controls Line Up And Buttons Are Readable In Both Themes
     Sign In As    global
@@ -378,6 +400,7 @@ Sign Out Ends The Session
     Sign In As    global
     @{cookies}=    Cookie Names
     Should Not Be Empty    ${cookies}
+    Click    .acct summary
     Click And Wait For Navigation    form[action="/logout"] button
     ${path}=    Current Path
     Should Start With    ${path}    /signed-out

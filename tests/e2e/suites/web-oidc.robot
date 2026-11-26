@@ -114,6 +114,7 @@ Sign Out Ends The App's Session
     ...    the IdP is off by default), so signing in again needs no password while it lasts. (On the app
     ...    without offline_access: Keycloak ends the browser's session once it gives an offline token.)
     Sign In With The IdP    alice    idp-no-refresh
+    Click    .acct summary
     Click And Wait For Navigation    form[action="/logout"] button
     ${path}=    Current Path
     Should Be Equal    ${path}    /signed-out

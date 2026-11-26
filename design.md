@@ -792,8 +792,10 @@ admin makes a group of its account.
   are the SUSE chameleon from suse.com (see the [web app guide](fleet-web-guide.md#security)), also
   embedded: the dark-background variant in the always-dark sidebar, the light or dark one by theme
   on the sign-in and signed-out pages, the light one as the favicon. The sidebar ends in the
-  account area (name, role, "Data as of" the snapshot's load time with the stale warning when the
-  database or the last bucket sync fails, theme, Sign out, version and docs); the top bar keeps only
+  account area: one "Updated" line with the snapshot's load time (amber "Not updating" when the
+  database or the last bucket sync fails), then one account row (initials, name, role) that opens a
+  menu (a `details` element, no ARIA menu role; app.js keeps `aria-expanded` and closes it on Esc or
+  an outside click) with the theme (light, dark or system), docs, the version and Sign out; the top bar keeps only
   the breadcrumbs. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
   readers, link titles as tooltips), kept in `localStorage` like the theme and applied before the
   first paint by `theme.js`; below 960 px it stays a top bar. Notes use one notice component

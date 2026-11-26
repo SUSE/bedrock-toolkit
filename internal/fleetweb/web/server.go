@@ -236,7 +236,7 @@ type page struct {
 	Error   string
 	Updated string
 	Loaded  string
-	// LoadedShort is Loaded for the sidebar's "Data as of" line.
+	// LoadedShort is Loaded for the sidebar's "Updated" line: the time, and the day unless today.
 	LoadedShort string
 	// Stale says why the data is not updating, if it isn't.
 	Stale    string
@@ -311,6 +311,9 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 	}
 	pg.Loaded = v.LoadedAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	pg.LoadedShort = v.LoadedAt.UTC().Format("2 Jan 15:04 UTC")
+	if v.LoadedAt.UTC().Format(time.DateOnly) == now.UTC().Format(time.DateOnly) {
+		pg.LoadedShort = v.LoadedAt.UTC().Format("15:04 UTC")
+	}
 	pg.Version = s.Version
 	switch {
 	case s.Data.Err() != nil:
