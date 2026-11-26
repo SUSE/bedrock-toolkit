@@ -15,6 +15,7 @@ is in the [README](README.md).
 | [`AGENTS.md`](AGENTS.md) | Instructions for coding agents: checks, AWS safety, e2e pitfalls, commits |
 | `cmd/bedrock-admin/` | Admin CLI |
 | `cmd/bedrock/` | User CLI |
+| `cmd/bedrock-fleet/` | Fleet CLI for the central admin and group readers; its commands are in `internal/fleetcli/` |
 | `cmd/bedrock-fleet-web/` | The fleet web app; its packages are under `internal/fleetweb/` (store, ingest, data, auth, web, config) |
 | `cmd/monthly-unpause/` | The monthly Lambda (`provided.al2023`), embedded in `bedrock-admin` by `make build` and releases (not `go install`) |
 | `internal/` | Shared packages: config, plan and apply, account steps, users, pause, usage (Parquet reader), fleet (`users` and central reports), the user CLI |
@@ -45,11 +46,12 @@ the build works, but `bedrock-admin` has no Lambda to deploy.
 
 ### Docs and e2e suites
 
-`internal/docs` tests the Markdown docs against both CLIs' command trees, with `go test`:
+`internal/docs` tests the Markdown docs against the CLIs' command trees, with `go test`:
 
-- each command is in the command tables of `README.md`, `admin-guide.md` (all but `fleet`),
-  `user-guide.md` and the CLI rows of `design.md`, and each table row is a real command;
-- every `bedrock` or `bedrock-admin` line in a `bash` or `sh` code block, or after a `$ ` prompt in
+- each command is in the command tables of `README.md`, `admin-guide.md`, `user-guide.md` and the
+  CLI rows of `design.md`, each `bedrock-fleet` command is in `central-admin-guide.md`, and each
+  table row is a real command;
+- every `bedrock`, `bedrock-admin` or `bedrock-fleet` line in a `bash` or `sh` code block, or after a `$ ` prompt in
   another block, parses: known command and flags, valid arguments, required flags set;
 - commands in inline code have known flags.
 

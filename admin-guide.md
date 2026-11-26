@@ -1348,16 +1348,16 @@ stays for the users' own usage files.
 
 Your setup can write its reports to the bucket but not read them back: the bucket is the central
 admin's. For your own setup's users and spend, use `bedrock-admin usage`; it reads your setup's own
-cost export (see [7. Read spend](#7-read-spend)). `fleet report --bucket <bucket>` with your profile
+cost export (see [7. Read spend](#7-read-spend)). `bedrock-fleet report --bucket <bucket>` with your profile
 fails with `may not read s3://<bucket>`.
 
 If you want the fleet views (`--by product`, `--by day`, `--by month`) of your account's setups, or
 follow several teams' setups, ask the central admin to make a group of them; a group can be one
-whole account (`fleet group add <name> --member <your account>`). See
+whole account (`bedrock-fleet group add <name> --member <your account>`). See
 [For a group's admin](central-admin-guide.md#for-a-groups-admin).
 
 For the [fleet web app](fleet-web-guide.md)'s view of your account alone, its setups and their
-users, ask the central admin to make your IdP group the account's admins (`fleet account set`, see
+users, ask the central admin to make your IdP group the account's admins (`bedrock-fleet account set`, see
 [Account admins](central-admin-guide.md#account-admins)).
 
 The central admin's side (`bedrock-fleet`) is in the

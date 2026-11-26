@@ -446,7 +446,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		case hidden > 0:
 			res.Tables[0].Empty = "No installed setups."
 		default:
-			res.Tables[0].Empty = "No setups report to the fleet yet: run bedrock-admin fleet join in a setup's account."
+			res.Tables[0].Empty = "No setups report to the fleet yet: add the report: section that bedrock-fleet init prints to a setup's bedrock.yaml, then run bedrock-admin apply."
 		}
 		return res
 	}
@@ -684,7 +684,7 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		t.Rows = append(t.Rows, []cell{key(g.Group), num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
 		res.CSVRows = append(res.CSVRows, []string{g.Group, fmt.Sprint(len(g.Members)), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
 	}
-	t.Empty = "No groups yet: bedrock-admin fleet group create makes one."
+	t.Empty = "No groups yet: bedrock-fleet group add makes one."
 	res.Tables = []table{t}
 	if len(sums) == 0 {
 		return res

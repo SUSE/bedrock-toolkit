@@ -41,9 +41,10 @@ account, and you choose who may write to it.
 
 ## What you need
 
-- `bedrock-admin` (the same binary the teams use). `fleet` commands need no `bedrock.yaml`; if you
-  are also a team admin, `-f bedrock.yaml` lends them the file's `profile:`, and its `region:` when
-  the profile has none.
+- `bedrock-fleet`, installed like the other CLIs (`install.sh ... | sh -s -- bedrock-fleet`; see the
+  [README](README.md#install)). It needs no `bedrock.yaml`; if you are also a team admin,
+  `-f bedrock.yaml` lends it the file's `profile:`, and its `region:` when the profile has none.
+  These commands used to be under `bedrock-admin`, which no longer has them.
 - A profile of the account that should hold the bucket (`--profile`, or `AWS_PROFILE`, or the
   default profile, as for every `bedrock-admin` command), with rights to create and configure an S3
   bucket (`s3:CreateBucket`, `s3:PutBucketPolicy`, `s3:PutBucketVersioning`,
@@ -486,7 +487,8 @@ point and no readers. A setup's admin keeps using `bedrock-admin usage` in their
 ## For a group's admin
 
 You follow a team's setups. The central admin added you as a reader of a group and gave you a
-`fleet group use` command. Allow your role or user, in your account's IAM, `s3:GetObject` on
+`bedrock-fleet group use` command. Install `bedrock-fleet` (`install.sh ... | sh -s -- bedrock-fleet`;
+see the [README](README.md#install)). Allow your role or user, in your account's IAM, `s3:GetObject` on
 `<access point ARN>/object/*` and `s3:ListBucket` on the access point ARN, then run, with your own
 profile:
 

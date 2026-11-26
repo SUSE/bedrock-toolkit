@@ -72,7 +72,7 @@
 <div class="card"><div class="chead"><div><h3>By product</h3><div class="hint">Spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/products?month={{$d.Query.Month}}">View all</a></div>
 {{range $d.Products}}{{template "hb" (dict "Row" . "Class" "" "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No product usage yet.</p>{{end}}</div>
 {{if .ShowGroups}}<div class="card"><div class="chead"><div><h3>By group</h3><div class="hint">Fleet groups{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/groups">View all</a></div>
-{{range $d.Groups}}{{template "hb" (dict "Row" . "Class" (or (and (eq .Key "(no group)") "c7") "c2") "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No groups yet: <code>bedrock-admin fleet group add</code></p>{{end}}</div>{{end}}
+{{range $d.Groups}}{{template "hb" (dict "Row" . "Class" (or (and (eq .Key "(no group)") "c7") "c2") "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No groups yet: <code>bedrock-fleet group add</code></p>{{end}}</div>{{end}}
 </div>
 
 <div class="card">
@@ -85,7 +85,7 @@
 {{if $cmp}}<td class="num delta" data-v="{{with .Stats.ChangePercent}}{{.}}{{end}}">{{with change .Stats.ChangePercent true}}<span class="{{.Class}}">{{.Text}}</span>{{else}}<span class="flat">—</span>{{end}}</td>{{end}}
 <td class="num" data-v="{{with .Stats.ForecastUSD}}{{.}}{{end}}">{{with .Stats.ForecastUSD}}${{dollars .}}{{else}}<span class="flat">—</span>{{end}}</td>
 <td data-v="{{.Report.ReportedAt.Unix}}">{{.Report.ReportedAt.UTC.Format "Jan 2 15:04"}}</td></tr>
-{{else}}{{template "empty" (list "10" "No setups report to the fleet yet: run bedrock-admin fleet join in a setup's account.")}}{{end}}
+{{else}}{{template "empty" (list "10" "No setups report to the fleet yet: add the report: section that bedrock-fleet init prints to a setup's bedrock.yaml, then run bedrock-admin apply.")}}{{end}}
 </tbody></table></div>
 </div>
 {{template "foot" .}}{{end}}

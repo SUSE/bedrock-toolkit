@@ -86,14 +86,15 @@ func section(t *testing.T, doc, start, end string) string {
 
 func TestCommandTables(t *testing.T) {
 	r := roots()
-	admin, user := commands(r["bedrock-admin"]), commands(r["bedrock"])
+	admin, user, fleetCmds := commands(r["bedrock-admin"]), commands(r["bedrock"]), commands(r["bedrock-fleet"])
 	readme := read(t, "README.md")
 	cases := []struct {
 		doc, prefix, text string
 		want              []string
 	}{
-		{"README.md (bedrock-admin)", "", section(t, readme, "`bedrock-admin`, for the account admin:", "`bedrock`, for users:"), admin},
+		{"README.md (bedrock-admin)", "", section(t, readme, "`bedrock-admin`, for the account admin:", "`bedrock-fleet`, for the central admin"), admin},
 		{"README.md (bedrock)", "", section(t, readme, "`bedrock`, for users:", "## "), user},
+		{"README.md (bedrock-fleet)", "", section(t, readme, "`bedrock-fleet`, for the central admin", "`bedrock`, for users:"), fleetCmds},
 		{"admin-guide.md", "bedrock-admin ", section(t, read(t, "admin-guide.md"), "## Commands", "## "), admin},
 		{"user-guide.md", "bedrock ", section(t, read(t, "user-guide.md"), "## Commands", "## "), user},
 	}
@@ -111,7 +112,7 @@ func TestCommandTables(t *testing.T) {
 		}
 	}
 	design := read(t, "design.md")
-	for bin, names := range map[string][]string{"bedrock-admin": admin, "bedrock": user} {
+	for bin, names := range map[string][]string{"bedrock-admin": admin, "bedrock": user, "bedrock-fleet": fleetCmds} {
 		row := regexp.MustCompile("(?m)^\\| `" + bin + "` \\|.*$").FindString(design)
 		if row == "" {
 			t.Fatalf("design.md: no CLI row for %s", bin)
@@ -123,7 +124,7 @@ func TestCommandTables(t *testing.T) {
 		}
 	}
 	central := read(t, "central-admin-guide.md")
-	for _, n := range commands(r["bedrock-fleet"]) {
+	for _, n := range fleetCmds {
 		if !strings.Contains(central, "bedrock-fleet "+n) {
 			t.Errorf("central-admin-guide.md lacks bedrock-fleet %s", n)
 		}

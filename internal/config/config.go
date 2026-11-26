@@ -91,7 +91,7 @@ type WebSearch struct {
 }
 
 // Report turns on central reporting: a summary of this setup is written to a bucket that a central
-// admin owns (see bedrock-admin fleet). Off when Bucket is empty.
+// admin owns (see bedrock-fleet). Off when Bucket is empty.
 type Report struct {
 	Bucket string `yaml:"bucket,omitempty" json:"bucket,omitempty"`
 	// Region of the bucket.

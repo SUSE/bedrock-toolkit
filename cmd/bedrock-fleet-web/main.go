@@ -1,4 +1,4 @@
-// Command bedrock-fleet-web serves the fleet report on the web: the views of bedrock-admin fleet report
+// Command bedrock-fleet-web serves the fleet report on the web: the views of bedrock-fleet report
 // for global and group admins, signed in with OIDC, from a database the report bucket feeds.
 package main
 

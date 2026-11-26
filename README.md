@@ -66,17 +66,19 @@ macOS and Linux, amd64 and arm64. The installer needs only `sh` and `curl`:
 curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | sh -s -- bedrock
 # Admins
 curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | sh -s -- bedrock-admin
+# Central admins and group readers
+curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | sh -s -- bedrock-fleet
 ```
 
 It installs the latest release to `/usr/local/bin`, or `~/.local/bin` when that isn't writable, after
-checking the download against `checksums.txt`. Name both CLIs to install both. `VERSION` picks
+checking the download against `checksums.txt`. Name several CLIs to install them all. `VERSION` picks
 another release and `INSTALL_DIR` another directory; set them on `sh`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | VERSION=v1.2.0 INSTALL_DIR=~/bin sh -s -- bedrock bedrock-admin
 ```
 
-**Windows:** Download the `.zip` archive for your architecture from the [releases page](https://github.com/SUSE/bedrock-toolkit/releases), extract it, and place `bedrock.exe` or `bedrock-admin.exe` in a directory on your `PATH`.
+**Windows:** Download the `.zip` archive for your architecture from the [releases page](https://github.com/SUSE/bedrock-toolkit/releases), extract it, and place `bedrock.exe`, `bedrock-admin.exe` or `bedrock-fleet.exe` in a directory on your `PATH`.
 
 <details>
 <summary>Release files and building from source</summary>
@@ -87,6 +89,9 @@ curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.s
 | `bedrock-admin_<version>_windows_<arch>.zip` | `bedrock-admin.exe` (Windows) |
 | `bedrock_<version>_<os>_<arch>.tar.gz` | `bedrock` (macOS, Linux) |
 | `bedrock_<version>_windows_<arch>.zip` | `bedrock.exe` (Windows) |
+| `bedrock-fleet_<version>_<os>_<arch>.tar.gz` | `bedrock-fleet` (macOS, Linux) |
+| `bedrock-fleet_<version>_windows_<arch>.zip` | `bedrock-fleet.exe` (Windows) |
+| `bedrock-fleet-web_<version>_<os>_<arch>.tar.gz` | `bedrock-fleet-web`, the fleet web app (macOS, Linux; also a container image) |
 | `checksums.txt` | SHA-256 of every archive |
 
 `<os>` is `darwin` (macOS) or `linux`, and `<arch>` is `amd64` or `arm64`. Windows releases are packaged as `.zip` files containing `.exe` binaries. To install by hand, download the archive from the [releases page](https://github.com/SUSE/bedrock-toolkit/releases), unpack it, and put the binary on your `PATH`.
@@ -96,6 +101,7 @@ With Go installed, you can also build from source:
 ```bash
 go install github.com/SUSE/bedrock-toolkit/cmd/bedrock@latest
 go install github.com/SUSE/bedrock-toolkit/cmd/bedrock-admin@latest
+go install github.com/SUSE/bedrock-toolkit/cmd/bedrock-fleet@latest
 ```
 
 A `bedrock-admin` built by `go install` has no monthly Lambda inside, because the Lambda package is
@@ -151,6 +157,16 @@ bedrock models                       # the models you may use
 | `move` | Replaces another setup in the account with this one: offboards its users and uninstalls it |
 | `block` | Blocks model calls outside personal roles: `policy` writes the policy and instructions for your AWS Organizations admin, who runs `apply`; `status` shows which permission sets carry the deny |
 
+`bedrock-fleet`, for the central admin who collects every setup's reports, and the admins who read some of them ([central admin guide](central-admin-guide.md)):
+
+| Command | What it does |
+| --- | --- |
+| `init` | Creates the central report bucket that setups report to, and optionally the web app's event queue |
+| `report` | Every setup's latest report, or users, spend per product, day, month, region, model or group, also as CSV or Markdown to share |
+| `show` | One setup: its configuration, usage and users |
+| `group` | Groups of setups whose admins may read them, read-only, through an S3 access point (`add`, `remove`, `list`, `show`, `use`) |
+| `account` | Account admins: the IdP groups that see an account, or one of its setups, in the web app (`set`, `remove`, `list`) |
+
 `bedrock`, for users:
 
 | Command | What it does |
@@ -164,7 +180,7 @@ bedrock models                       # the models you may use
 | `usage` | Shows this month's spend against your budget, whether you are paused, and spend per day and per model |
 | `models` | Lists the models you may use in your profile's region |
 
-Both CLIs exit with 0 when everything is fine, 1 on an error, and 2 when they ran but found a
+The CLIs exit with 0 when everything is fine, 1 on an error, and 2 when they ran but found a
 problem. Run `<command> --help` for the flags.
 
 ## Documents

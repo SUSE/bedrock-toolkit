@@ -34,11 +34,12 @@ up, see the [admin guide](admin-guide.md). Users follow the [user guide](user-gu
 - Everything is headless: flags, `--json`, `--yes` and meaningful exit codes (0 ok, 1 error, 2 ran
   fine but found a problem).
 
-There are two CLIs:
+There are three CLIs:
 
 | CLI | For | Commands |
 | --- | --- | --- |
 | `bedrock-admin` | The account admin | `login`, `whoami`, `configure`, `doctor`, `models`, `plan`, `apply`, `export`, `uninstall`, `move`, `setups`, `users`, `pause`, `unpause`, `usage`, `block` |
+| `bedrock-fleet` | The central admin, group readers | `init`, `report`, `show`, `group`, `account` |
 | `bedrock` | Users | `configure`, `login`, `whoami`, `setup`, `doctor`, `claude`, `models`, `usage` |
 
 ## 2. Key concepts
@@ -854,7 +855,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   queue `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` and
   `sqs:ListQueueTags` (with `sqs:ListQueues` on `*`, which can't be narrowed, to find it). It never
   writes to S3 or changes groups.
-- **Events** (`fleet init --events`, `internal/admincli/fleetevents.go`): an SSE SQS queue
+- **Events** (`fleet init --events`, `internal/fleetcli/fleetevents.go`): an SSE SQS queue
   `bedrock-events-<bucket>` (dots replaced, 20 s long polling, 60 s visibility) tagged
   `bedrock-admin:report-events=<bucket>`, whose policy lets only `s3.amazonaws.com` for this bucket
   and account (`aws:SourceArn`, `aws:SourceAccount`) send and denies requests without TLS; a DLQ
@@ -1120,8 +1121,8 @@ Differences from the original design spec:
 
 ## 14. Implementation and release
 
-- Go, one module, standard layout: `cmd/bedrock-admin`, `cmd/bedrock`, `cmd/bedrock-fleet-web` (the
-  fleet web app), `cmd/monthly-unpause` and `internal/`. One static binary per CLI, nothing else to
+- Go, one module, standard layout: `cmd/bedrock-admin`, `cmd/bedrock`, `cmd/bedrock-fleet`,
+  `cmd/bedrock-fleet-web` (the fleet web app), `cmd/monthly-unpause` and `internal/`. One static binary per CLI, nothing else to
   install.
 - Libraries: the AWS SDK for Go v2, `parquet-go` for the cost export, `go.yaml.in/yaml/v3`, `cobra`,
   and `text/tabwriter` for tables; for `bedrock-fleet-web`, `go-oidc`, `pgx` and the cgo-free
@@ -1137,9 +1138,9 @@ Differences from the original design spec:
   major ones stay open for review.
 - Image (`.github/workflows/image.yml`): publishes the web app's image to GHCR on `main` and `v*`
   tags (see the fleet web app's Image).
-- Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds both CLIs and `bedrock-fleet-web` for macOS
-  and Linux (amd64 and arm64; no Windows), with the Lambda embedded in `bedrock-admin`, and attaches
-  them and checksums to the GitHub release. `install.sh` (sh and curl only) installs either CLI from a
+- Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds the three CLIs (macOS, Linux and Windows)
+  and `bedrock-fleet-web` (macOS and Linux), amd64 and arm64, with the Lambda embedded in `bedrock-admin`, and attaches
+  them and checksums to the GitHub release. `install.sh` (sh and curl only) installs any of the CLIs from a
   release, checking `checksums.txt`.
 
 ## 15. Later and open items
