@@ -364,8 +364,10 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
   the model column fixed while the table scrolls sideways. **Top models** lists the month's
   first five, their spend and users and their move since the month before; in a narrow window
   it drops the users column rather than cut the model names.
-- Spend by the region users call from (as billed), by product and by group, with the change.
-- The setups, with their status, users, spend, change, forecast and last report; search, sort,
+- Spend by the region users call from (as billed), by product and by group (for global and group
+  admins), with the change.
+- The setups, with their groups (for global and group admins), status, users, spend, change,
+  forecast and last report; search, sort,
   CSV, and a link to each setup's page. Setups uninstalled or moved before this month are left
   out of the table, as in `fleet report`, but still count in the sums.
 

@@ -236,6 +236,17 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 	}
 }
 
+func TestDashboardGroupsColumnNeedsGroupScope(t *testing.T) {
+	a := newApp(t)
+	const col = `<th class="sortable">Groups</th>`
+	for idp, want := range map[string]bool{"idp-admins": true, "idp-team-a": true, "idp-acct-b": false, "idp-setup-b1": false} {
+		_, body, _ := a.get(t, "/", signIn(t, idp))
+		if !strings.Contains(body, `id="setups"`) || strings.Contains(body, col) != want {
+			t.Errorf("%s: Groups column shown = %v, want %v", idp, !want, want)
+		}
+	}
+}
+
 func TestAccountAdminSeesOnlyTheirAccount(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-acct-b")
