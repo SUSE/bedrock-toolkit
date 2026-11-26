@@ -52,7 +52,7 @@ init and group add or remove, the reader's own otherwise.
 With -f, they use the file's profile, and its region when the profile has none.
 fleet init tags the bucket, so later the central admin's commands find it without --bucket or --region.`,
 	}
-	cmd.AddCommand(a.fleetInitCmd(), a.fleetReportCmd(), a.fleetShowCmd(), a.fleetGroupCmd())
+	cmd.AddCommand(a.fleetInitCmd(), a.fleetReportCmd(), a.fleetShowCmd(), a.fleetGroupCmd(), a.fleetAccountCmd())
 	return cmd
 }
 

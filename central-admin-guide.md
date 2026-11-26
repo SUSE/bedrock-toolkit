@@ -449,6 +449,32 @@ readers see it. Shell completion offers the groups for `--group`.
 
 </details>
 
+### Account admins
+
+An account's own admin may want the fleet web app's view of their account: its setups, and their
+users' spend, limits and status. Give them that without a group:
+
+```bash
+bedrock-admin fleet account set 111122223333 --idp-group fleet-team-a-admins --name team-a
+```
+
+The people of the IdP group `fleet-team-a-admins` then sign in to the
+[web app](fleet-web-guide.md) as account admins of `111122223333`, and see nothing
+else. Repeat `--idp-group` for more; `--remove-idp-group` takes one away, and `--name` sets the name
+shown next to the account ID (the web app's `account_names` setting wins over it).
+
+```text
+$ bedrock-admin fleet account list
+ACCOUNT       NAME    IDP GROUPS
+111122223333  team-a  fleet-team-a-admins
+$ bedrock-admin fleet account remove 111122223333
+```
+
+The mapping is the file `_accounts/<account-id>.json` in the bucket, written by you only, like
+`_groups/`. It has no access point and no readers: in the CLI, an account's admin runs
+`bedrock-admin usage` in the account itself. Like a group's readers, account admins see the users'
+emails of setups that send them (`include_emails`).
+
 ## For a group's admin
 
 You follow a team's setups. The central admin added you as a reader of a group and gave you a
@@ -585,6 +611,8 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | Take a member or reader away | `bedrock-admin fleet group remove GROUP --member ...` (`--reader`, `--idp-group`) |
 | Delete a group | `bedrock-admin fleet group remove GROUP` |
 | See the groups | `bedrock-admin fleet group list`, `bedrock-admin fleet group show GROUP` |
+| Let an account's admins see it in the web app | `bedrock-admin fleet account set ACCOUNT --idp-group IDP_GROUP` |
+| Stop that, or see who may | `bedrock-admin fleet account remove ACCOUNT`, `bedrock-admin fleet account list` |
 | Each group's setups, users and spend | `bedrock-admin fleet report --by group` |
 | What a group sees | `bedrock-admin fleet report --group GROUP` (any view) |
 | Group admin: save a group | `bedrock-admin fleet group use ACCESS_POINT_ARN` |

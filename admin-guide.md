@@ -1356,6 +1356,10 @@ follow several teams' setups, ask the central admin to make a group of them; a g
 whole account (`fleet group add <name> --member <your account>`). See
 [For a group's admin](central-admin-guide.md#for-a-groups-admin).
 
+For the [fleet web app](fleet-web-guide.md)'s view of your account alone, its setups and their
+users, ask the central admin to make your IdP group the account's admins (`fleet account set`, see
+[Account admins](central-admin-guide.md#account-admins)).
+
 The central admin's side (`bedrock-admin fleet`) is in the
 [central admin guide](central-admin-guide.md).
 
