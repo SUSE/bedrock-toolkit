@@ -86,6 +86,8 @@ func snapshot() *data.Snapshot {
 		Reports: []fleet.Report{rep("111122223333", "a1", "achen@example.com", 10), rep("444455556666", "b1", "bsmith@example.com", 20)},
 		Groups: []fleet.Group{{Name: "team-a", Members: []string{"111122223333"}, IdPGroups: []string{"idp-team-a"}},
 			{Name: "team-b", Members: []string{"444455556666"}, IdPGroups: []string{"idp-team-b"}}},
+		Accounts: []fleet.AccountAdmin{{Account: "444455556666", IdPGroups: []string{"idp-acct-b"},
+			Setups: map[string]fleet.SetupAdmins{"b1": {IdPGroups: []string{"idp-setup-b1"}}}}},
 		Usage: map[string]map[string]*usage.FleetUsage{
 			"2026-05": {
 				fleet.Key("111122223333", "a1"): us("111122223333", "a1", "2026-05", 10),
@@ -118,10 +120,15 @@ func newApp(t *testing.T, opts ...func(*Server)) *app {
 func newAuth(t *testing.T, dev []string) *auth.Auth {
 	t.Helper()
 	groups := []fleet.Group{{Name: "team-a", IdPGroups: []string{"idp-team-a"}}, {Name: "team-b", IdPGroups: []string{"idp-team-b"}}}
+	accounts := snapshot().Accounts
 	au, err := auth.New(auth.Config{BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet, DevGroups: dev, Issuer: "https://idp.example.com", ClientID: "c",
 		Authorize: func(g []string) ([]string, string) {
-			rel := data.Relevant(g, []string{"idp-admins"}, groups)
-			return rel, data.Resolve(rel, []string{"idp-admins"}, groups).Roles()
+			rel := data.Relevant(g, []string{"idp-admins"}, groups, accounts)
+			a := data.Resolve(rel, []string{"idp-admins"}, groups, accounts)
+			if !a.Any() {
+				return nil, ""
+			}
+			return rel, a.Roles()
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +233,126 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 		if code, _, _ := a.get(t, path, c); code != 403 {
 			t.Errorf("%s: %d", path, code)
 		}
+	}
+}
+
+func TestAccountAdminSeesOnlyTheirAccount(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-acct-b")
+	for _, path := range []string{"/", "/api/dashboard", "/?compare=2026-04", "/setups", "/setups?format=csv", "/setups/444455556666/b1",
+		"/api/setups/444455556666/b1", "/regions", "/models?format=csv", "/products", "/products?format=csv", "/spend", "/spend?by=month&format=csv",
+		"/users", "/users?account=444455556666", "/api/search"} {
+		code, body, _ := a.get(t, path, c)
+		if code != 200 {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		for _, leak := range []string{"111122223333", "achen", "team-a", "team-b", "999988887777", "10.00", `href="/groups"`, `href="/access"`} {
+			if i := strings.Index(body, leak); i >= 0 {
+				t.Errorf("%s shows %s: %q", path, leak, body[max(0, i-80):min(len(body), i+40)])
+			}
+		}
+	}
+	if _, body, _ := a.get(t, "/users", c); !strings.Contains(body, "bsmith@example.com") {
+		t.Errorf("own users missing:\n%s", body)
+	}
+	_, body, _ := a.get(t, "/setups", c)
+	for _, want := range []string{`<span class="role">Account admin: 444455556666</span>`, `<span aria-hidden="true">Account admin: 444455556666</span>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if strings.Contains(body, `name="account"`) || strings.Contains(body, `name="group"`) {
+		t.Errorf("the lone Account filter or a Group filter is shown")
+	}
+	for _, path := range []string{"/setups?account=111122223333", "/users?account=111122223333&format=csv", "/api/dashboard?group=team-b", "/?group=team-a"} {
+		if code, body, _ := a.get(t, path, c); code != 400 || strings.Contains(body, "achen") || strings.Contains(body, "10.00") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	for _, path := range []string{"/setups/111122223333/a1", "/api/setups/111122223333/a1"} {
+		if code, body, _ := a.get(t, path, c); code != 404 || strings.Contains(body, "achen") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	for _, path := range []string{"/groups", "/groups?format=csv", "/audit", "/access"} {
+		if code, _, _ := a.get(t, path, c); code != 403 {
+			t.Errorf("%s: %d", path, code)
+		}
+	}
+
+	// A group admin who is also an account admin sees the union, and keeps the Groups page.
+	both := signIn(t, "idp-team-a", "idp-acct-b")
+	_, body, _ = a.get(t, "/setups", both)
+	for _, want := range []string{"111122223333", "444455556666", `href="/groups"`, "Group: team-a &#43;1", "Group admin: team-a · Account admin: 444455556666", `name="account"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("union: no %q", want)
+		}
+	}
+	if code, body, _ := a.get(t, "/groups", both); code != 200 || strings.Contains(body, "team-b") {
+		t.Errorf("union /groups: %d", code)
+	}
+}
+
+func TestSetupAdminSeesOnlyTheirSetup(t *testing.T) {
+	a := newApp(t)
+	// A sibling setup in the same account, with its own user and spend.
+	sib := a.data.snap.Reports[1]
+	sib.ID, sib.SpendUSD, sib.People = "sibz", 33, []fleet.Person{{Email: "csibling@example.com", Kind: "sso", Product: "rancher", SetUp: true}}
+	a.data.snap.Reports = append(a.data.snap.Reports, sib)
+	u := *a.data.snap.Usage["2026-05"][fleet.Key("444455556666", "b1")]
+	u.ID = "sibz"
+	a.data.snap.Usage["2026-05"][fleet.Key("444455556666", "sibz")] = &u
+
+	acct := signIn(t, "idp-acct-b")
+	if _, body, _ := a.get(t, "/users", acct); !strings.Contains(body, "csibling@example.com") || !strings.Contains(body, "bsmith@example.com") {
+		t.Fatalf("the account admin sees every setup of the account")
+	}
+	c := signIn(t, "idp-setup-b1")
+	for _, path := range []string{"/", "/api/dashboard", "/setups", "/setups?all=1&format=csv", "/setups/444455556666/b1", "/products", "/regions",
+		"/models?format=csv", "/spend", "/spend?by=month&format=csv", "/users", "/users?account=444455556666", "/api/search"} {
+		code, body, _ := a.get(t, path, c)
+		if code != 200 {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		for _, leak := range []string{"sibz", "csibling", "33.00", "53.00", "111122223333", "achen", "team-b"} {
+			if i := strings.Index(body, leak); i >= 0 {
+				t.Errorf("%s shows %s: %q", path, leak, body[max(0, i-80):min(len(body), i+40)])
+			}
+		}
+	}
+	_, body, _ := a.get(t, "/setups", c)
+	if !strings.Contains(body, "Account admin: 444455556666/b1") || !strings.Contains(body, `href="/setups/444455556666/b1"`) {
+		t.Errorf("no per-setup scope label")
+	}
+	for _, path := range []string{"/setups?id=sibz", "/users?id=sibz", "/setups?account=111122223333"} {
+		if code, body, _ := a.get(t, path, c); code != 400 || strings.Contains(body, "csibling") || strings.Contains(body, "33.00") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	for _, path := range []string{"/setups/444455556666/sibz", "/api/setups/444455556666/sibz"} {
+		if code, body, _ := a.get(t, path, c); code != 404 || strings.Contains(body, "csibling") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+}
+
+func TestAccountAdminNames(t *testing.T) {
+	a := newApp(t, func(s *Server) { s.AccountNames = map[string]string{"111122223333": "platform"} })
+	a.data.snap.Accounts = []fleet.AccountAdmin{{Account: "444455556666", Name: "eu-products", IdPGroups: []string{"idp-acct-b"},
+		Setups: map[string]fleet.SetupAdmins{"b1": {IdPGroups: []string{"idp-setup-b1"}}}},
+		{Account: "111122223333", Name: "ignored", IdPGroups: []string{"idp-x"}}}
+	_, body, _ := a.get(t, "/setups", signIn(t, "idp-admins"))
+	if !strings.Contains(body, "eu-products (444455556666)") || !strings.Contains(body, "platform (111122223333)") || strings.Contains(body, "ignored") {
+		t.Errorf("names: the mapping's name, unless account_names has one")
+	}
+	_, body, _ = a.get(t, "/access", signIn(t, "idp-admins"))
+	if !strings.Contains(body, `id="access-accounts"`) || !strings.Contains(body, "<code title=\"idp-acct-b\">idp-acct-b</code>") ||
+		!strings.Contains(body, "<code title=\"idp-setup-b1\">idp-setup-b1</code>") {
+		t.Errorf("/access lacks the account admins")
+	}
+	_, body, _ = a.get(t, "/setups", signIn(t, "idp-acct-b"))
+	if !strings.Contains(body, "Account admin: eu-products") {
+		t.Errorf("the chip doesn't use the name")
 	}
 }
 

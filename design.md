@@ -572,7 +572,8 @@ admins.
 Two tiers read the bucket, each with least privilege. A setup's admin is not one of them: their
 setup writes its own reports but can't read the bucket. They see their own setup with `bedrock-admin
 usage` (its own cost export), and the central admin can make a group of their account (`fleet group
-add <name> --member <account>`) for a combined fleet view.
+add <name> --member <account>`) for a combined fleet view, or, in the web app only, map their IdP
+group to the account (`fleet account set`, below).
 
 | Tier | Reads | Through | Writes |
 | --- | --- | --- | --- |
@@ -703,15 +704,30 @@ add <name> --member <account>`) for a combined fleet view.
   they last reported, with a note; `--all` shows them.
 - The report's `region` is in the file so neither the CLI nor the Lambda needs to read the bucket's
   location across accounts.
-- Readers of both tiers see users' emails in their scope where the setup sends them
+- Readers of both tiers (and the web app's account admins) see users' emails in their scope where the setup sends them
   (`include_emails`): a group's reads are of the same objects.
 
 ### Fleet web app
 
 `cmd/bedrock-fleet` serves the views of `fleet report` on the web, with OIDC sign-in, for people
-without AWS credentials ([fleet-web-guide.md](fleet-web-guide.md)). It has two tiers: global admins
-and group admins. A setup's admin uses `bedrock-admin usage`; for a web view of a setup, the central
-admin makes a group of its account.
+without AWS credentials ([fleet-web-guide.md](fleet-web-guide.md)). It has three roles: global
+admins, group admins and account admins. A setup's admin uses `bedrock-admin usage`; for a web view
+of their account, or of one setup in it (an account can host several), the central admin maps
+their IdP group to it with `bedrock-admin fleet account set <account>[/<id>] --idp-group <g>
+[--name <n>]`, stored as one file per account, `_accounts/<account>.json`, in the report bucket
+(schema, account, name, the account-wide idp_groups, a `setups` map of `<id>` → `{idp_groups}`,
+updated_at; written only by the bucket's account, like `_groups/`, so one writer per file keeps an
+update a simple read-modify-write). A mapping needs no access point and no AWS reader: only the
+app, which reads the whole bucket, enforces it, so it grants web access only and the CLI has no
+account-admin view. Roles resolve global > group > account; a person's account scope is the union
+of their account-wide and per-setup grants, and with a group mapping the union of both, never
+more. An account admin sees their accounts' (or setups') setups and those setups' users on every
+report page, the dashboard, the setup pages, search and the attention list, but not `/groups`
+(403), `/access` or `/audit`; another account or setup in a filter is a 400 and another setup's
+page a 404 (also a sibling setup of the same account, for a per-setup admin), in HTML, JSON and CSV
+alike. Non-global admins get only the name of the mappings that grant them something, never other
+setups' IdP groups. A mapping's name
+names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
 
 - **Binary**: Go, reusing `internal/fleet` (reports, groups, scopes, and the views' sums, so the CLI
   and the app show the same numbers) and `internal/usage`; one static, distroless, non-root image.
@@ -1086,7 +1102,7 @@ and a real AWS account (except `cli` and `web`):
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
-| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin and a group admin: sign-in redirect, dashboard cards and charts with no console or CSP errors, the cards linking to their rows, month compare, filters in the URL, a setup's page, regions and models, Show removed setups, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages and the account area's role, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, sign out. The `oidc` tests sign in through a local Keycloak instead (no dev sign-in): the redirect and return with PKCE, the groups claim deciding global, group or no access, IdP group removals taking effect at the next group check (with and without a refresh token, audited), and sign out, of the app only by default or of the IdP too (the next sign-in asks for the password). `./run.sh web-preview` serves the same data to click through |
+| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin, a group admin, an account admin and the admin of one setup: sign-in redirect, dashboard cards and charts with no console or CSP errors, the cards linking to their rows, month compare, filters in the URL, a setup's page, regions and models, Show removed setups, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages and the account area's role, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, the account admin's scope (no groups, access or sign-ins pages; another account a 400, its setups a 404) and the per-setup admin's (the account's other setup a 404 and absent from search), sign out. The `oidc` tests sign in through a local Keycloak instead (no dev sign-in): the redirect and return with PKCE, the groups claim deciding global, group, account or no access, IdP group removals taking effect at the next group check (with and without a refresh token, audited), and sign out, of the app only by default or of the IdP too (the next sign-in asks for the password). `./run.sh web-preview` serves the same data to click through |
 | `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
 
 The e2e suites are run by hand with `tests/e2e/run.sh`, not in CI. Each run applies its own setup

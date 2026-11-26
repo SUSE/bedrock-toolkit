@@ -66,18 +66,44 @@ func (pg page) AttentionCount() int {
 	return n
 }
 
-// ScopeChip is the top bar's scope: "Global", or the first group and how many more.
+// ScopeChip is the top bar's scope: "Global", or the first group (else account) and how many more
+// groups and accounts.
 func (pg page) ScopeChip() string {
+	more := func(n int) string {
+		if n > 0 {
+			return fmt.Sprintf(" +%d", n)
+		}
+		return ""
+	}
 	switch {
 	case pg.Global:
 		return "Global"
-	case len(pg.Groups) == 0:
-		return "No groups"
-	case len(pg.Groups) == 1:
-		return "Group: " + pg.Groups[0]
+	case len(pg.Groups) > 0:
+		return "Group: " + pg.Groups[0] + more(len(pg.Groups)-1+len(pg.AccountAdmin))
+	case len(pg.AccountAdmin) > 0:
+		return "Account admin: " + pg.AccountAdmin[0] + more(len(pg.AccountAdmin)-1)
 	}
-	return fmt.Sprintf("Group: %s +%d", pg.Groups[0], len(pg.Groups)-1)
+	return "No groups"
 }
+
+// Role is the admin's role in words: "Global admin", "Group admin: a, b", "Account admin: eu", or
+// both of the last two.
+func (pg page) Role() string {
+	if pg.Global {
+		return "Global admin"
+	}
+	var out []string
+	if len(pg.Groups) > 0 {
+		out = append(out, "Group admin: "+strings.Join(pg.Groups, ", "))
+	}
+	if len(pg.AccountAdmin) > 0 {
+		out = append(out, "Account admin: "+strings.Join(pg.AccountAdmin, ", "))
+	}
+	return strings.Join(out, " · ")
+}
+
+// ShowGroups is whether the admin has the Groups page: global and group admins.
+func (pg page) ShowGroups() bool { return pg.Global || len(pg.Groups) > 0 }
 
 // searchItem is one entry of the top bar's search: its kind, what it's called, a detail line,
 // and the page it opens.
@@ -151,5 +177,5 @@ func (s *Server) searchAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, map[string]any{"items": searchIndex(v, s.AccountNames, s.Now())})
+	writeJSON(w, map[string]any{"items": searchIndex(v, s.names(), s.Now())})
 }

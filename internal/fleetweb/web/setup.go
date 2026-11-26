@@ -212,10 +212,10 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 		return
 	}
 	sp := buildSetup(v, rep, q, now)
-	if sp.AccountName = s.AccountNames[rep.Account]; sp.AccountName != "" {
+	if sp.AccountName = s.names()[rep.Account]; sp.AccountName != "" {
 		for i := range sp.Config {
 			if sp.Config[i].Label == "Account" {
-				sp.Config[i].Value = accountLabel(s.AccountNames, rep.Account)
+				sp.Config[i].Value = accountLabel(s.names(), rep.Account)
 			}
 		}
 	}

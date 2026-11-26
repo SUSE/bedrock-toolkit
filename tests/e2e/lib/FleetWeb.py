@@ -50,6 +50,10 @@ GROUPS = [
     ("eu-products", ["444455556666"], ["fleet-eu"]),
     ("apac", ["777788889999"], ["fleet-apac"]),
 ]
+# Account admins (web app only): account, name, IdP groups.
+# (account, name, account-wide IdP groups, {setup ID: IdP groups})
+ACCOUNT_ADMINS = [("777788889999", "apac-ide", ["fleet-apac-admins"], {}),
+                  ("444455556666", "", [], {"eu": ["fleet-eu-dev"]})]
 ACCOUNT_NAMES = "111122223333=platform,444455556666=eu-products,777788889999=apac"
 CROSS = {"us-west-2": ["us-east-1", "us-east-2"], "us-east-1": ["us-west-2"], "eu-central-1": ["eu-west-1", "eu-west-3"],
          "eu-west-1": ["eu-central-1"], "ap-northeast-1": ["ap-northeast-3"], "ap-southeast-2": ["ap-southeast-4"]}
@@ -160,6 +164,15 @@ def fleet_objects(now=None):
         objs[f"_groups/{name}.json"] = {"schema": 1, "name": name, "members": members,
                                         "readers": [f"arn:aws:iam::{members[0]}:role/fleet-reader"], "idp_groups": idp,
                                         "access_point": "bedrock-" + name, "updated_at": _iso(now - dt.timedelta(days=20))}
+    for acc, name, idp, setups in ACCOUNT_ADMINS:
+        m = {"schema": 1, "account": acc, "updated_at": _iso(now - dt.timedelta(days=10))}
+        if name:
+            m["name"] = name
+        if idp:
+            m["idp_groups"] = idp
+        if setups:
+            m["setups"] = {sid: {"idp_groups": g} for sid, g in setups.items()}
+        objs[f"_accounts/{acc}.json"] = m
     return objs
 
 

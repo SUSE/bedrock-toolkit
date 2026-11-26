@@ -25,7 +25,9 @@ const (
 	KindReport = "report"
 	KindUsage  = "usage"
 	KindGroup  = "group"
-	// KindInvalid is an object at a report, usage or group key that isn't valid; its body is why.
+	// KindAccount is an account's admins, _accounts/<account>.json.
+	KindAccount = "account"
+	// KindInvalid is an object at a report, usage, group or account key that isn't valid; its body is why.
 	KindInvalid = "invalid"
 )
 
@@ -379,6 +381,9 @@ func (s *Store) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEvent, erro
 	case "group":
 		// A range rather than LIKE, so both databases use the index.
 		add(`roles >= ? AND roles < ?`, "group:", "group;")
+	case "account":
+		// "account:..." alone, or after a group admin's groups.
+		add(`((roles >= ? AND roles < ?) OR roles LIKE ?)`, "account:", "account;", "%;account:%")
 	default:
 		add(`roles = ?`, f.Role)
 	}

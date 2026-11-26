@@ -8,13 +8,28 @@ each sees what the CLI would show them:
 - **Group admins** see the setups of the [fleet groups](central-admin-guide.md#fleet-groups) whose
   `idp_groups` list one of their IdP groups, and nothing else. Someone in several groups sees all
   of them.
+- **Account admins** see the setups of one AWS account, or just one setup of it, and those
+  setups' users, where the [mapping](central-admin-guide.md#account-admins)
+  (`bedrock-admin fleet account set`) lists one of their IdP groups. An admin of one setup never
+  sees the account's other setups. They don't see the groups page. Someone who is both a group
+  admin and an account admin sees the union of both scopes.
 
-A setup's own admin uses `bedrock-admin usage`; for a web view of their setup, make a group of
-their account and add their IdP group to it.
+A setup's own admin can still use `bedrock-admin usage`; for a web view of their account, or of
+one setup in it (an account can host several), map their IdP group to it:
+
+```bash
+bedrock-admin fleet account set 111122223333 --idp-group platform-admins --name platform
+bedrock-admin fleet account set 111122223333/dev --idp-group dev-team
+```
+
+An account mapping grants access to this web app only, not to the CLI or to S3: setup admins keep
+using `bedrock-admin usage` in their account, and `bedrock-admin fleet report` stays for the
+central admins and the readers of a group.
 
 The app reads the report bucket into a database and serves pages from there, so a slow or
 unreachable bucket never slows a page down. It's read-only: it never writes to the bucket, and
-groups are still managed with `bedrock-admin fleet group`.
+groups and account admins are still managed with `bedrock-admin fleet group` and `bedrock-admin
+fleet account`.
 
 ## What you need
 
@@ -373,14 +388,16 @@ is a 404, the same as one that doesn't exist.
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
 | `/spend` | Spend over time (**Spend** in the sidebar): a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
-| `/groups` | Each group's setups, users and spend | `fleet report --by group` |
-| `/access` | Who may see what: the global IdP groups, each group's IdP groups and setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list` |
-| `/audit` | Sign-ins, sign-outs and denials, newest first, 100 a page (`page=`), filtered by event, role (global, group, none), person (`person=`, an email) and dates (`from=`, `to=`, both included) (global admins) | |
+| `/groups` | Each group's setups, users and spend (global and group admins) | `fleet report --by group` |
+| `/access` | Who may see what: the global IdP groups, each group's IdP groups and setups, the account admins' accounts with the IdP groups of the whole account and of single setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
+| `/audit` | Sign-ins, sign-outs and denials, newest first, 100 a page (`page=`), filtered by event, role (global, group, account, none), person (`person=`, an email) and dates (`from=`, `to=`, both included) (global admins) | |
 
 The foot of the sidebar shows **Updated** and the time the app last loaded the reports (with the
 date when it isn't today; hover it for the latest report's time). It turns amber and reads **Not
 updating** when the app can't read its database or the last bucket sync failed. Below it is your
-account: who you are and your role (**Global admin**, or **Group admin:** and your groups). Click
+account: who you are and your role (**Global admin**, **Group admin:** and your groups, or
+**Account admin:** and your accounts, as "name (ID)" when they have a name, or `ID/setup` for one
+setup). Click
 it, or press Enter on it, for the account menu: the theme (**Light**, **Dark**, or **System** to
 follow the browser), **Docs** (this guide), the version, and **Sign out**. Esc or a click outside
 closes the menu. The button next to the logo collapses the sidebar to icons; the app remembers it
@@ -393,12 +410,14 @@ The top bar shows where you are on the left and three things on the right:
   users (by email) and models in your scope. Arrow keys move through the results, Enter opens one
   and Esc closes the search. A setup opens its page; an account its setups; a user the users of
   their setup with their row marked; a model the models page with its row marked. A group admin
-  finds only their groups' setups, accounts and users.
+  finds only their groups' setups, accounts and users; an account admin only their accounts' or
+  setups'.
 - **Needs attention**, a bell with a count, shown only when something needs it: setups with no
   report for over 24 hours, paused users and users near their limit, in your scope. Each line
   opens the page that lists them, as the dashboard's cards do.
-- Your **scope**: **Global**, or **Group:** and your group (with **+N** for more groups; hover it
-  for the full list).
+- Your **scope**: **Global**, **Group:** and your group, or **Account admin:** and your account or
+  setup, such as `Account admin: platform (111122223333)` or `Account admin: 111122223333/dev`
+  (with **+N** for more; hover it for the full list).
 
 Below 960 px wide, the search shrinks to an icon.
 
@@ -411,7 +430,9 @@ column's meaning. A table's one-line total sits under its title, and an empty ta
 Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
 months, sort). You pick filters from lists rather than type
 them: accounts (as `Name (ID)` when named), setups, products and groups come from the setups
-you may see, so a group admin is offered only their groups' accounts and setups; months are the
+you may see, so a group admin is offered only their groups' accounts and setups (and an account
+admin only their own setups); an admin who may see only one account has no Account list (an
+`account=` link still works); months are the
 ones with data, newest first. The **Setup** list (the `id` parameter) follows the chosen account,
 and every list's empty choice is **All**. A list longer than 50 is a
 text box that suggests the values as you type. A filter applies as soon as it changes (a text box

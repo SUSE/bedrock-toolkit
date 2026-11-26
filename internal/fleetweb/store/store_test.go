@@ -190,6 +190,30 @@ func TestAudit(t *testing.T) {
 	}
 }
 
+func TestAuditAccountRole(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	for i, roles := range []string{"account:444455556666", "group:team-a;account:444455556666", "group:team-a", "global"} {
+		if err := s.Audit(ctx, AuditEvent{At: t0.Add(time.Duration(i) * time.Hour), Event: "sign-in", Email: roles + "@example.com", Roles: roles}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for role, want := range map[string][]string{
+		"account": {"group:team-a;account:444455556666@example.com", "account:444455556666@example.com"},
+		"group":   {"group:team-a@example.com", "group:team-a;account:444455556666@example.com"},
+	} {
+		log, err := s.AuditLog(ctx, AuditFilter{Role: role})
+		var got []string
+		for _, e := range log {
+			got = append(got, e.Email)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v (%v)", role, got, want, err)
+		}
+	}
+}
+
 func TestPruneAudit(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()

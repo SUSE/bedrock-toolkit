@@ -20,7 +20,7 @@ const auditPageSize = 100
 const auditPeopleSelect = 50
 
 // auditRoles are the Role filter's choices: value and label.
-var auditRoles = [][2]string{{"global", "Global admin"}, {"group", "Group admin"}, {"none", "No role"}}
+var auditRoles = [][2]string{{"global", "Global admin"}, {"group", "Group admin"}, {"account", "Account admin"}, {"none", "No role"}}
 
 // auditPage is the audit log: its filters, their choices, one page of events and the links
 // to the pages around it.
@@ -124,7 +124,7 @@ func auditFilter(vals url.Values, a *auditPage) (store.AuditFilter, int, error) 
 		return f, 0, fmt.Errorf("event: no %q events in the log", a.Event)
 	}
 	if a.Role != "" && !slices.ContainsFunc(auditRoles, func(r [2]string) bool { return r[0] == a.Role }) {
-		return f, 0, fmt.Errorf("role: use global, group or none, not %q", a.Role)
+		return f, 0, fmt.Errorf("role: use global, group, account or none, not %q", a.Role)
 	}
 	f.Event, f.Role, f.Email = a.Event, a.Role, a.Person
 	day := func(name, v string) (time.Time, error) {

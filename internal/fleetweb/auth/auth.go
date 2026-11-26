@@ -380,7 +380,7 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups 
 		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no IdP group grants access"
 		a.audit(r.Context(), ev)
 		Error(w, http.StatusForbidden, "You are signed in as "+(&Principal{Subject: cl.Subject, Email: cl.Email}).Display()+
-			", but none of your groups may use this app. Ask a central admin to add your IdP group to a fleet group.")
+			", but none of your groups may use this app. Ask a central admin to add your IdP group to a fleet group or make it an account's admins.")
 		return
 	}
 	p := Principal{Subject: cl.Subject, Email: cl.Email, Name: cl.Name, Groups: relevant,

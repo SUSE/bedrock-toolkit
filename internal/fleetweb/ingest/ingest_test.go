@@ -127,9 +127,10 @@ func kinds(t *testing.T, s *store.Store) map[string]string {
 }
 
 const (
-	reportA = `{"schema":1,"account":"111122223333","id":"a","region":"us-west-2"}`
-	usageA  = `{"schema":1,"account":"111122223333","id":"a","month":"2026-05"}`
-	groupE  = `{"schema":1,"name":"eng","members":["111122223333/a"],"access_point":"bedrock-eng"}`
+	reportA  = `{"schema":1,"account":"111122223333","id":"a","region":"us-west-2"}`
+	usageA   = `{"schema":1,"account":"111122223333","id":"a","month":"2026-05"}`
+	groupE   = `{"schema":1,"name":"eng","members":["111122223333/a"],"access_point":"bedrock-eng"}`
+	accountA = `{"schema":1,"account":"111122223333","idp_groups":["idp-a"]}`
 )
 
 func TestClassify(t *testing.T) {
@@ -137,6 +138,8 @@ func TestClassify(t *testing.T) {
 		"111122223333/a.json":               store.KindReport,
 		"111122223333/a/usage/2026-05.json": store.KindUsage,
 		"_groups/eng.json":                  store.KindGroup,
+		"_accounts/111122223333.json":       store.KindAccount,
+		"_accounts/x/111122223333.json":     "",
 		"111122223333/a/usage/2026-5.json":  "",
 		"1111/a.json":                       "",
 		"111122223333/a.txt":                "",
@@ -163,6 +166,9 @@ func TestCheck(t *testing.T) {
 		{"_groups/eng.json", store.KindGroup, groupE, ""},
 		{"_groups/ops.json", store.KindGroup, groupE, `group "eng"`},
 		{"_groups/eng.json", store.KindGroup, `{"schema":1,"name":"eng","members":["bad"]}`, "member"},
+		{"_accounts/111122223333.json", store.KindAccount, accountA, ""},
+		{"_accounts/444455556666.json", store.KindAccount, accountA, `account "111122223333"`},
+		{"_accounts/111122223333.json", store.KindAccount, `{"schema":1,"account":"111122223333"}`, "no IdP groups"},
 	} {
 		err := Check(c.key, c.kind, []byte(c.body))
 		if (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {

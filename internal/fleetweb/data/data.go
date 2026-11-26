@@ -23,9 +23,10 @@ import (
 type Snapshot struct {
 	Generation int64
 	LoadedAt   time.Time
-	// Reports are sorted by account and ID, Groups by name.
-	Reports []fleet.Report
-	Groups  []fleet.Group
+	// Reports are sorted by account and ID, Groups by name, Accounts by account.
+	Reports  []fleet.Report
+	Groups   []fleet.Group
+	Accounts []fleet.AccountAdmin
 	// Usage is month -> fleet.Key(account, id) -> the setup's usage file.
 	Usage map[string]map[string]*usage.FleetUsage
 	// Problems are the objects that aren't valid, as "key: why".
@@ -58,6 +59,14 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 			}
 			g.Normalize()
 			s.Groups = append(s.Groups, g)
+		case store.KindAccount:
+			var a fleet.AccountAdmin
+			if err := json.Unmarshal(o.Body, &a); err != nil {
+				bad(o, err)
+				continue
+			}
+			a.Normalize()
+			s.Accounts = append(s.Accounts, a)
 		case store.KindUsage:
 			var u usage.FleetUsage
 			if err := json.Unmarshal(o.Body, &u); err != nil {
@@ -89,34 +98,49 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 	}
 	fleet.UseTrackedSpend(s.Reports, own)
 	sort.Slice(s.Groups, func(i, j int) bool { return s.Groups[i].Name < s.Groups[j].Name })
+	sort.Slice(s.Accounts, func(i, j int) bool { return s.Accounts[i].Account < s.Accounts[j].Account })
 	sort.Strings(s.Problems)
 	return s
 }
 
-// Access is what a signed-in admin may see: the whole fleet, or the setups of some groups.
+// Access is what a signed-in admin may see: the whole fleet, or the setups of some groups and of
+// some accounts or single setups (an account admin's), the union of both.
 type Access struct {
 	Global bool
 	Groups []string
+	// Accounts are account admin grants in the member syntax: "111122223333" (every setup of the
+	// account) or "111122223333/dev" (one setup).
+	Accounts []string
 }
 
 // Any reports whether the admin may see anything.
-func (a Access) Any() bool { return a.Global || len(a.Groups) > 0 }
+func (a Access) Any() bool { return a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 }
 
-// Roles is the access for logs and the page: "global", "group:eng,ops" or "none".
+// Roles is the access for logs and the page: "global", "group:eng,ops", "account:111122223333",
+// "account:111122223333/dev,444455556666", "group:eng;account:111122223333" or "none".
 func (a Access) Roles() string {
-	switch {
-	case a.Global:
+	if a.Global {
 		return "global"
-	case len(a.Groups) > 0:
-		return "group:" + strings.Join(a.Groups, ",")
 	}
-	return "none"
+	var out []string
+	if len(a.Groups) > 0 {
+		out = append(out, "group:"+strings.Join(a.Groups, ","))
+	}
+	if len(a.Accounts) > 0 {
+		out = append(out, "account:"+strings.Join(a.Accounts, ","))
+	}
+	if len(out) == 0 {
+		return "none"
+	}
+	return strings.Join(out, ";")
 }
 
 // Resolve maps an admin's IdP groups to access: global when one is in globalIdP, otherwise every
-// fleet group whose idp_groups has one. It is resolved on every request against the current groups,
-// so removing an IdP group from a fleet group takes effect at once.
-func Resolve(idpGroups, globalIdP []string, groups []fleet.Group) Access {
+// fleet group whose idp_groups has one, and every account (or single setup) whose admins'
+// idp_groups has one. It is
+// resolved on every request against the current groups and accounts, so removing an IdP group
+// takes effect at once.
+func Resolve(idpGroups, globalIdP []string, groups []fleet.Group, accounts []fleet.AccountAdmin) Access {
 	has := map[string]bool{}
 	for _, g := range idpGroups {
 		has[g] = true
@@ -127,22 +151,31 @@ func Resolve(idpGroups, globalIdP []string, groups []fleet.Group) Access {
 		}
 	}
 	var a Access
+	in := func(n string) bool { return has[n] }
 	for _, g := range groups {
-		if slices.ContainsFunc(g.IdPGroups, func(n string) bool { return has[n] }) {
+		if slices.ContainsFunc(g.IdPGroups, in) {
 			a.Groups = append(a.Groups, g.Name)
 		}
+	}
+	for _, m := range accounts {
+		a.Accounts = append(a.Accounts, m.Grants(in)...)
 	}
 	return a
 }
 
 // Relevant keeps the IdP groups that grant access (to keep sessions small).
-func Relevant(idpGroups, globalIdP []string, groups []fleet.Group) []string {
+func Relevant(idpGroups, globalIdP []string, groups []fleet.Group, accounts []fleet.AccountAdmin) []string {
 	want := map[string]bool{}
 	for _, g := range globalIdP {
 		want[g] = true
 	}
 	for _, g := range groups {
 		for _, n := range g.IdPGroups {
+			want[n] = true
+		}
+	}
+	for _, m := range accounts {
+		for _, n := range m.AllIdPGroups() {
 			want[n] = true
 		}
 	}
@@ -159,34 +192,51 @@ func Relevant(idpGroups, globalIdP []string, groups []fleet.Group) []string {
 // View is the part of a snapshot an admin may see. Every page is built from a View, never from
 // the Snapshot, so no page can show more than the admin's scope.
 type View struct {
-	Access   Access
-	Reports  []fleet.Report
-	Groups   []fleet.Group
+	Access  Access
+	Reports []fleet.Report
+	Groups  []fleet.Group
+	// Accounts are the account admin mappings: all of them for a global admin; otherwise only the
+	// account and name of those that grant the admin something (no IdP groups, no other setups).
+	Accounts []fleet.AccountAdmin
 	Usage    map[string]map[string]*usage.FleetUsage
 	Problems []string
 	Updated  time.Time
 	LoadedAt time.Time
 }
 
-// For returns what a may see: everything for a global admin; for a group admin, the setups of
-// their groups (each once) and only those groups. Ingest problems are for global admins only.
+// For returns what a may see: everything for a global admin; otherwise the setups of their groups
+// and of their account grants (each once), only those groups, and only those accounts' names. Ingest
+// problems are for global admins only.
 func (s *Snapshot) For(a Access) *View {
 	v := &View{Access: a, Updated: s.Updated, LoadedAt: s.LoadedAt}
 	if a.Global {
-		v.Reports, v.Groups, v.Usage, v.Problems = s.Reports, s.Groups, s.Usage, s.Problems
+		v.Reports, v.Groups, v.Accounts, v.Usage, v.Problems = s.Reports, s.Groups, s.Accounts, s.Usage, s.Problems
 		return v
 	}
 	seen := map[string]bool{}
+	keep := func(r fleet.Report) {
+		if k := fleet.Key(r.Account, r.ID); !seen[k] {
+			seen[k] = true
+			v.Reports = append(v.Reports, r)
+		}
+	}
 	for _, g := range s.Groups {
 		if !slices.Contains(a.Groups, g.Name) {
 			continue
 		}
 		v.Groups = append(v.Groups, g)
 		for _, r := range g.Keep(s.Reports) {
-			if k := fleet.Key(r.Account, r.ID); !seen[k] {
-				seen[k] = true
-				v.Reports = append(v.Reports, r)
-			}
+			keep(r)
+		}
+	}
+	for _, m := range s.Accounts {
+		if slices.ContainsFunc(a.Accounts, func(t string) bool { return t == m.Account || strings.HasPrefix(t, m.Account+"/") }) {
+			v.Accounts = append(v.Accounts, fleet.AccountAdmin{Schema: m.Schema, Account: m.Account, Name: m.Name})
+		}
+	}
+	for _, r := range s.Reports {
+		if slices.ContainsFunc(a.Accounts, func(t string) bool { return fleet.ContainsSetup(t, r.Account, r.ID) }) {
+			keep(r)
 		}
 	}
 	sort.Slice(v.Reports, func(i, j int) bool {

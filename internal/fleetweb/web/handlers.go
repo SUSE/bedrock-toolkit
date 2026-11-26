@@ -34,7 +34,7 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	if err == nil {
 		d, err = buildDashboard(v, q, now)
 		for i := range d.Setups {
-			d.Setups[i].AccountName = s.AccountNames[d.Setups[i].Report.Account]
+			d.Setups[i].AccountName = s.names()[d.Setups[i].Report.Account]
 		}
 	}
 	if api {
@@ -73,6 +73,7 @@ type accessGroup struct {
 type accessPage struct {
 	GlobalIdP []string
 	Groups    []accessGroup
+	Accounts  []fleet.AccountAdmin
 	People    []store.AuditEvent
 }
 
@@ -93,6 +94,7 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	for _, g := range v.Groups {
 		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, IdPGroups: g.IdPGroups, Readers: g.Readers})
 	}
+	a.Accounts = v.Accounts
 	people, err := s.Store.LastSignIns(r.Context())
 	if err != nil {
 		pg.Error = "Can't read the audit log: " + err.Error()
@@ -155,7 +157,7 @@ func change(p *float64, upBad bool) map[string]string {
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"title":   func(v string) string { return viewTitles[v] },
-		"acct":    func(v string) string { return accountLabel(s.AccountNames, v) },
+		"acct":    func(v string) string { return accountLabel(s.names(), v) },
 		"list":    func(s ...string) []string { return s },
 		"asset":   s.asset,
 		"dollars": dollars,

@@ -237,11 +237,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 
 	authz := func(groups []string) ([]string, string) {
 		var gs []fleet.Group
+		var as []fleet.AccountAdmin
 		if snap := loader.Current(); snap != nil {
-			gs = snap.Groups
+			gs, as = snap.Groups, snap.Accounts
 		}
-		rel := data.Relevant(groups, cfg.GlobalIdPGroups, gs)
-		a := data.Resolve(rel, cfg.GlobalIdPGroups, gs)
+		rel := data.Relevant(groups, cfg.GlobalIdPGroups, gs, as)
+		a := data.Resolve(rel, cfg.GlobalIdPGroups, gs, as)
 		if !a.Any() {
 			return nil, ""
 		}

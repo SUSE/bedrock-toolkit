@@ -13,6 +13,9 @@
       "name": "fleet-eu"
     },
     {
+      "name": "fleet-apac-admins"
+    },
+    {
       "name": "staff",
       "path": "/staff"
     }
@@ -188,6 +191,28 @@
       "groups": [
         "/fleet-admins",
         "/fleet-platform",
+        "/staff"
+      ],
+      "realmRoles": [
+        "default-roles-fleet"
+      ]
+    },
+    {
+      "username": "frank",
+      "email": "frank@example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Frank",
+      "lastName": "Example",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "e2e-password",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/fleet-apac-admins",
         "/staff"
       ],
       "realmRoles": [

@@ -69,7 +69,7 @@ func TestTopBarAttentionAndScope(t *testing.T) {
 			`>Global<`}, nil},
 		{[]string{"idp-team-a"}, []string{`<span class="badge" aria-hidden="true">2</span>`, "1 user paused", "1 user near the limit", ">Group: team-a<"},
 			[]string{"reporting=stale", ">Global<"}},
-		{[]string{"idp-team-a", "idp-team-b"}, []string{">Group: team-a &#43;1<", `title="Group admin of team-a, team-b"`}, nil},
+		{[]string{"idp-team-a", "idp-team-b"}, []string{">Group: team-a &#43;1<", `title="Group admin: team-a, team-b"`}, nil},
 	} {
 		_, page, _ := a.get(t, "/", signIn(t, c.groups...))
 		for _, w := range c.want {

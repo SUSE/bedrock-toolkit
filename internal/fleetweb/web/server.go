@@ -16,11 +16,13 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/auth"
@@ -51,13 +53,16 @@ type Server struct {
 	AuditRetention time.Duration
 	// GlobalIdP are the IdP groups of the global admins.
 	GlobalIdP []string
-	// AccountNames are names shown next to account IDs.
+	// AccountNames are names shown next to account IDs; they win over the names of the account
+	// admin mappings (see names).
 	AccountNames map[string]string
 	Version      string
 	Now          func() time.Time
 	Log          *slog.Logger
 
 	tmpl *template.Template
+	// merged caches names for one snapshot generation.
+	merged atomic.Pointer[mergedNames]
 	// hashes are the static files' content hashes, for cache-busting URLs.
 	hashes map[string]string
 	gz     sync.Map
@@ -198,9 +203,9 @@ func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, api bool) (*
 		s.fail(w, api, http.StatusServiceUnavailable, "The app is still loading the reports. Try again in a minute.")
 		return nil, nil, false
 	}
-	access := data.Resolve(p.Groups, s.GlobalIdP, snap.Groups)
+	access := data.Resolve(p.Groups, s.GlobalIdP, snap.Groups, snap.Accounts)
 	if !access.Any() {
-		s.fail(w, api, http.StatusForbidden, "You are signed in as "+p.Display()+", but none of your groups may see any fleet group now.")
+		s.fail(w, api, http.StatusForbidden, "You are signed in as "+p.Display()+", but none of your groups may see any setup now.")
 		return nil, nil, false
 	}
 	return p, snap.For(access), true
@@ -233,20 +238,23 @@ type crumb struct {
 type page struct {
 	Title string
 	// Nav is the sidebar entry of the page.
-	Nav     string
-	Crumbs  []crumb
-	View    string
-	Views   []string
-	Q       query
-	Groups  []string
-	User    string
-	Roles   string
-	CSRF    string
-	Global  bool
-	Result  result
-	Error   string
-	Updated string
-	Loaded  string
+	Nav    string
+	Crumbs []crumb
+	View   string
+	Views  []string
+	Q      query
+	Groups []string
+	// AccountAdmin are what the admin sees as an account admin: "Name (ID)" or the ID for an
+	// account, "ID/setup" for one setup.
+	AccountAdmin []string
+	User         string
+	Roles        string
+	CSRF         string
+	Global       bool
+	Result       result
+	Error        string
+	Updated      string
+	Loaded       string
 	// LoadedShort is Loaded for the sidebar's "Updated" line: the time, and the day unless today.
 	LoadedShort string
 	// Stale says why the data is not updating, if it isn't.
@@ -277,6 +285,10 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if r.URL.Path == "/groups" && !v.Access.Global && len(v.Groups) == 0 {
+		auth.Error(w, http.StatusForbidden, "Only global and group admins see the groups.")
+		return
+	}
 	now := s.Now().UTC()
 	vals := r.URL.Query()
 	by := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "s")
@@ -292,7 +304,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	vals.Set("by", by)
 	q, err := parseQuery(vals, now)
-	q.names = s.AccountNames
+	q.names = s.names()
 	if q.By == "user" && len(q.Accounts) == 0 {
 		// The users view lists one account; with only one to see, show it rather than ask.
 		if acc := accountsOf(v.Reports); len(acc) == 1 {
@@ -300,7 +312,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pg := s.page(p, v, q, now)
-	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product = pickers(v, q, s.AccountNames)
+	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product = pickers(v, q, s.names())
 	pg.MonthOptions, pg.MonthCounts = dataMonths(v, now.Format("2006-01"), q.Month), monthCounts(q.Months)
 	pg.StatusOptions = statusOptions(q.Status)
 	if err == nil {
@@ -367,6 +379,16 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		Crumbs: []crumb{{"Fleet", "/"}, {viewTitles[q.By], ""}}}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)
+	}
+	if !v.Access.Global {
+		names := s.names()
+		for _, a := range v.Access.Accounts {
+			if strings.Contains(a, "/") {
+				pg.AccountAdmin = append(pg.AccountAdmin, a)
+			} else {
+				pg.AccountAdmin = append(pg.AccountAdmin, accountLabel(names, a))
+			}
+		}
 	}
 	if !v.Updated.IsZero() {
 		pg.Updated = v.Updated.UTC().Format("2006-01-02 15:04 UTC")
@@ -519,4 +541,30 @@ func (s *Server) ready(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	_, _ = w.Write([]byte("ok\n"))
+}
+
+type mergedNames struct {
+	gen   int64
+	names map[string]string
+}
+
+// names are the account names to show: the account admin mappings' names, overridden by
+// AccountNames. They are merged once per snapshot.
+func (s *Server) names() map[string]string {
+	snap := s.Data.Current()
+	if snap == nil || len(snap.Accounts) == 0 {
+		return s.AccountNames
+	}
+	if m := s.merged.Load(); m != nil && m.gen == snap.Generation {
+		return m.names
+	}
+	out := map[string]string{}
+	for _, a := range snap.Accounts {
+		if a.Name != "" {
+			out[a.Account] = a.Name
+		}
+	}
+	maps.Copy(out, s.AccountNames)
+	s.merged.Store(&mergedNames{gen: snap.Generation, names: out})
+	return out
 }

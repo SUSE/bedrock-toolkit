@@ -22,9 +22,10 @@ var (
 	reportKey = regexp.MustCompile(`^(\d{12})/([^/]+)\.json$`)
 	usageKey  = regexp.MustCompile(`^(\d{12})/([^/]+)/usage/(\d{4}-\d{2})\.json$`)
 	groupKey  = regexp.MustCompile(`^` + regexp.QuoteMeta(fleet.GroupsPrefix) + `([^/]+)\.json$`)
+	accKey    = regexp.MustCompile(`^` + regexp.QuoteMeta(fleet.AccountsPrefix) + `([^/]+)\.json$`)
 )
 
-// Classify says what the object at key is: store.KindReport, KindUsage or KindGroup, with the
+// Classify says what the object at key is: store.KindReport, KindUsage, KindGroup or KindAccount, with the
 // usage file's month; ok is false for keys the app ignores.
 func Classify(key string) (kind, month string, ok bool) {
 	if m := usageKey.FindStringSubmatch(key); m != nil {
@@ -32,6 +33,9 @@ func Classify(key string) (kind, month string, ok bool) {
 	}
 	if groupKey.MatchString(key) {
 		return store.KindGroup, "", true
+	}
+	if accKey.MatchString(key) {
+		return store.KindAccount, "", true
 	}
 	if reportKey.MatchString(key) {
 		return store.KindReport, "", true
@@ -73,6 +77,15 @@ func Check(key, kind string, body []byte) error {
 			return fmt.Errorf("says it is group %q", g.Name)
 		}
 		return g.Check()
+	case store.KindAccount:
+		var a fleet.AccountAdmin
+		if err := dec(&a); err != nil {
+			return err
+		}
+		if fleet.AccountKey(a.Account) != key {
+			return fmt.Errorf("says it is account %q", a.Account)
+		}
+		return a.Check()
 	default:
 		return errors.New("unknown kind " + kind)
 	}

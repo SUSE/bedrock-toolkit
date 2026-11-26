@@ -17,6 +17,8 @@ Test Tags           web
 *** Variables ***
 ${GLOBAL_GROUP}     fleet-admins
 ${GROUP_IDP}        fleet-platform
+${ACCOUNT_IDP}      fleet-apac-admins
+${SETUP_IDP}        fleet-eu-dev
 
 
 *** Test Cases ***
@@ -315,8 +317,8 @@ Filters Apply On Change And Offer Only Known Values
     ${path}=    Current Path
     Should Contain    ${path}    month=${months}[1]
     Sign In As    group    /setups
-    @{accounts}=    Option Values    select[name="account"]
-    Lists Should Be Equal    ${accounts}    ${{['', '111122223333']}}    a group admin is offered only their accounts
+    ${accounts}=    Count Elements    select[name="account"]
+    Should Be Equal As Integers    ${accounts}    0    a group admin of one account has no Account list
     @{ids}=    Option Values    select[name="id"]
     Should Not Contain    ${ids}    eu
     No Browser Errors
@@ -582,6 +584,69 @@ A Group Admin Sees Only Their Group
     Should Be Equal As Integers    ${status}    403
     No Browser Errors Except Status Pages
 
+An Account Admin Sees Only Their Account
+    [Documentation]    An IdP group mapped to an account (_accounts/) sees that account's setups and
+    ...    their users, without the groups, access and sign-ins pages; other accounts are refused.
+    Sign In As    account
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    Account admin: apac (777788889999)
+    ${chip}=    Get Text    .scope >> span[aria-hidden=true]
+    Should Be Equal    ${chip}    Account admin: apac (777788889999)
+    ${nav}=    Count Elements    aside nav a[href="/groups"], aside nav a[href="/access"], aside nav a[href="/audit"]
+    Should Be Equal As Integers    ${nav}    0
+    ${cards}=    Count Elements    h3:text-is("By group")
+    Should Be Equal As Integers    ${cards}    0
+    Charts Should Render
+    Go To    /setups?all=1
+    ${picker}=    Count Elements    select[name="account"], select[name="group"]
+    Should Be Equal As Integers    ${picker}    0    one account: nothing to pick
+    @{setups}=    Table Column    Setup
+    Length Should Be    ${setups}    2    apac and the setup moved out of it
+    FOR    ${sid}    IN    @{setups}
+        Should Match Regexp    ${sid}    ^apac
+    END
+    Go To    /users
+    @{accounts}=    Table Column    Account
+    Should Not Be Empty    ${accounts}
+    FOR    ${acc}    IN    @{accounts}
+        Should Contain    ${acc}    777788889999
+    END
+    Take Screenshot    account-users
+    ${status}=    Go To    /setups?account=111122223333
+    Should Be Equal As Integers    ${status}    400
+    ${status}=    Go To    /setups/111122223333/dev
+    Should Be Equal As Integers    ${status}    404
+    FOR    ${page}    IN    /groups    /access    /audit
+        ${status}=    Go To    ${page}
+        Should Be Equal As Integers    ${status}    403
+    END
+    No Browser Errors Except Status Pages
+
+An Account Admin Of One Setup Sees Only That Setup
+    [Documentation]    An IdP group mapped to one setup of an account (setups in _accounts/) sees
+    ...    that setup and its users, never the account's other setups.
+    Sign In As    setup
+    ${chip}=    Get Text    .scope >> span[aria-hidden=true]
+    Should Be Equal    ${chip}    Account admin: 444455556666/eu
+    Go To    /setups?all=1
+    @{setups}=    Table Column    Setup
+    Length Should Be    ${setups}    1
+    Should Start With    ${setups}[0]    eu\n
+    Go To    /users
+    @{ids}=    Table Column    ID
+    Should Not Be Empty    ${ids}
+    FOR    ${sid}    IN    @{ids}
+        Should Be Equal    ${sid}    eu
+    END
+    ${status}=    Go To    /setups/444455556666/euold
+    Should Be Equal As Integers    ${status}    404    the account's other setup
+    ${status}=    Go To    /setups?id=euold
+    Should Be Equal As Integers    ${status}    400
+    ${body}=    Run JavaScript    fetch("/api/search").then(r => r.text())
+    Should Contain    ${body}    "eu"
+    Should Not Contain    ${body}    euold    the search index has only the setup
+    No Browser Errors Except Status Pages
+
 Sign-Ins Filter And Page
     [Documentation]    The Sign-ins page filters by event, role, person and dates, picked from the log
     ...    and kept in the URL, and pages through 100 events at a time, newest first. Refused
@@ -677,6 +742,8 @@ Start The Fleet
     Log    seeded ${n} objects
     Start Web App    global    ${GLOBAL_GROUP}
     Start Web App    group    ${GROUP_IDP}
+    Start Web App    account    ${ACCOUNT_IDP}
+    Start Web App    setup    ${SETUP_IDP}
 
 No Browser Errors Except Status Pages
     [Documentation]    The 400, 403 and 404 pages log the failed load as a console error; nothing else may.

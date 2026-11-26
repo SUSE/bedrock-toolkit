@@ -21,7 +21,7 @@
 <nav aria-label="Main">
 {{template "navlink" (list "/" "Dashboard" "dashboard" .Nav "")}}
 {{template "navlink" (list "/setups" "Setups" "setup" .Nav (printf "%d" .Setups))}}
-{{template "navlink" (list "/groups" "Groups" "group" .Nav (printf "%d" .NGroups))}}
+{{if .ShowGroups}}{{template "navlink" (list "/groups" "Groups" "group" .Nav (printf "%d" .NGroups))}}{{end}}
 {{template "navlink" (list "/users" "Users" "user" .Nav "")}}
 {{template "navlink" (list "/regions" "Regions" "region" .Nav "")}}
 {{template "navlink" (list "/models" "Models" "model" .Nav "")}}
@@ -31,7 +31,7 @@
 {{template "navlink" (list "/access" "Access" "access" .Nav "")}}
 {{template "navlink" (list "/audit" "Sign-ins" "audit" .Nav "")}}{{end}}
 </nav>
-{{$role := "Global admin"}}{{if not .Global}}{{$role = printf "Group admin: %s" (joinComma .Groups)}}{{end}}
+{{$role := .Role}}
 <section class="acct" aria-label="Account">
 <p class="asof{{if .Stale}} stale{{end}}" role="status" title="{{if .Stale}}{{.Stale}} {{end}}{{if .Updated}}Latest report received {{.Updated}}; {{end}}data loaded {{.Loaded}}.">{{template "icon" (or (and .Stale "warn") "clock")}}<span class="lbl">{{if .Stale}}Not updating · {{else}}Updated {{end}}{{.LoadedShort}}</span></p>
 <details class="menu-wrap" id="acct-menu">
@@ -53,7 +53,7 @@
 <button type="button" class="findbtn" id="find-open" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" title="Search setups, accounts, users and models" hidden>{{template "icon" "search"}}<span class="lbl">Search…</span><kbd>Ctrl K</kbd></button>
 {{with .Attention}}<details class="pop" id="attn"><summary class="iconbtn" title="Needs attention" aria-label="Needs attention: {{$.AttentionCount}}">{{template "icon" "bell"}}<span class="badge" aria-hidden="true">{{$.AttentionCount}}</span></summary>
 <div class="popover" role="group" aria-labelledby="attn-h"><h4 id="attn-h">Needs attention</h4><ul>{{range .}}<li><a href="{{.Href}}">{{template "icon" "warn"}}<span>{{.Text}}</span></a></li>{{end}}</ul></div></details>{{end}}
-<span class="scope" title="{{if .Global}}Global admin: every setup{{else}}Group admin of {{joinComma .Groups}}{{end}}"><span aria-hidden="true">{{.ScopeChip}}</span><span class="sr-only">Scope: {{if .Global}}global admin{{else}}group admin of {{joinComma .Groups}}{{end}}</span></span>
+<span class="scope" title="{{if .Global}}Global admin: every setup{{else}}{{.Role}}{{end}}"><span aria-hidden="true">{{.ScopeChip}}</span><span class="sr-only">Scope: {{if .Global}}global admin{{else}}{{.Role}}{{end}}</span></span>
 </div>
 </div>
 <dialog class="find" id="find" aria-label="Search">

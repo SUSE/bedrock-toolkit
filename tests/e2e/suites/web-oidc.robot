@@ -9,7 +9,7 @@ Documentation       The web app's real sign-in, with no AWS: bedrock-fleet serve
 ...
 ...                 Realm users, all with the password e2e-password and in the unmapped group staff:
 ...                 alice (fleet-admins), bob and erin (fleet-admins, fleet-platform),
-...                 carol (fleet-platform) and dave (no admin group).
+...                 carol (fleet-platform), frank (fleet-apac-admins, an account admin) and dave (no admin group).
 Library             ../lib/FleetWeb.py
 Library             String
 Suite Setup         Start The Fleet With The IdP
@@ -49,6 +49,11 @@ The Groups Claim Decides What Each Admin Sees
     ${role}=    Get Text    .acct .role
     Should Be Equal    ${role}    ${GROUP_ROLE}
     ${status}=    Go To    /access
+    Should Be Equal As Integers    ${status}    403
+    ${login}    ${status}=    Sign In With The IdP    frank    idp
+    ${role}=    Get Text    .acct .role
+    Should Be Equal    ${role}    Account admin: apac (777788889999)
+    ${status}=    Go To    /groups
     Should Be Equal As Integers    ${status}    403
     ${login}    ${status}=    Sign In With The IdP    dave    idp
     Should Be Equal As Integers    ${status}    403
