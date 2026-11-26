@@ -5,8 +5,7 @@
 <form class="filters" method="get" data-autosubmit>
 <label>Month<select name="month">{{range $p.MonthOptions}}<option value="{{.}}"{{if eq . $p.Detail.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>
 <label>Compare to<select name="compare"><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $p.MonthOptions}}{{if ne . $p.Detail.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
-<button class="btn ghost apply" type="submit">Apply</button>
-<a class="btn" href="/api/setups/{{$r.Account}}/{{$r.ID}}?month={{$p.Detail.Month}}{{if $cmp}}&amp;compare={{$cmp}}{{end}}" download="{{$r.Account}}-{{$r.ID}}-{{$p.Detail.Month}}.json">⤓ Export report</a>
+<noscript><button class="btn ghost" type="submit">Apply</button></noscript>
 </form>
 </div>
 <nav class="tabs" aria-label="Sections"><a href="#overview" aria-current="true">Overview</a><a href="#users">Users ({{len $p.Users}})</a><a href="#config">Configuration</a></nav>

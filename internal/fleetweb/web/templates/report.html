@@ -1,19 +1,18 @@
+{{define "picker"}}<label>{{.Label}}{{if .Datalist}}<input name="{{.Name}}" value="{{.Selected}}" list="{{.Name}}-values" placeholder="{{.All}}" autocomplete="off"><datalist id="{{.Name}}-values">{{range .Options}}<option value="{{.Value}}">{{if ne .Label .Value}}{{.Label}}{{end}}</option>{{end}}</datalist>{{else}}<select name="{{.Name}}"><option value="">{{.All}}</option>{{range .Options}}<option value="{{.Value}}"{{if .Accounts}} data-accounts="{{.Accounts}}"{{end}}{{if .Hidden}} hidden disabled{{end}}{{if eq .Value $.Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}</label>{{end}}
 {{define "report.html"}}{{template "head" .}}
 <div class="titlebar">
 <div><h1>{{.Result.Title}}</h1>{{if eq .View "region"}}<div class="sub">Called from region: where users call Bedrock from, from billing</div>{{end}}</div>
-<form class="filters" method="get">
+{{if ne .View "group"}}<form class="filters" method="get" data-autosubmit>
 {{if and .Groups (ne .View "group")}}<label>Group<select name="group"><option value="">All{{if not .Global}} of yours{{end}}</option>{{range .Groups}}<option{{if eq . $.Q.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
-{{if ne .View "group"}}<label>Account<input name="account" value="{{range $i, $a := .Q.Accounts}}{{if $i}},{{end}}{{$a}}{{end}}" placeholder="111122223333" size="14"></label>
-<label>ID<input name="id" value="{{range $i, $a := .Q.IDs}}{{if $i}},{{end}}{{$a}}{{end}}" size="10"></label>{{end}}
-{{if or (eq .View "user") (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}<label>Product<input name="product" value="{{.Q.Product}}" size="10"></label>{{end}}
-{{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}<label>Month<input type="month" name="month" value="{{.Q.Month}}"></label>{{end}}
-{{if eq .View "month"}}<label>Months<input type="number" name="months" min="1" max="24" value="{{.Q.Months}}"></label>{{end}}
+{{if ne .View "group"}}{{template "picker" .Pickers.Account}}{{template "picker" .Pickers.ID}}{{end}}
+{{if or (eq .View "user") (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}{{template "picker" .Pickers.Product}}{{end}}
+{{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}<label>Month<select name="month">{{range .MonthOptions}}<option value="{{.}}"{{if eq . $.Q.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>{{end}}
+{{if eq .View "month"}}<label>Months<select name="months">{{range .MonthCounts}}<option value="{{.}}"{{if eq . $.Q.Months}} selected{{end}}>Last {{.}}</option>{{end}}</select></label>{{end}}
 {{if eq .View "setup"}}<label class="check"><input type="checkbox" name="all" value="1"{{if .Q.All}} checked{{end}}> All setups</label>{{end}}
-{{if eq .View "setup"}}<label>Sort<select name="sort">{{range $s := list "spend" "forecast" "set-up" "onboarded"}}<option{{if eq $s $.Q.Sort}} selected{{end}}>{{$s}}</option>{{end}}{{if not (has (list "spend" "forecast" "set-up" "onboarded") .Q.Sort)}}<option selected>{{.Q.Sort}}</option>{{end}}</select></label>{{else if .Q.Sort}}<input type="hidden" name="sort" value="{{.Q.Sort}}">{{end}}
+{{if and .Q.Sort (not (and (eq .View "setup") (eq .Q.Sort "spend")))}}<input type="hidden" name="sort" value="{{.Q.Sort}}">{{end}}
 {{if .Q.Dir}}<input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
-<button class="btn ghost" type="submit">Show</button>
-{{if .CSV}}<a class="btn" href="{{.CSV}}" download>⤓ CSV</a>{{end}}
-</form>
+<noscript><button class="btn ghost" type="submit">Show</button></noscript>
+</form>{{end}}
 </div>
 {{range $ti, $t := .Result.Tables}}
 <div class="card section">

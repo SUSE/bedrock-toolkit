@@ -235,11 +235,13 @@ func TestSetupsHideRemoved(t *testing.T) {
 	a.data.snap = snap
 	c := signIn(t, "idp-admins")
 	_, body, _ := a.get(t, "/setups", c)
+	body = mainTable(body)
 	if strings.Contains(body, ">old<") || strings.Contains(body, ">gone<") || !strings.Contains(body, ">recent<") ||
 		!strings.Contains(body, "2 uninstalled or moved setups from earlier months are hidden") {
 		t.Fatalf("hidden:\n%s", body)
 	}
 	_, body, _ = a.get(t, "/setups?all=1", c)
+	body = mainTable(body)
 	if !strings.Contains(body, ">old<") || !strings.Contains(body, "moved to 111122223333/a1") || strings.Contains(body, "are hidden") {
 		t.Fatalf("all:\n%s", body)
 	}
@@ -255,7 +257,7 @@ func TestCSV(t *testing.T) {
 	if code != 200 || h.Get("Content-Type") != "text/csv; charset=utf-8" || !strings.HasPrefix(body, "ACCOUNT,ID,REGION") {
 		t.Fatalf("got %d %v\n%s", code, h, body)
 	}
-	if code, body, _ := a.get(t, "/users", c); code != 200 || strings.Contains(body, "@example.com") || !strings.Contains(body, "Enter an account") {
+	if code, body, _ := a.get(t, "/users", c); code != 200 || strings.Contains(body, "@example.com") || !strings.Contains(body, "Pick an account") {
 		t.Errorf("users without an account: %d %s", code, body)
 	}
 	if code, _, _ := a.get(t, "/users?account=111122223333&format=csv", c); code != 400 {

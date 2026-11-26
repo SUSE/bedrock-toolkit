@@ -240,7 +240,7 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 	switch q.By {
 	case "user":
 		if len(q.Accounts) == 0 {
-			return result{Title: "Users", Notes: []string{"Enter an account to list its users: like fleet report --by user, the page lists one account's users at a time."}}, nil
+			return result{Title: "Users", Notes: []string{"Pick an account to list its users: like fleet report --by user, the page lists one account's users at a time."}}, nil
 		}
 		return byUser(reports, q), nil
 	case "product", "day", "region", "model":

@@ -86,11 +86,10 @@ Filters Stay In The URL
     ${picked}=    Run JavaScript    document.querySelector('select[name="call_region"]').value
     Should Be Equal    ${picked}    us-east-1
     Go To    /users
-    Fill    input[name="account"]    444455556666
-    Click And Wait For Navigation    form.filters button[type="submit"]
+    Select And Wait For Navigation    select[name="account"]    444455556666
     ${path}=    Current Path
     Should Contain    ${path}    account=444455556666
-    ${value}=    Get Attribute    input[name="account"]    value
+    ${value}=    Run JavaScript    document.querySelector('select[name="account"]').value
     Should Be Equal    ${value}    444455556666
     @{emails}=    Get Texts    table#t0 tbody tr td:first-child
     Should Not Be Empty    ${emails}
@@ -129,8 +128,7 @@ All Setups Shows The Removed Ones
     Should Contain    ${notes}    2 uninstalled or moved setups from earlier months are hidden
     ${table}=    Get Text    table#t0
     Should Not Contain    ${table}    euold
-    Click    input[name="all"]
-    Click And Wait For Navigation    form.filters button[type="submit"]
+    Click And Wait For Navigation    input[name="all"]
     ${path}=    Current Path
     Should Contain    ${path}    all=1
     ${table}=    Get Text    table#t0
@@ -138,15 +136,17 @@ All Setups Shows The Removed Ones
     Should Contain    ${table}    apacold
 
 CSV Export Follows The Filters
+    [Documentation]    No page has a download button; `format=csv` on a page's URL is for scripts.
     Sign In As    global    /setups?account=111122223333
-    ${csv}    ${name}=    Download    form.filters a[download]
-    Should End With    ${name}    .csv
+    ${buttons}=    Count Elements    a[download], button:visible:has-text("Show"), button:visible:has-text("Apply")
+    Should Be Equal As Integers    ${buttons}    0
+    ${csv}=    Fetch CSV
     @{lines}=    Split To Lines    ${csv}
     Length Should Be    ${lines}    3    a header and the account's two setups
     Should Contain    ${lines}[1]    111122223333
     Should Contain    ${lines}[2]    111122223333
-    Go To    /
-    ${csv}    ${name}=    Download    .titlebar a[download]
+    Go To    /setups
+    ${csv}=    Fetch CSV
     @{lines}=    Split To Lines    ${csv}
     Length Should Be    ${lines}    5    a header and the four installed setups
 
@@ -181,6 +181,44 @@ Filter Controls Line Up And Buttons Are Readable In Both Themes
     END
     No Browser Errors
 
+Filters Apply On Change And Offer Only Known Values
+    [Documentation]    No Show button: a filter applies when it changes. Accounts, setup IDs,
+    ...    products and months are picked from lists of what the admin may see.
+    Sign In As    global    /setups
+    ${shown}=    Run JavaScript    [...document.querySelectorAll('form.filters button, form.filters select[name=sort]')].filter(e => e.offsetParent).length
+    Should Be Equal As Integers    ${shown}    0    no Show button and no Sort select (headers sort)
+    @{accounts}=    Option Values    select[name="account"]
+    Lists Should Be Equal    ${accounts}    ${{['', '111122223333', '444455556666', '777788889999']}}
+    Select And Wait For Navigation    select[name="account"]    444455556666
+    ${path}=    Current Path
+    Should Contain    ${path}    account=444455556666
+    @{ids}=    Run JavaScript    [...document.querySelectorAll('select[name=id] option:not([hidden])')].map(o => o.value)
+    Lists Should Be Equal    ${ids}    ${{['', 'eu', 'euold']}}    the ID list follows the account
+    Select And Wait For Navigation    select[name="id"]    eu
+    @{rows}=    Table Column    Setup
+    Length Should Be    ${rows}    1
+    Select And Wait For Navigation    select[name="account"]    111122223333
+    ${path}=    Current Path
+    Should Not Contain    ${path}    id=eu    an ID the new account lacks goes back to All
+    ${focused}=    Run JavaScript    document.activeElement.name
+    Should Be Equal    ${focused}    account
+    Go To    /products
+    @{products}=    Option Values    select[name="product"]
+    Should Not Be Empty    ${products}
+    Select And Wait For Navigation    select[name="product"]    ${products}[1]
+    ${path}=    Current Path
+    Should Contain    ${path}    product=${products}[1]
+    @{months}=    Option Values    select[name="month"]
+    Select And Wait For Navigation    select[name="month"]    ${months}[1]
+    ${path}=    Current Path
+    Should Contain    ${path}    month=${months}[1]
+    Sign In As    group    /setups
+    @{accounts}=    Option Values    select[name="account"]
+    Lists Should Be Equal    ${accounts}    ${{['', '111122223333']}}    a group admin is offered only their accounts
+    @{ids}=    Option Values    select[name="id"]
+    Should Not Contain    ${ids}    eu
+    No Browser Errors
+
 Column Headers Sort The Tables
     Sign In As    global    /setups
     ${active}=    Get Attribute    table#t0 th:has-text("Spend")    aria-sort
@@ -199,14 +237,14 @@ Column Headers Sort The Tables
     @{desc}=    Table Column    Setup
     ${reversed}=    Evaluate    sorted($ids, key=str.lower, reverse=True)
     Lists Should Be Equal    ${desc}    ${reversed}
-    ${csv}    ${name}=    Download    form.filters a[download]
+    ${csv}=    Fetch CSV
     @{lines}=    Split To Lines    ${csv}
     ${rows}=    Get Length    ${lines}
     FOR    ${i}    IN RANGE    1    ${rows}
         ${id}=    Evaluate    $desc[$i - 1].splitlines()[0]    # the cell is the ID over its account
         Should Contain    ${lines}[${i}]    ,${id},    the CSV follows the table's order
     END
-    Click And Wait For Navigation    form.filters button[type="submit"]
+    Click And Wait For Navigation    input[name="all"]
     ${path}=    Current Path
     Should Contain    ${path}    dir=desc    the filters keep the order
     Go To    /regions

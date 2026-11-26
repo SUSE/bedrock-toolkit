@@ -8,8 +8,7 @@
 {{if $d.GroupOptions}}<label>Group<select name="group"><option value="">All{{if not $.Global}} of yours{{end}}</option>{{range $d.GroupOptions}}<option{{if eq . $d.Query.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
 <label>Product<select name="product"><option value="">All</option>{{range $d.ProductOptions}}<option{{if eq . $d.Query.Product}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Called from<select name="call_region"><option value="">All regions</option>{{range $d.RegionOptions}}<option{{if eq . $d.Query.CallRegion}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-<button class="btn ghost apply" type="submit">Apply</button>
-<a class="btn" href="{{$.CSV}}" download>⤓ Export</a>
+<noscript><button class="btn ghost" type="submit">Apply</button></noscript>
 </form>
 </div>
 
@@ -78,7 +77,7 @@
 
 <div class="card">
 <div class="chead"><div><h3>Setups</h3><div class="hint">By spend in {{short $d.Query.Month}} · open a setup for its report</div></div>
-<div class="tools"><input class="search" type="search" placeholder="Search setups, accounts…" aria-label="Search setups" data-search="setups"><a class="btn ghost" href="{{$.CSV}}" download>⤓ CSV</a></div></div>
+<div class="tools"><input class="search" type="search" placeholder="Search setups, accounts…" aria-label="Search setups" data-search="setups"></div></div>
 <div class="scroll"><table id="setups" data-table data-page="25"><thead><tr><th class="sortable">Setup</th><th class="sortable">Account</th><th class="sortable">Region</th><th class="sortable">Groups</th><th class="sortable">Status</th><th class="num sortable">Users</th><th class="num sortable" aria-sort="descending">Spend</th>{{if $cmp}}<th class="num sortable">vs {{short $cmp}}</th>{{end}}<th class="num sortable">Forecast</th><th class="sortable">Last report</th></tr></thead><tbody>
 {{range $d.Setups}}<tr><td><a href="{{.Href}}?month={{$d.Query.Month}}">{{.Report.ID}}</a></td><td>{{acct .Report.Account}}</td><td>{{.Report.Region}}</td><td>{{if .Groups}}{{joinComma .Groups}}{{else}}<span class="flat">—</span>{{end}}</td>
 <td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.Report.Users.Onboarded}}">{{if .Active}}{{.Active}}{{else}}{{.Report.Users.Onboarded}}{{end}}</td>

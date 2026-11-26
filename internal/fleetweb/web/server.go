@@ -233,7 +233,6 @@ type page struct {
 	Global   bool
 	Result   result
 	Error    string
-	CSV      string
 	Updated  string
 	Loaded   string
 	Stale    string
@@ -244,6 +243,11 @@ type page struct {
 	Access   *accessPage
 	Setups   int
 	NGroups  int
+	// Pickers are the report filters' values, from the caller's scope.
+	Pickers struct{ Account, ID, Product picker }
+	// MonthOptions are the months with data, newest first; MonthCounts the months view's sizes.
+	MonthOptions []string
+	MonthCounts  []int
 	// IdPLogout: Sign out ends the IdP session too.
 	IdPLogout bool
 }
@@ -258,7 +262,15 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	vals.Set("by", strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "s"))
 	q, err := parseQuery(vals, now)
 	q.names = s.AccountNames
+	if q.By == "user" && len(q.Accounts) == 0 {
+		// The users view lists one account; with only one to see, show it rather than ask.
+		if acc := accountsOf(v.Reports); len(acc) == 1 {
+			q.Accounts = acc
+		}
+	}
 	pg := s.page(p, v, q, now)
+	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product = pickers(v, q, s.AccountNames)
+	pg.MonthOptions, pg.MonthCounts = dataMonths(v, now.Format("2006-01"), q.Month), monthCounts(q.Months)
 	if err == nil {
 		pg.Result, err = build(v, q, now)
 	}
@@ -288,12 +300,6 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		Crumbs: []crumb{{"Fleet", "/"}, {viewTitles[q.By], ""}}}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)
-	}
-	if q.By != "user" {
-		csvq := q.values()
-		csvq.Del("by")
-		csvq.Set("format", "csv")
-		pg.CSV = "/" + q.By + "s?" + csvq.Encode()
 	}
 	if !v.Updated.IsZero() {
 		pg.Updated = v.Updated.UTC().Format("2006-01-02 15:04 UTC")
@@ -359,7 +365,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now().UTC()
 	pg := s.page(p, v, query{By: "audit", Months: 6, Sort: "spend"}, now)
-	pg.Title, pg.CSV, pg.Nav = "Sign-ins", "", "audit"
+	pg.Title, pg.Nav = "Sign-ins", "audit"
 	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Sign-ins", ""}}
 	events, err := s.Store.AuditLog(r.Context(), 200)
 	if err != nil {

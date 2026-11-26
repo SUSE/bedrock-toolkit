@@ -53,11 +53,6 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	pg := s.page(p, v, query{By: "setup", Month: q.Month, Group: q.Group, Product: q.Product}, now)
 	pg.Title, pg.Nav, pg.Dash = "Dashboard", "dashboard", &d
 	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Dashboard", ""}}
-	csvq := q.values()
-	csvq.Del("compare")
-	csvq.Del("call_region")
-	csvq.Set("format", "csv")
-	pg.CSV = "/setups?" + csvq.Encode()
 	code := http.StatusOK
 	if err != nil {
 		pg.Error, code = err.Error(), http.StatusBadRequest
@@ -92,7 +87,7 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now().UTC()
 	pg := s.page(p, v, query{By: "setup"}, now)
-	pg.Title, pg.Nav, pg.CSV = "Access", "access", ""
+	pg.Title, pg.Nav = "Access", "access"
 	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Access", ""}}
 	a := &accessPage{GlobalIdP: s.GlobalIdP}
 	for _, g := range v.Groups {

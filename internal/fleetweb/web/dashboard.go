@@ -108,23 +108,6 @@ func parseDash(q url.Values, now time.Time) (dashQuery, error) {
 	return d, nil
 }
 
-// values is the query as URL values, for links.
-func (q dashQuery) values() url.Values {
-	v := url.Values{}
-	v.Set("month", q.Month)
-	if len(q.Compare) == 0 {
-		v.Set("compare", "none")
-	} else {
-		v.Set("compare", strings.Join(q.Compare, ","))
-	}
-	for k, s := range map[string]string{"group": q.Group, "product": q.Product, "call_region": q.CallRegion} {
-		if s != "" {
-			v.Set(k, s)
-		}
-	}
-	return v
-}
-
 // breakRow is a row of a breakdown: its spend against the compare month, and a bar.
 type breakRow struct {
 	Key        string   `json:"key"`

@@ -586,12 +586,19 @@ class FleetWeb:
         if errs:
             raise AssertionError("browser errors:\n" + "\n".join(errs))
 
-    def download(self, selector):
-        """Clicks a download link; returns the file's text and its suggested name."""
-        with self.page.expect_download() as d:
-            self.page.locator(selector).first.click()
-        dl = d.value
-        return Path(dl.path()).read_text(), dl.suggested_filename
+    def fetch_csv(self, query=None):
+        """Fetches the current page with `format=csv` (or extra query text) as the signed-in user; returns the CSV text."""
+        from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit
+        u = urlsplit(self.page.url)
+        q = [kv for kv in parse_qsl(u.query, keep_blank_values=True) if kv[0] != "format"]
+        q.append(("format", "csv"))
+        url = urlunsplit((u.scheme, u.netloc, u.path, urlencode(q), ""))
+        r = self.page.request.get(url)
+        if not r.ok:
+            raise AssertionError(f"GET {url}: {r.status}")
+        if "text/csv" not in r.headers.get("content-type", ""):
+            raise AssertionError(f"GET {url}: content type {r.headers.get('content-type')}")
+        return r.text()
 
     def run_javascript(self, js):
         return self.page.evaluate(js)

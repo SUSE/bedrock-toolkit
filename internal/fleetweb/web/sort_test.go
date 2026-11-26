@@ -55,13 +55,16 @@ func TestSortedPages(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
 	// The default setups order is by spend, b1 ($20) first; sorting by setup puts a1 first.
-	order := func(body string) bool { return strings.Index(body, ">a1<") < strings.Index(body, ">b1<") }
+	order := func(body string) bool {
+		body = mainTable(body)
+		return strings.Index(body, ">a1<") < strings.Index(body, ">b1<")
+	}
 	if _, body, _ := a.get(t, "/setups", c); order(body) || !strings.Contains(body, `aria-sort="descending"><a class="sorter" href="/setups?dir=asc&amp;month=2026-05&amp;sort=spend"`) {
 		t.Errorf("default order or spend link:\n%s", body)
 	}
 	_, body, _ := a.get(t, "/setups?sort=setup", c)
 	if !order(body) || !strings.Contains(body, `aria-sort="ascending"><a class="sorter" href="/setups?dir=desc&amp;month=2026-05&amp;sort=setup"`) ||
-		!strings.Contains(body, `<option selected>setup</option>`) || !strings.Contains(body, `href="/setups?format=csv&amp;month=2026-05&amp;sort=setup"`) {
+		!strings.Contains(body, `<input type="hidden" name="sort" value="setup">`) {
 		t.Errorf("sort=setup:\n%s", body)
 	}
 	if _, body, _ := a.get(t, "/setups?format=csv&sort=setup&dir=desc", c); strings.Index(body, ",b1,") > strings.Index(body, ",a1,") {
@@ -77,7 +80,15 @@ func TestSortedPages(t *testing.T) {
 		}
 	}
 	// A group admin's sorted view is still only their group.
-	if _, body, _ := a.get(t, "/setups?sort=setup&dir=desc", signIn(t, "idp-team-a")); !strings.Contains(body, ">a1<") || strings.Contains(body, ">b1<") {
+	if _, body, _ := a.get(t, "/setups?sort=setup&dir=desc", signIn(t, "idp-team-a")); !strings.Contains(mainTable(body), ">a1<") || strings.Contains(body, "b1") {
 		t.Errorf("group admin:\n%s", body)
 	}
+}
+
+// mainTable is the page from its first table on, without the filters.
+func mainTable(body string) string {
+	if i := strings.Index(body, `<table id="t0"`); i >= 0 {
+		return body[i:]
+	}
+	return body
 }

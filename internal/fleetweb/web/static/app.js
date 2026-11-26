@@ -261,8 +261,36 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     theme();
-    document.querySelectorAll("form[data-autosubmit] select").forEach(function (s) {
-      s.addEventListener("change", function () { s.form.submit(); });
+    // The ID list follows the account: IDs of other accounts are hidden, and a chosen ID that
+    // the new account lacks goes back to All, before the filters submit (registered first).
+    // Without JavaScript, Show does it on the server.
+    document.querySelectorAll("form.filters select[name=account]").forEach(function (acc) {
+      var ids = acc.form.querySelector("select[name=id]");
+      if (!ids) return;
+      acc.addEventListener("change", function () {
+        ids.querySelectorAll("option[data-accounts]").forEach(function (o) {
+          var off = acc.value !== "" && o.dataset.accounts.split(" ").indexOf(acc.value) < 0;
+          o.hidden = o.disabled = off;
+          if (off && o.selected) ids.value = "";
+        });
+      });
+    });
+    // Filters apply as soon as they change: selects and checkboxes at once, text boxes when they
+    // lose focus or on Enter (a change event), not per keystroke. The page comes back with the
+    // same control focused and at the same scroll position.
+    var back = null;
+    try { back = JSON.parse(sessionStorage.getItem("refilter") || "null"); sessionStorage.removeItem("refilter"); } catch (e) {}
+    document.querySelectorAll("form[data-autosubmit]").forEach(function (f) {
+      f.querySelectorAll("select, input:not([type=hidden])").forEach(function (c) {
+        c.addEventListener("change", function () {
+          try { sessionStorage.setItem("refilter", JSON.stringify({ path: location.pathname, name: c.name, y: window.scrollY })); } catch (e) {}
+          f.requestSubmit ? f.requestSubmit() : f.submit();
+        });
+        if (back && back.path === location.pathname && c.name === back.name) {
+          c.focus({ preventScroll: true });
+          window.scrollTo(0, back.y);
+        }
+      });
     });
     document.querySelectorAll("[data-chart]").forEach(setup);
     document.querySelectorAll("table[data-table]").forEach(table);
