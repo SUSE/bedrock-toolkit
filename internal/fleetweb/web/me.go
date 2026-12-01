@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
@@ -65,6 +66,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !m.Found:
 		pg.Info = "Your role isn't in your setup's latest report yet, so your limit and status are unknown."
+	case m.Pending:
+		pg.Info = fmt.Sprintf("Your usage for %s isn't billed yet: AWS bills each day about a day later, so it shows from the 2nd. Last month's is below.", longMonth(m.Month))
 	case !m.Tracked:
 		pg.Info = "Your setup doesn't send each person's usage to the fleet (include_emails is off), so only your budget's spend is shown."
 	}

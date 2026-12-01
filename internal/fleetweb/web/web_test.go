@@ -591,11 +591,42 @@ func TestBadFilters(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
 	for _, path := range []string{"/products?month=2026-13", "/products?month=2027-01", "/spend?by=month&months=99", "/spend?by=week", "/products?product=nope",
-		"/setups?account=12", "/?month=2026-13", "/?month=2027-01", "/?compare=2026-05", "/?call_region=nowhere",
-		"/?compare=2026-01&compare=2026-02&compare=2026-03&compare=2026-04&compare=2025-01&compare=2025-02&compare=2025-03&compare=2025-04&compare=2025-05&compare=2025-06&compare=2025-07&compare=2025-08&compare=2025-09",
-		"/api/dashboard?month=2026-13"} {
+		"/setups?account=12", "/api/dashboard?month=2026-13", "/api/dashboard?compare=2026-05", "/api/setups/111122223333/a1?compare=2026-05"} {
 		if code, _, _ := a.get(t, path, c); code != 400 {
 			t.Errorf("%s: %d", path, code)
+		}
+	}
+}
+
+// A dashboard filter it can't use is dropped with a note, and the page still shows the data: a
+// month switched to the compare month must not blank it.
+func TestDashboardDropsBadFilters(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	for _, tc := range []struct{ path, note, compare string }{
+		{"/?month=2026-04&compare=2026-04", "April 2026 can&#39;t be compared with itself. Compared with March 2026 instead.", "2026-03"},
+		{"/?month=2026-04&compare=none", "", ""},
+		{"/?month=2026-04&compare=2026-03", "", "2026-03"},
+		{"/?month=2026-04&compare=2025-01", "", "2025-01"},
+		{"/?month=2026-04&compare=2026-04&compare=2026-02", "April 2026 can&#39;t be compared with itself.", "2026-02"},
+		{"/?compare=2027-01", "Not compared with &#34;2027-01&#34;: not in the future. Compared with April 2026 instead.", "2026-04"},
+		{"/?month=2026-13", "Can&#39;t show month &#34;2026-13&#34; (use YYYY-MM), so this is May 2026.", "2026-04"},
+		{"/?call_region=nowhere", "No usage called from nowhere in these months, so every region is shown.", "2026-04"},
+		{"/?product=nope", "No usage of product nope in these months, so every product is shown.", "2026-04"},
+	} {
+		code, body, _ := a.get(t, tc.path, c)
+		if code != 200 || !strings.Contains(body, `class="card kpi"`) || strings.Contains(body, `class="notice error"`) {
+			t.Errorf("%s: %d, no data or an error", tc.path, code)
+		}
+		if tc.note != "" && !strings.Contains(body, tc.note) {
+			t.Errorf("%s: no note %q", tc.path, tc.note)
+		}
+		sel := `<option value="none" selected>Nothing</option>`
+		if tc.compare != "" {
+			sel = `<option value="` + tc.compare + `" selected>`
+		}
+		if !strings.Contains(body, sel) {
+			t.Errorf("%s: compare %q not selected", tc.path, tc.compare)
 		}
 	}
 }
@@ -932,3 +963,97 @@ func TestAuditPage(t *testing.T) {
 		t.Error("/access still lists recent sign-ins")
 	}
 }
+
+func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
+	first := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	a := newApp(t, func(s *Server) { s.Now = func() time.Time { return first } })
+	// The new month's first file: one day, nothing billed yet, as setups send on the 1st.
+	a.data.snap.Usage["2026-06"] = map[string]*usage.FleetUsage{fleet.Key("111122223333", "a1"): {Schema: 1, Account: "111122223333", ID: "a1", Month: "2026-06",
+		Days: []usage.FleetDay{{Date: "2026-06-01"}}}}
+	c := signIn(t, "idp-admins")
+	for _, path := range []string{"/", "/products", "/regions", "/models", "/spend", "/spend?by=month"} {
+		code, body, _ := a.get(t, path, c)
+		if code != 200 || !strings.Contains(body, "No billed usage for June 2026 yet") || !strings.Contains(body, "Showing May 2026.") ||
+			!strings.Contains(body, `<option value="2026-05" selected>`) || !strings.Contains(body, ">Show June 2026</a>") {
+			t.Errorf("%s: %d, doesn't fall back to May:\n%s", path, code, body)
+		}
+		if !strings.Contains(body, "May 2026") || (path != "/spend?by=month" && path != "/" && !strings.Contains(body, "Fleet usage in May 2026")) ||
+			(path == "/" && !strings.Contains(body, `<div class="sub">May 2026`)) {
+			t.Errorf("%s: not May's usage", path)
+		}
+	}
+	// A chosen month is kept, and its empty state says why.
+	_, body, _ := a.get(t, "/products?month=2026-06", c)
+	if strings.Contains(body, "Showing May") || !strings.Contains(body, "No usage in June 2026 yet: AWS bills each day about a day later") {
+		t.Errorf("chosen June: %s", body)
+	}
+	// Once June is billed, it's shown.
+	a.data.snap.Usage["2026-06"][fleet.Key("111122223333", "a1")].AsOf = first.Format(time.RFC3339)
+	if _, body, _ := a.get(t, "/products", c); strings.Contains(body, "Showing May") || !strings.Contains(body, "Fleet usage in June 2026") {
+		t.Errorf("billed June still falls back")
+	}
+}
+
+func TestUsageNotices(t *testing.T) {
+	snap := snapshot()
+	old := snap.Reports[0]
+	old.ID, old.Version = "c1", "1.1.0"
+	snap.Reports = append(snap.Reports, old)
+	// b1's export stopped three days before a1's.
+	snap.Usage["2026-05"][fleet.Key("444455556666", "b1")].AsOf = now.Add(-74 * time.Hour).Format(time.RFC3339)
+	// a1 doesn't split by model.
+	snap.Usage["2026-05"][fleet.Key("111122223333", "a1")].Products[0].Models = nil
+	a := newApp(t)
+	a.data.snap = snap
+	c := signIn(t, "idp-admins")
+	_, body, _ := a.get(t, "/models", c)
+	for _, want := range []string{
+		"1 setup sent no daily usage for May 2026, so its spend isn&#39;t counted here.",
+		"111122223333/c1: bedrock-admin 1.1.0 doesn&#39;t send daily usage; upgrade to 1.2.0 or later and apply",
+		"The cost export of 1 setup stopped updating",
+		"444455556666/b1: billing data stops on May 17 10:00 UTC",
+		"1 setup doesn&#39;t split its usage by model, so its spend is under (unknown).",
+		"2 setups sent usage; AWS billing data up to May 20 10:00 UTC.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if strings.Count(body, "<summary>Which") != 2 {
+		t.Errorf("want one disclosure per cause")
+	}
+}
+
+func TestMyUsageOnTheFirst(t *testing.T) {
+	first := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	a := newApp(t, func(s *Server) { s.Now = func() time.Time { return first } })
+	snap := snapshot()
+	snap.Reports[1].People[0].Role = "bedrock-user-b1-bsmith"
+	snap.Reports[1].Month = "2026-06"
+	snap.Usage["2026-05"][fleet.Key(testAccount, "b1")].People = []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 12.5}}
+	a.data.snap = snap
+	_, body, _ := a.get(t, "/me", signIn(t, "bedrock-user-b1-bsmith"))
+	if !strings.Contains(body, "Your usage for June 2026 isn&#39;t billed yet") || strings.Contains(body, "include_emails is off") {
+		t.Errorf("/me on the 1st:\n%s", body)
+	}
+}
+
+func TestDashboardPastMonth(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	gone := snap.Reports[0]
+	gone.ID, gone.Status, gone.Month = "old", fleet.StatusUninstalled, "2026-04"
+	snap.Reports = append(snap.Reports, gone)
+	snap.Usage["2026-04"][fleet.Key("111122223333", "old")] = snap.Usage["2026-04"][fleet.Key("111122223333", "a1")]
+	a.data.snap = snap
+	_, body, _ := a.get(t, "/?month=2026-04", signIn(t, "idp-admins"))
+	for _, want := range []string{"Setups reporting now", "April 2026 is over: its total is the spend.", `/setups/111122223333/old`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if strings.Contains(body, "Spend to date") {
+		t.Errorf("a past month's spend isn't to date")
+	}
+}
+

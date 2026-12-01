@@ -248,7 +248,7 @@ tr[hidden]{display:none}
 .notice.info{border-color:color-mix(in srgb,var(--accent) 35%,var(--line));border-left-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--panel))}.notice.info>.ico{color:var(--accent)}
 .notice.warn{border-color:color-mix(in srgb,var(--warn-ink) 35%,var(--line));border-left-color:var(--warn-ink);background:var(--warn-soft)}.notice.warn>.ico{color:var(--warn-ink)}
 .notice.error{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));border-left-color:var(--bad);background:var(--bad-soft)}.notice.error>.ico{color:var(--bad-ink)}
-.notice details{margin-top:6px;color:var(--muted)}.notice summary{cursor:pointer}.notice ul{margin:6px 0 0;padding-left:18px}
+.notice details{margin-top:6px;color:var(--muted)}.notice summary{cursor:pointer}.notice ul{margin:6px 0 0;padding-left:18px;max-height:16em;overflow:auto;overflow-wrap:anywhere}.notice-list li{margin:2px 0;color:var(--text)}.notice>div{min-width:0}.notice a{color:inherit;font-weight:600}
 /* Column help: an info button in the header; its text shows on hover and keyboard focus.
    Below the header without JS; app.js places it in the window (.placed), outside the scroll box. */
 .tip{display:inline-flex;vertical-align:-3px;margin-left:4px;padding:0;border:0;background:none;color:var(--faint);cursor:help;border-radius:50%}

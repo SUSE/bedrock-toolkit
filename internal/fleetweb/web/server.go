@@ -343,13 +343,19 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 			q.Accounts = acc
 		}
 	}
+	q.url = r.URL
+	var res result
+	if err == nil {
+		res, err = build(v, q, now)
+		if res.Month != "" {
+			q.Month = res.Month
+		}
+	}
 	pg := s.page(p, v, q, now)
 	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product = pickers(v, q, s.names())
 	pg.MonthOptions, pg.MonthCounts = dataMonths(v, now.Format("2006-01"), q.Month), monthCounts(q.Months)
 	pg.StatusOptions = statusOptions(q.Status)
-	if err == nil {
-		pg.Result, err = build(v, q, now)
-	}
+	pg.Result = res
 	if err != nil {
 		if vals.Get("format") == "csv" {
 			http.Error(w, err.Error(), http.StatusBadRequest)

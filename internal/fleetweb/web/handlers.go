@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"math"
@@ -30,10 +31,17 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 		return
 	}
 	now := s.Now().UTC()
-	q, err := parseDash(r.URL.Query(), now)
+	q, notes, err := parseDash(r.URL.Query(), now)
+	q.url = r.URL
+	if api && err == nil && len(notes) > 0 {
+		err = errors.New(strings.Join(notes, " "))
+	}
 	var d dashboard
 	if err == nil {
 		d, err = buildDashboard(v, q, now)
+		for _, n := range notes {
+			d.Notices = append(d.Notices, info(n))
+		}
 		for i := range d.Setups {
 			d.Setups[i].AccountName = s.names()[d.Setups[i].Report.Account]
 		}
@@ -46,10 +54,12 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 		writeJSON(w, d)
 		return
 	}
-	d.Query = q
+	if err != nil {
+		d.Query = q
+	}
+	q = d.Query
 	if len(d.MonthOptions) == 0 {
-		d.MonthOptions = monthOptions(now.UTC().Format("2006-01"))
-		slices.Reverse(d.MonthOptions)
+		d.MonthOptions = monthOptions(now.UTC().Format("2006-01"), append([]string{q.Month}, q.Compare...)...)
 	}
 	pg := s.page(p, v, query{By: "setup", Month: q.Month, Group: q.Group, Product: q.Product}, now)
 	pg.Title, pg.Nav, pg.Dash = "Dashboard", "dashboard", &d
@@ -140,6 +150,12 @@ func change(p *float64, upBad bool) map[string]string {
 	v := *p
 	text, class := "0%", "flat"
 	switch {
+	case v >= 1000:
+		// From next to nothing: a percentage says nothing.
+		text, class = "▲ >999%", "good"
+		if upBad {
+			class = "bad"
+		}
 	case v >= 0.5:
 		text, class = "▲ "+fmt.Sprintf("%.0f%%", v), "good"
 		if upBad {

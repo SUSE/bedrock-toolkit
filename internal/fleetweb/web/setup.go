@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -31,6 +32,8 @@ type setting struct {
 // setupPage is the setup page and /api/setups/{account}/{id}.
 type setupPage struct {
 	Detail fleet.SetupDetail `json:"detail"`
+	// CompareAuto is true when the compare month is the default one.
+	CompareAuto bool `json:"-"`
 	// AccountName is the account's configured name.
 	AccountName string   `json:"account_name,omitempty"`
 	Groups      []string `json:"groups,omitempty"`
@@ -83,9 +86,8 @@ func configOf(r fleet.Report) []setting {
 		models.Value = "any Claude model"
 	}
 	emails := "off: the report has counts only"
-	if r.IncludeEmails == nil {
-		emails = "unknown (older version)"
-	} else if *r.IncludeEmails {
+	// Released versions send include_emails only when it's true; without it, the users tell.
+	if (r.IncludeEmails == nil && len(r.People) > 0) || (r.IncludeEmails != nil && *r.IncludeEmails) {
 		emails = "on"
 	}
 	source := r.Source
@@ -200,7 +202,11 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 		return
 	}
 	now := s.Now().UTC()
-	q, err := parseDash(r.URL.Query(), now)
+	q, notes, err := parseDash(r.URL.Query(), now)
+	q.url = r.URL
+	if api && err == nil && len(notes) > 0 {
+		err = errors.New(strings.Join(notes, " "))
+	}
 	account, id := r.PathValue("account"), r.PathValue("id")
 	rep, found := findSetup(v, account, id)
 	switch {
@@ -211,7 +217,23 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 		s.fail(w, api, http.StatusNotFound, fmt.Sprintf("No setup %s/%s among those you may see.", account, id))
 		return
 	}
+	var settled *notice
+	if q.MonthAuto && rep.Status == fleet.StatusActive {
+		if m, n := settleMonth(v.Usage, []fleet.Report{rep}, now.UTC().Format("2006-01"), func(m string) string { return withParam(r.URL, "month", m) }); n != nil {
+			q.Month, settled = m, n
+			if q.CompareAuto {
+				q.Compare = []string{prevMonth(m)}
+			}
+		}
+	}
 	sp := buildSetup(v, rep, q, now)
+	sp.CompareAuto = q.CompareAuto
+	if settled != nil {
+		sp.Notices = append([]notice{*settled}, sp.Notices...)
+	}
+	for _, n := range notes {
+		sp.Notices = append(sp.Notices, info(n))
+	}
 	if sp.AccountName = s.names()[rep.Account]; sp.AccountName != "" {
 		for i := range sp.Config {
 			if sp.Config[i].Label == "Account" {
@@ -225,7 +247,7 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 	}
 	pg := s.page(p, v, query{By: "setup"}, now)
 	pg.Title, pg.Nav, pg.Setup, pg.Dash = rep.ID, "setup", &sp, &dashboard{Query: q}
-	sp.MonthOptions = monthOptions(now.UTC().Format("2006-01"))
+	sp.MonthOptions = monthOptions(now.UTC().Format("2006-01"), append([]string{q.Month}, q.Compare...)...)
 	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Setups", "/setups"}, {rep.ID, ""}}
 	s.render(w, http.StatusOK, "setup.html", pg)
 }

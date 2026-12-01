@@ -71,7 +71,7 @@
 {{define "navlink"}}{{$v := index . 2}}<a href="{{index . 0}}" title="{{index . 1}}"{{if eq $v (index . 3)}} aria-current="page"{{end}}>{{template "icon" $v}}<span class="lbl">{{index . 1}}</span>{{if index . 4}} <span class="count">{{index . 4}}</span>{{end}}</a>{{end}}
 
 {{/* notices: the one notice component, under a page's filters and above its tables. */}}
-{{define "notices"}}{{with .Notices}}<div class="notices">{{range .}}<div class="notice {{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{template "icon" .Kind}}<div>{{.Text}}{{with .Details}}<details><summary>Show them</summary><ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul></details>{{end}}</div></div>{{end}}</div>{{end}}{{end}}
+{{define "notices"}}{{with .Notices}}<div class="notices">{{range .}}<div class="notice {{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{template "icon" .Kind}}<div>{{.Text}}{{if .Href}} <a href="{{.Href}}">{{.Link}}</a>{{end}}{{if .Details}}<details><summary>{{or .More "Show them"}} ({{len .Details}})</summary><ul class="notice-list">{{range .Details}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</div></div>{{end}}</div>{{end}}{{end}}
 
 {{/* tip: a column header's explanation: (list id text column). Shown on hover and keyboard focus. */}}
 {{define "tip"}}<button type="button" class="tip" aria-label="About {{index . 2}}" aria-describedby="{{index . 0}}">{{template "icon" "info"}}</button><span class="tiptext" role="tooltip" id="{{index . 0}}">{{index . 1}}</span>{{end}}

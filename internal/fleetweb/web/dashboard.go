@@ -2,7 +2,6 @@ package web
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -28,6 +27,12 @@ type dashQuery struct {
 	Group      string   `json:"group,omitempty"`
 	Product    string   `json:"product,omitempty"`
 	CallRegion string   `json:"call_region,omitempty"`
+	// CompareAuto is true when Compare is the default, the month before, rather than chosen.
+	CompareAuto bool `json:"-"`
+	// MonthAuto is true when Month is the default rather than chosen.
+	MonthAuto bool `json:"-"`
+	// url is the request's, for the link to the current month.
+	url *url.URL
 }
 
 func (q dashQuery) pick() fleet.Pick { return fleet.Pick{Product: q.Product, CallRegion: q.CallRegion} }
@@ -40,9 +45,15 @@ func (q dashQuery) CompareTo() string {
 	return q.Compare[0]
 }
 
-// monthOptions is the 13 months up to cur, newest first.
-func monthOptions(cur string) []string {
+// monthOptions is the 13 months up to cur and any older month chosen, newest first.
+func monthOptions(cur string, chosen ...string) []string {
 	m := fleet.LastMonths(cur, 13)
+	for _, c := range chosen {
+		if c != "" && !slices.Contains(m, c) {
+			m = append(m, c)
+		}
+	}
+	slices.Sort(m)
 	slices.Reverse(m)
 	return m
 }
@@ -69,43 +80,59 @@ func prevMonth(month string) string {
 }
 
 // parseDash reads and checks the dashboard's filters. Compare defaults to the month before; "none"
-// compares with nothing.
-func parseDash(q url.Values, now time.Time) (dashQuery, error) {
+// compares with nothing. Filters it can't use are dropped rather than failing the page: notes says
+// what was dropped and what is shown instead, for people.
+func parseDash(q url.Values, now time.Time) (d dashQuery, notes []string, err error) {
 	cur := now.UTC().Format("2006-01")
-	d := dashQuery{Month: cmp.Or(q.Get("month"), cur), Group: q.Get("group"), Product: strings.TrimSpace(q.Get("product")),
-		CallRegion: strings.TrimSpace(q.Get("call_region"))}
+	d = dashQuery{Month: cmp.Or(q.Get("month"), cur), Group: q.Get("group"), Product: strings.TrimSpace(q.Get("product")),
+		CallRegion: strings.TrimSpace(q.Get("call_region")), MonthAuto: q.Get("month") == ""}
 	if err := checkMonth("month", d.Month, cur); err != nil {
-		return d, err
+		notes = append(notes, fmt.Sprintf("Can't show month %q (%s), so this is %s.", d.Month, monthWhy(err), longMonth(cur)))
+		d.Month = cur
 	}
-	switch c := list(q, "compare"); {
-	case slices.Contains(c, "none"):
-	case len(c) == 0:
-		if p := prevMonth(d.Month); checkMonth("compare", p, cur) == nil {
-			d.Compare = []string{p}
-		}
-	default:
-		if len(c) > maxCompare {
-			return d, fmt.Errorf("compare: up to %d months", maxCompare)
-		}
+	c := list(q, "compare")
+	if slices.Contains(c, "none") {
+		c = nil
+	} else {
+		var keep []string
 		for _, m := range c {
-			if err := checkMonth("compare", m, cur); err != nil {
-				return d, err
-			}
-			if m == d.Month {
-				return d, errors.New("compare: a month other than the one shown")
+			switch err := checkMonth("compare", m, cur); {
+			case err != nil:
+				notes = append(notes, fmt.Sprintf("Not compared with %q: %s.", m, monthWhy(err)))
+			case m == d.Month:
+				notes = append(notes, fmt.Sprintf("%s can't be compared with itself.", longMonth(m)))
+			case len(keep) == maxCompare:
+				notes = append(notes, fmt.Sprintf("Compared with the first %d months only.", maxCompare))
+			default:
+				keep = append(keep, m)
 			}
 		}
-		d.Compare = c
+		if len(c) == 0 || len(keep) == 0 {
+			if p := prevMonth(d.Month); checkMonth("compare", p, cur) == nil {
+				keep, d.CompareAuto = []string{p}, true
+				if len(c) > 0 {
+					notes[len(notes)-1] += fmt.Sprintf(" Compared with %s instead.", longMonth(p))
+				}
+			}
+		}
+		d.Compare = keep
 	}
 	if d.Group != "" {
 		if err := fleet.CheckGroupName(d.Group); err != nil {
-			return d, err
+			return d, notes, err
 		}
 	}
 	if d.CallRegion != "" && !regionRE.MatchString(d.CallRegion) {
-		return d, errors.New("region: an AWS region such as us-west-2")
+		notes = append(notes, fmt.Sprintf("Not filtered by region %q: use an AWS region such as us-west-2.", d.CallRegion))
+		d.CallRegion = ""
 	}
-	return d, nil
+	return d, notes, nil
+}
+
+// monthWhy is checkMonth's reason, without the field name.
+func monthWhy(err error) string {
+	_, why, _ := strings.Cut(err.Error(), ": ")
+	return why
 }
 
 // breakRow is a row of a breakdown: its spend against the compare month, and a bar.
@@ -414,6 +441,19 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	if err != nil {
 		return dashboard{}, err
 	}
+	var settled *notice
+	if q.MonthAuto {
+		href := func(m string) string { return "?month=" + m }
+		if q.url != nil {
+			href = func(m string) string { return withParam(q.url, "month", m) }
+		}
+		if m, n := settleMonth(v.Usage, reports, now.UTC().Format("2006-01"), href); n != nil {
+			q.Month, settled = m, n
+			if q.CompareAuto {
+				q.Compare = []string{prevMonth(m)}
+			}
+		}
+	}
 	compare, pick := q.CompareTo(), q.pick()
 	cur, prev := usageOf(v.Usage[q.Month], reports), usageOf(v.Usage[compare], reports)
 	d := dashboard{Query: q, Regions: []breakRow{}, Products: []breakRow{}, Groups: []breakRow{}, TopModels: []topModel{}, Setups: []setupRow{}}
@@ -429,18 +469,24 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 			regions[r.Key] = true
 		}
 	}
+	if settled != nil {
+		d.Notices = append(d.Notices, *settled)
+	}
 	d.ProductOptions, d.RegionOptions = slices.Sorted(maps.Keys(products)), slices.Sorted(maps.Keys(regions))
 	for _, g := range v.Groups {
 		d.GroupOptions = append(d.GroupOptions, g.Name)
 	}
 	if q.Product != "" && len(products) > 0 && !products[q.Product] {
-		return d, fmt.Errorf("no usage of product %s; known products: %s", q.Product, strings.Join(d.ProductOptions, ", "))
+		d.Notices = append(d.Notices, notice{Kind: "info", Text: fmt.Sprintf("No usage of product %s in these months, so every product is shown.", q.Product)})
+		q.Product, d.Query.Product = "", ""
 	}
 	if q.CallRegion != "" && len(regions) > 0 && !regions[q.CallRegion] {
-		return d, fmt.Errorf("no usage called from %s; known regions: %s", q.CallRegion, strings.Join(d.RegionOptions, ", "))
+		d.Notices = append(d.Notices, notice{Kind: "info", Text: fmt.Sprintf("No usage called from %s in these months, so every region is shown.", q.CallRegion)})
+		q.CallRegion, d.Query.CallRegion = "", ""
 	}
+	pick = q.pick()
 	cm := now.UTC().Format("2006-01")
-	d.MonthOptions = monthOptions(cm)
+	d.MonthOptions = monthOptions(cm, append([]string{q.Month}, q.Compare...)...)
 
 	d.Summary = fleet.SummarizeFleet(reports, cur, prev, q.Month, compare, pick, now)
 	d.Links = linksOf(q, cm)
@@ -514,8 +560,9 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		if !ingroup[k] {
 			noGroup[0], noGroup[1] = noGroup[0]+row.Stats.TrackedUSD, noGroup[1]+was
 		}
-		// As in the setups view, removed setups of earlier months still count in the sums.
-		if r.Status == fleet.StatusActive || r.Month >= cm {
+		// Removed setups of earlier months still count in the sums; the table lists those with spend
+		// in the months shown, so its rows add up to the cards.
+		if r.Status == fleet.StatusActive || r.Month >= cm || row.Stats.TrackedUSD > 0 || was > 0 {
 			d.Setups = append(d.Setups, row)
 		}
 	}
@@ -540,8 +587,13 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	if q.CallRegion != "" {
 		d.Notices = append(d.Notices, info("The models aren't split by region in the usage files: the model ranking shows every region."))
 	}
-	if len(cur) == 0 {
-		d.Notices = append(d.Notices, warn(fmt.Sprintf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC.", q.Month)))
+	if !billed(cur, reports) {
+		d.Notices = append(d.Notices, info(fmt.Sprintf("No billed usage for %s yet: AWS bills each day about a day later, and setups send it at 07:00 UTC.", longMonth(q.Month))))
+	} else {
+		if n := unsplitNote(cur, q.Product, "model"); n != nil {
+			d.Notices = append(d.Notices, *n)
+		}
+		d.Notices = append(d.Notices, usageNotices(reports, cur, q.Month, now, nil)...)
 	}
 	var only []string
 	if q.CallRegion != "" {

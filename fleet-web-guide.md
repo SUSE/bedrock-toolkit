@@ -528,6 +528,19 @@ Below 960 px wide, the search shrinks to an icon.
 Every page shows its notices the same way: in boxes right under the title and filters, above the
 tables, marked **info** (for example how many removed setups are hidden), **warning** (missing
 daily usage, users a report doesn't list, objects the app can't read) or **error** (a bad filter).
+A notice is shown only when it applies, and there's one per cause rather than one per setup: it
+gives the count and what to do, with the setups under **Which setups** to expand. Setups that send
+user counts only (`report.include_emails` off, the default up to bedrock-admin 1.6.0) are one
+such notice on **Users**; setups without the day's usage file or whose cost export stopped
+updating are others on the usage pages and the dashboard.
+
+AWS bills each day about a day later, so on the 1st nothing of the new month is billed yet. Until
+it is, the dashboard, the usage pages (products, models, regions, spend) and `/me` show the
+previous month, with a notice and a link to the new one; a month you pick is always kept, and
+its empty page says when its numbers come. Set `BEDROCK_FLEET_NOW` (local runs and tests only)
+to see a month boundary on any date. For a past month the dashboard's cards read **Spend**
+rather than **Spend to date**, and **Setups reporting now** and **Users near limit now**, since
+those come from today's reports.
 Columns that need explaining have an **ⓘ** button in their header: hover or focus it (Tab) for the
 column's meaning. A table's one-line total sits under its title, and an empty table says why.
 

@@ -31,7 +31,9 @@ type query struct {
 	Product  string
 	Month    string
 	Months   int
-	Sort     string
+	// MonthAuto is true when Month is the default rather than chosen.
+	MonthAuto bool
+	Sort      string
 	// Dir is asc or desc; empty is the column's default.
 	Dir string
 	// All shows the uninstalled and moved setups that the setups view hides, as --all does.
@@ -43,6 +45,8 @@ type query struct {
 	Reporting string
 	// names are the configured account names (not a filter).
 	names map[string]string
+	// url is the request's, for links to other months (nil in tests that don't need them).
+	url *url.URL
 }
 
 // accountLabel is an account ID, or "name (ID)" when it has a configured name; s may be
@@ -85,7 +89,7 @@ func parseQuery(q url.Values, now time.Time) (query, error) {
 	}
 	cur := now.UTC().Format("2006-01")
 	if r.Month == "" {
-		r.Month = cur
+		r.Month, r.MonthAuto = cur, true
 	}
 	if !monthRE.MatchString(r.Month) {
 		return r, errors.New("month: use YYYY-MM")
@@ -233,6 +237,8 @@ type result struct {
 	Charts    *chartData
 	CSVHeader []string
 	CSVRows   [][]string
+	// Month is the month shown when it isn't the one asked for (settleMonth).
+	Month string `json:"-"`
 }
 
 // notice is a message above a page's tables, in the one notice component every page uses.
@@ -241,6 +247,11 @@ type notice struct {
 	Kind    string   `json:"kind"`
 	Text    string   `json:"text"`
 	Details []string `json:"details,omitempty"`
+	// More labels the Details disclosure; "Show them" when empty.
+	More string `json:"-"`
+	// Href and Link are an optional link after the text.
+	Href string `json:"-"`
+	Link string `json:"-"`
 }
 
 func info(s string) notice { return notice{Kind: "info", Text: s} }
@@ -322,6 +333,28 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
+	cur := now.UTC().Format("2006-01")
+	var settled *notice
+	if q.MonthAuto && slices.Contains([]string{"product", "region", "model", "day", "month"}, q.By) {
+		q.Month, settled = settleMonth(v.Usage, reports, cur, q.monthHref)
+	}
+	res, err := buildMonthView(v, q, reports, groups, now)
+	if settled != nil {
+		res.Notices = append([]notice{*settled}, res.Notices...)
+		res.Month = q.Month
+	}
+	return res, err
+}
+
+// monthHref links to the request's page for month m.
+func (q query) monthHref(m string) string {
+	if q.url == nil {
+		return "?month=" + m
+	}
+	return withParam(q.url, "month", m)
+}
+
+func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []fleet.Group, now time.Time) (result, error) {
 	cur := now.UTC().Format("2006-01")
 	switch q.By {
 	case "user":
@@ -513,8 +546,8 @@ func byUser(reports []fleet.Report, q query) result {
 	if n := len(t.Rows); n > 0 {
 		res.Summary = fmt.Sprintf("%d users.", n)
 	}
-	for _, n := range out.NotListed {
-		res.Notices = append(res.Notices, warn(n+"."))
+	for _, c := range out.CountsOnly {
+		res.Notices = append(res.Notices, notice{Kind: "warn", Text: c.Summary() + ".", Details: c.Setups, More: "Which setups"})
 	}
 	return res
 }
@@ -535,17 +568,24 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 	if q.Product != "" {
 		res.Title += ", product " + q.Product
 	}
-	var noData []string
-	setups := 0
+	setups, gone := 0, 0
 	for _, r := range reports {
 		if us[fleet.Key(r.Account, r.ID)] != nil {
 			setups++
-		} else if r.Status == fleet.StatusActive {
-			noData = append(noData, r.Account+"/"+r.ID)
+			if r.Status != fleet.StatusActive {
+				gone++
+			}
 		}
 	}
-	if t, err := time.Parse(time.RFC3339, fleet.UsageAsOf(us)); err == nil {
-		res.Summary = fmt.Sprintf("%d setups; cost export as of %s.", setups, t.UTC().Format("Jan 2 15:04 MST"))
+	if setups > 0 {
+		res.Summary = plural(setups, "setup") + " sent usage"
+		if gone > 0 {
+			res.Summary += fmt.Sprintf(" (%d since uninstalled or moved)", gone)
+		}
+		if t, err := time.Parse(time.RFC3339, fleet.UsageAsOf(us)); err == nil {
+			res.Summary += "; AWS billing data up to " + t.UTC().Format("Jan 2 15:04 UTC")
+		}
+		res.Summary += "."
 	}
 	switch q.By {
 	case "product":
@@ -591,8 +631,10 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		res.Tables = []table{t}
 		res.Help = map[string]string{"Active": "Users who spent at least $0.01 in the month.", "Spend (USD)": helpSpend}
 		if q.By == "region" {
-			res.Help[name] = "The region users call Bedrock from, from billing: with cross-region inference AWS bills the region called from, not where the model runs."
-			res.Notices = append(res.Notices, info("Reports from bedrock-admin apply don't read the cost export: their setups appear once their daily report runs."))
+			res.Help[name] = "The region users call Bedrock from, as AWS bills it: with cross-region inference that's the region called, not where the model runs."
+		}
+		if n := unsplitNote(us, q.Product, q.By); n != nil {
+			res.Notices = append(res.Notices, *n)
 		}
 	default:
 		ds := fleet.UsageByDay(us, q.Month, fleet.Pick{Product: q.Product}, now)
@@ -613,14 +655,17 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 			res.Help["Spend (USD)"] = helpSpendBilled
 		}
 	}
-	if len(us) == 0 {
-		res.Notices = append(res.Notices, warn(fmt.Sprintf("No setup sent daily usage for %s yet: setups send it daily at 07:00 UTC.", q.Month)))
-	}
-	if len(noData) > 0 {
-		res.Notices = append(res.Notices, warn(fmt.Sprintf("No daily data from %s (older version, reporting off, or the daily run hasn't happened yet).", strings.Join(noData, ", "))))
+	empty := "No usage in " + start.Format("January 2006") + "."
+	if len(us) == 0 || !billed(us, reports) {
+		empty = "No usage in " + start.Format("January 2006") + " yet."
+		if q.Month == now.UTC().Format("2006-01") {
+			empty = fmt.Sprintf("No usage in %s yet: AWS bills each day about a day later, and setups send it at 07:00 UTC.", start.Format("January 2006"))
+		}
+	} else {
+		res.Notices = append(res.Notices, usageNotices(reports, us, q.Month, now, q.names)...)
 	}
 	for i := range res.Tables {
-		res.Tables[i].Empty = "No usage in " + start.Format("January 2006") + "."
+		res.Tables[i].Empty = empty
 	}
 	return res, nil
 }
@@ -693,4 +738,108 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 	res.Help = map[string]string{"Setups": inBoth, "Onboarded": inBoth, "Spend (USD)": "This month's spend. " + inBoth,
 		"Active": "Users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet."}
 	return res
+}
+
+// billed is whether any of the reports' usage files in us has billing data: a cost export read.
+// A new month's files have none until AWS bills its first day, about a day later.
+func billed(us map[string]*usage.FleetUsage, reports []fleet.Report) bool {
+	for _, u := range usageOf(us, reports) {
+		if u.AsOf != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// settleMonth is the month a page shows when none was chosen: the current one, or the month before
+// while the current one has no billed usage for reports yet and the month before has. Then the
+// notice says so, with a link (href of the month) to the current one.
+func settleMonth(all map[string]map[string]*usage.FleetUsage, reports []fleet.Report, cur string, href func(string) string) (string, *notice) {
+	prev := prevMonth(cur)
+	if billed(all[cur], reports) || !billed(all[prev], reports) {
+		return cur, nil
+	}
+	return prev, &notice{Kind: "info", Text: fmt.Sprintf("No billed usage for %s yet: AWS bills each day about a day later, so the month's first numbers come on the 2nd. Showing %s.",
+		longMonth(cur), longMonth(prev)), Href: href(cur), Link: "Show " + longMonth(cur)}
+}
+
+// withParam is the request's URL with name set to value.
+func withParam(u *url.URL, name, value string) string {
+	q := u.Query()
+	q.Set(name, value)
+	return u.Path + "?" + q.Encode()
+}
+
+// usageNotices are the notices about the usage files of reports in month: setups without one, and
+// setups whose cost export stopped. Each is one notice with the setups in its details, whatever
+// their number.
+func usageNotices(reports []fleet.Report, us map[string]*usage.FleetUsage, month string, now time.Time, names map[string]string) []notice {
+	var out []notice
+	cur := now.UTC().Format("2006-01")
+	var none []string
+	for _, r := range reports {
+		if r.Status != fleet.StatusActive || us[fleet.Key(r.Account, r.ID)] != nil || len(us) == 0 {
+			continue
+		}
+		label := accountLabel(names, r.Account+"/"+r.ID)
+		switch {
+		case !fleet.SendsUsage(r.Version):
+			none = append(none, fmt.Sprintf("%s: bedrock-admin %s doesn't send daily usage; upgrade to %s or later and apply", label, r.Version, fleet.UsageSince))
+		case month == cur && fleet.Stale(r, now):
+			none = append(none, fmt.Sprintf("%s: hasn't reported since %s; see why on its setup page", label, r.ReportedAt.UTC().Format("Jan 2 15:04 UTC")))
+		case month == cur:
+			none = append(none, label+": its daily run hasn't sent this month's usage yet; it runs at 07:00 UTC")
+		default:
+			none = append(none, label+": sent no usage for this month (not installed yet, or reporting was off)")
+		}
+	}
+	if len(none) > 0 {
+		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("%s sent no daily usage for %s, so %s spend isn't counted here.",
+			plural(len(none), "setup"), longMonth(month), map[bool]string{true: "its", false: "their"}[len(none) == 1]), Details: none, More: "Which, and why"})
+	}
+	if st := fleet.StoppedExports(reports, us); len(st) > 0 {
+		var d []string
+		for _, x := range st {
+			t, _ := time.Parse(time.RFC3339, x.AsOf)
+			d = append(d, fmt.Sprintf("%s: billing data stops on %s", accountLabel(names, x.Account+"/"+x.ID), t.UTC().Format("Jan 2 15:04 UTC")))
+		}
+		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("The cost export of %s stopped updating, so %s spend after that date is missing. Run bedrock-admin doctor in %s account to check the export.",
+			plural(len(st), "setup"), map[bool]string{true: "its", false: "their"}[len(st) == 1], map[bool]string{true: "its", false: "each"}[len(st) == 1]), Details: d, More: "Which"})
+	}
+	return out
+}
+
+// plural is "1 setup" or "3 setups".
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// unsplit is how many setups of us have spend not split by the view's dimension (model or region).
+func unsplit(us map[string]*usage.FleetUsage, product, by string) int {
+	n := 0
+	for _, u := range us {
+		for _, p := range u.Products {
+			if (product == "" || p.Product == product) && p.TrackedUSD > 0 && ((by == "model" && p.Models == nil) || (by == "region" && p.Regions == nil)) {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// unsplitNote says how many setups of us don't split their spend by model or region (by), and why;
+// nil when all do.
+func unsplitNote(us map[string]*usage.FleetUsage, product, by string) *notice {
+	n := unsplit(us, product, by)
+	if n == 0 {
+		return nil
+	}
+	what := map[string]string{"model": "model", "region": "region called from"}[by]
+	return &notice{Kind: "info", Text: fmt.Sprintf("%s by %s, so %s spend is under %s. Released bedrock-admin versions (up to 1.6.0) don't send this split yet; it comes with the next release.",
+		map[bool]string{true: "1 setup doesn't split its usage", false: fmt.Sprintf("%d setups don't split their usage", n)}[n == 1], what,
+		map[bool]string{true: "its", false: "their"}[n == 1], map[string]string{"model": fleet.UnknownModel, "region": usage.UnknownRegion}[by])}
 }

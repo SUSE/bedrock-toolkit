@@ -26,6 +26,9 @@ type Me struct {
 	ForecastUSD *float64
 	Days        []fleet.DayUsage
 	Models      []usage.Amount
+	// Pending is true when the month isn't billed yet (its first day) but the month before has the
+	// user's usage: Tracked is false for that, not because the setup sends counts only.
+	Pending bool
 	// Months are the last six months' tracked spend, oldest first; nil without tracked spend.
 	Months []MonthUSD
 	AsOf   string
@@ -91,6 +94,11 @@ func (s *Snapshot) Me(a Access, now time.Time) *Me {
 	}
 	if !seen {
 		m.Months = nil
+	}
+	if !m.Tracked {
+		if p, _ := s.person(month.AddDate(0, -1, 0).Format("2006-01"), key, self.Role); p != nil {
+			m.Pending = true
+		}
 	}
 	return m
 }

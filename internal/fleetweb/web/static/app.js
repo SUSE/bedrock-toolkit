@@ -455,6 +455,15 @@
         });
       });
     });
+    // A new month drops a compare month that was only the default (the month before the old one)
+    // or that is the new month itself, so the server compares with the month before the new one.
+    document.querySelectorAll("form.filters select[name=month]").forEach(function (mon) {
+      mon.addEventListener("change", function () {
+        mon.form.querySelectorAll("select[name=compare]").forEach(function (c) {
+          if (c.hasAttribute("data-auto") || c.value === mon.value) c.disabled = true;
+        });
+      });
+    });
     // Filters apply as soon as they change: selects and checkboxes at once, text boxes when they
     // lose focus or on Enter (a change event), not per keystroke. The page comes back with the
     // same control focused and at the same scroll position.
