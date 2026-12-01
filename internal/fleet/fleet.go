@@ -478,7 +478,7 @@ func listReports(ctx context.Context, r Reader, bucket, prefix string) ([]string
 		}
 		for _, o := range l.Contents {
 			key := aws.ToString(o.Key)
-			if strings.HasSuffix(key, ".json") && strings.Count(key, "/") == 1 && !strings.HasPrefix(key, GroupsPrefix) {
+			if strings.HasSuffix(key, ".json") && strings.Count(key, "/") == 1 && !strings.HasPrefix(key, "_") { // _groups/, _accounts/: not reports
 				keys = append(keys, key)
 			}
 		}

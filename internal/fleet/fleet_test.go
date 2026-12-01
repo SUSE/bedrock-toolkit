@@ -167,6 +167,7 @@ func TestRead(t *testing.T) {
 	s["333333333333/y.json"] = []byte(`not json`)
 	s["README.txt"] = []byte("skip")
 	s[GroupKey("team-a")] = []byte(`{"name":"team-a"}`)
+	s[AccountKey("222222222222")] = []byte(`{"account":"222222222222"}`)
 	s[UsageKey("222222222222", "b", "2025-10")] = []byte(`{"schema":1}`)
 	got, problems, err := Read(context.Background(), s, "central")
 	if err != nil {
