@@ -130,7 +130,7 @@ const (
 	reportA  = `{"schema":1,"account":"111122223333","id":"a","region":"us-west-2"}`
 	usageA   = `{"schema":1,"account":"111122223333","id":"a","month":"2026-05"}`
 	groupE   = `{"schema":1,"name":"eng","members":["111122223333/a"],"access_point":"bedrock-eng"}`
-	accountA = `{"schema":1,"account":"111122223333","idp_groups":["idp-a"]}`
+	accountA = `{"schema":1,"account":"111122223333","roles":["arn:aws:iam::111122223333:role/acct-admins"]}`
 )
 
 func TestClassify(t *testing.T) {
@@ -168,7 +168,7 @@ func TestCheck(t *testing.T) {
 		{"_groups/eng.json", store.KindGroup, `{"schema":1,"name":"eng","members":["bad"]}`, "member"},
 		{"_accounts/111122223333.json", store.KindAccount, accountA, ""},
 		{"_accounts/444455556666.json", store.KindAccount, accountA, `account "111122223333"`},
-		{"_accounts/111122223333.json", store.KindAccount, `{"schema":1,"account":"111122223333"}`, "no IdP groups"},
+		{"_accounts/111122223333.json", store.KindAccount, `{"schema":1,"account":"111122223333"}`, "no roles"},
 	} {
 		err := Check(c.key, c.kind, []byte(c.body))
 		if (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {

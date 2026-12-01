@@ -16,13 +16,16 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 )
 
 // Config is the app's settings.
 type Config struct {
 	// Listen is the address to serve on (default :8080).
 	Listen string `yaml:"listen"`
-	// BaseURL is the app's external URL, for the OIDC redirect and the CSRF origin check.
+	// BaseURL is the app's external URL: sign-in requests are signed for it, and it is the CSRF
+	// origin.
 	BaseURL string `yaml:"base_url"`
 	Bucket  string `yaml:"bucket"`
 	// Region is the bucket's region (default: asked from S3).
@@ -39,15 +42,19 @@ type Config struct {
 	DiscoverQueue  *bool         `yaml:"discover_queue"`
 	PullInterval   time.Duration `yaml:"pull_interval"`
 	ResyncInterval time.Duration `yaml:"resync_interval"`
-	OIDC           OIDC          `yaml:"oidc"`
-	// GlobalIdPGroups are the IdP groups of the global admins, who see every setup.
-	GlobalIdPGroups []string      `yaml:"global_idp_groups"`
-	SessionSecret   string        `yaml:"-"`
-	SessionTTL      time.Duration `yaml:"session_ttl"`
-	// GroupRefresh is how often a signed-in admin's IdP groups are checked again.
-	GroupRefresh time.Duration `yaml:"group_refresh"`
-	// DevIdPGroups replaces the IdP with a local sign-in in these groups: only on the loopback.
-	DevIdPGroups []string `yaml:"dev_idp_groups"`
+	// GlobalRoles are the IAM roles (ARNs, with * allowed in the role name) or IAM users of the
+	// global admins, who see every setup.
+	GlobalRoles   []string      `yaml:"global_roles"`
+	SessionSecret string        `yaml:"-"`
+	SessionTTL    time.Duration `yaml:"session_ttl"`
+	// STSRegions are the regional STS endpoints sign-in requests may use (default: every public
+	// and GovCloud region); sts.amazonaws.com is always allowed.
+	STSRegions []string `yaml:"sts_regions"`
+	// STSEndpoint, for tests only, receives the sign-in requests instead of AWS STS.
+	STSEndpoint string `yaml:"sts_endpoint"`
+	// DevRole replaces the AWS sign-in with a local sign-in as this role or IAM user ARN: only on
+	// the loopback.
+	DevRole string `yaml:"dev_role"`
 	// AccountNames are names shown next to account IDs (account ID -> name). The app has no
 	// Organizations rights, so they are configured.
 	AccountNames map[string]string `yaml:"account_names"`
@@ -59,17 +66,6 @@ type Config struct {
 	// none by default, so a client can't choose the address the audit log records.
 	TrustedProxies []string       `yaml:"trusted_proxies"`
 	Proxies        []netip.Prefix `yaml:"-"`
-}
-
-// OIDC is the identity provider.
-type OIDC struct {
-	Issuer       string   `yaml:"issuer"`
-	ClientID     string   `yaml:"client_id"`
-	ClientSecret string   `yaml:"-"`
-	Scopes       []string `yaml:"scopes"`
-	GroupsClaim  string   `yaml:"groups_claim"`
-	// IdPLogout makes Sign out end the IdP session too (RP-initiated logout).
-	IdPLogout bool `yaml:"idp_logout"`
 }
 
 const prefix = "BEDROCK_FLEET_"
@@ -133,13 +129,6 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		c.DatabaseIAMAuth = b
 	}
-	if v := getenv(prefix + "OIDC_IDP_LOGOUT"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%sOIDC_IDP_LOGOUT: %w", prefix, err))
-		}
-		c.OIDC.IdPLogout = b
-	}
 	if v := getenv(prefix + "DISCOVER_QUEUE"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -149,16 +138,12 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	dur(&c.PullInterval, "PULL_INTERVAL")
 	dur(&c.ResyncInterval, "RESYNC_INTERVAL")
-	str(&c.OIDC.Issuer, "OIDC_ISSUER")
-	str(&c.OIDC.ClientID, "OIDC_CLIENT_ID")
-	secret(&c.OIDC.ClientSecret, "OIDC_CLIENT_SECRET")
-	list(&c.OIDC.Scopes, "OIDC_SCOPES")
-	str(&c.OIDC.GroupsClaim, "OIDC_GROUPS_CLAIM")
-	list(&c.GlobalIdPGroups, "GLOBAL_IDP_GROUPS")
+	list(&c.GlobalRoles, "GLOBAL_ROLES")
 	secret(&c.SessionSecret, "SESSION_SECRET")
 	dur(&c.SessionTTL, "SESSION_TTL")
-	dur(&c.GroupRefresh, "GROUP_REFRESH")
-	list(&c.DevIdPGroups, "DEV_IDP_GROUPS")
+	list(&c.STSRegions, "STS_REGIONS")
+	str(&c.STSEndpoint, "STS_ENDPOINT")
+	str(&c.DevRole, "DEV_ROLE")
 	str(&c.AuditRetentionSpec, "AUDIT_RETENTION")
 	list(&c.TrustedProxies, "TRUSTED_PROXIES")
 	var names string
@@ -210,9 +195,6 @@ func (c *Config) defaults() {
 	if c.SessionTTL == 0 {
 		c.SessionTTL = 8 * time.Hour
 	}
-	if c.GroupRefresh == 0 {
-		c.GroupRefresh = 15 * time.Minute
-	}
 }
 
 // Check reports what's missing or wrong, all at once.
@@ -227,20 +209,36 @@ func (c Config) Check() error {
 	need(c.DatabaseURL, "DATABASE_URL")
 	need(c.BaseURL, "BASE_URL")
 	need(c.SessionSecret, "SESSION_SECRET")
-	if len(c.DevIdPGroups) == 0 {
-		need(c.OIDC.Issuer, "OIDC_ISSUER")
-		need(c.OIDC.ClientID, "OIDC_CLIENT_ID")
-		if len(c.GlobalIdPGroups) == 0 {
-			errs = append(errs, fmt.Errorf("%sGLOBAL_IDP_GROUPS is required: the IdP groups of the global admins", prefix))
+	if c.DevRole == "" {
+		if len(c.GlobalRoles) == 0 {
+			errs = append(errs, fmt.Errorf("%sGLOBAL_ROLES is required: the IAM roles of the global admins (arn:aws:iam::<account>:role/<name>, * allowed in the name)", prefix))
 		}
 	} else {
 		host, _, err := net.SplitHostPort(c.Listen)
 		if err != nil || host == "" || !loopback(host) {
-			errs = append(errs, fmt.Errorf("%sDEV_IDP_GROUPS signs in anyone who reaches the app: listen on 127.0.0.1 or localhost only (%sLISTEN=127.0.0.1:8080)", prefix, prefix))
+			errs = append(errs, fmt.Errorf("%sDEV_ROLE signs in anyone who reaches the app: listen on 127.0.0.1 or localhost only (%sLISTEN=127.0.0.1:8080)", prefix, prefix))
+		}
+		if err := fleet.CheckRole(c.DevRole); err != nil || strings.Contains(c.DevRole, "*") {
+			errs = append(errs, fmt.Errorf("%sDEV_ROLE: want an IAM role or user ARN, without *", prefix))
 		}
 	}
-	if c.OIDC.IdPLogout && len(c.DevIdPGroups) > 0 {
-		errs = append(errs, fmt.Errorf("%sOIDC_IDP_LOGOUT needs an identity provider, not the dev sign-in", prefix))
+	for _, r := range c.GlobalRoles {
+		if err := fleet.CheckRole(r); err != nil {
+			errs = append(errs, fmt.Errorf("%sGLOBAL_ROLES: %w", prefix, err))
+		}
+	}
+	if c.SessionTTL < 5*time.Minute || c.SessionTTL > 7*24*time.Hour {
+		errs = append(errs, fmt.Errorf("%sSESSION_TTL: between 5m and 168h", prefix))
+	}
+	if c.STSEndpoint != "" {
+		if u, err := url.Parse(c.STSEndpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("%sSTS_ENDPOINT: want a URL", prefix))
+		}
+	}
+	for _, r := range c.STSRegions {
+		if !regionRE.MatchString(r) {
+			errs = append(errs, fmt.Errorf("%sSTS_REGIONS: %q is not a region", prefix, r))
+		}
 	}
 	if c.SessionSecret != "" && len(c.SessionSecret) < 32 {
 		errs = append(errs, fmt.Errorf("%sSESSION_SECRET: at least 32 bytes (openssl rand -base64 48)", prefix))
@@ -257,9 +255,6 @@ func (c Config) Check() error {
 	}
 	if c.AuditRetention != 0 && c.AuditRetention < 24*time.Hour {
 		errs = append(errs, fmt.Errorf("%sAUDIT_RETENTION: at least 1d, or 0 to keep sign-ins forever", prefix))
-	}
-	if c.GroupRefresh < time.Minute {
-		errs = append(errs, fmt.Errorf("%sGROUP_REFRESH: at least 1m", prefix))
 	}
 	if c.PullInterval < 30*time.Second {
 		errs = append(errs, fmt.Errorf("%sPULL_INTERVAL: at least 30s", prefix))
@@ -295,7 +290,10 @@ func checkIAMURL(raw, password string) error {
 	return nil
 }
 
-var accountRE = regexp.MustCompile(`^\d{12}$`)
+var (
+	accountRE = regexp.MustCompile(`^\d{12}$`)
+	regionRE  = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-\d+$`)
+)
 
 // ParseAccountNames reads account=name pairs, separated by commas or new lines; blank lines and
 // lines starting with # are skipped. Names can't hold commas.

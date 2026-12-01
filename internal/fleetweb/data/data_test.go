@@ -19,22 +19,33 @@ func objects() []store.Object {
 	}
 	return []store.Object{
 		o("111122223333/a.json", store.KindReport, `{"account":"111122223333","id":"a","spend_usd":10}`),
-		o("111122223333/b.json", store.KindReport, `{"account":"111122223333","id":"b","spend_usd":20}`),
+		o("111122223333/b.json", store.KindReport, `{"account":"111122223333","id":"b","spend_usd":20,"people":[{"email":"alice@example.com","role":"bedrock-user-b-alice","set_up":true}]}`),
 		o("444455556666/c.json", store.KindReport, `{"account":"444455556666","id":"c","spend_usd":30}`),
 		o("777788889999/d.json", store.KindReport, `{"account":"777788889999","id":"d","spend_usd":40}`),
 		o("111122223333/a/usage/2026-05.json", store.KindUsage, `{"account":"111122223333","id":"a","month":"2026-05"}`),
 		o("444455556666/c/usage/2026-05.json", store.KindUsage, `{"account":"444455556666","id":"c","month":"2026-05"}`),
 		o("777788889999/d/usage/2026-04.json", store.KindUsage, `{"account":"777788889999","id":"d","month":"2026-04"}`),
 		// eng: a whole account; ops: one setup of it and another account's setup.
-		o("_groups/eng.json", store.KindGroup, `{"name":"eng","members":["111122223333"],"idp_groups":["idp-eng"]}`),
-		o("_groups/ops.json", store.KindGroup, `{"name":"ops","members":["111122223333/a","444455556666/c"],"idp_groups":["idp-ops","idp-shared"]}`),
-		o("_groups/sec.json", store.KindGroup, `{"name":"sec","members":["777788889999/d"],"idp_groups":["idp-shared"]}`),
+		o("_groups/eng.json", store.KindGroup, `{"name":"eng","members":["111122223333"],"readers":["arn:aws:iam::111122223333:role/eng","arn:aws:iam::444455556666:role/eu-admins"]}`),
+		o("_groups/ops.json", store.KindGroup, `{"name":"ops","members":["111122223333/a","444455556666/c"],"readers":["arn:aws:iam::111122223333:role/ops","arn:aws:iam::111122223333:role/shared","arn:aws:iam::111122223333:role/setup-b","arn:aws:iam::444455556666:role/eu-ops"]}`),
+		o("_groups/sec.json", store.KindGroup, `{"name":"sec","members":["777788889999/d"],"readers":["arn:aws:iam::111122223333:role/shared"]}`),
 		o("_groups/bad.json", store.KindInvalid, `says it is group "x"`),
-		// Account admins: of one setup of a two-setup account; of c's account; of an account with no setups.
-		o("_accounts/111122223333.json", store.KindAccount, `{"account":"111122223333","setups":{"b":{"idp_groups":["idp-setup-b","idp-both"]},"zz":{"idp_groups":["idp-both"]}}}`),
-		o("_accounts/444455556666.json", store.KindAccount, `{"account":"444455556666","name":"eu","idp_groups":["idp-acct-c"]}`),
-		o("_accounts/999900001111.json", store.KindAccount, `{"account":"999900001111","idp_groups":["idp-empty"]}`),
+		// Account admins: of one setup of a two-setup account; of c's account (a glob); of an account with no setups.
+		o("_accounts/111122223333.json", store.KindAccount, `{"account":"111122223333","setups":{"b":{"roles":["arn:aws:iam::111122223333:role/setup-b","arn:aws:iam::111122223333:role/both"]},"zz":{"roles":["arn:aws:iam::111122223333:role/both"]}}}`),
+		o("_accounts/444455556666.json", store.KindAccount, `{"account":"444455556666","name":"eu","roles":["arn:aws:iam::444455556666:role/eu-*"]}`),
+		o("_accounts/999900001111.json", store.KindAccount, `{"account":"999900001111","roles":["arn:aws:iam::999900001111:role/empty"]}`),
 	}
+}
+
+// caller is a session of role, as acct/role.
+func caller(t *testing.T, role string) fleet.Caller {
+	t.Helper()
+	acct, name, _ := strings.Cut(role, "/")
+	c, err := fleet.ParseCaller("arn:aws:sts::" + acct + ":assumed-role/" + name + "/achen@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 func keys(v *View) []string {
@@ -66,55 +77,56 @@ func usageKeys(v *View) []string {
 
 func TestScope(t *testing.T) {
 	s := Build(objects(), 7, time.Now())
-	global := []string{"idp-fleet-admins"}
+	global := []string{"arn:aws:iam::123456789012:role/fleet-admins", "arn:aws:iam::444455556666:role/eu-root"}
 	for _, c := range []struct {
 		name     string
-		idp      []string
+		role     string
 		roles    string
 		reports  []string
 		groups   []string
 		usage    []string
 		problems int
 	}{
-		{"global", []string{"x", "idp-fleet-admins"}, "global",
+		{"global", "123456789012/fleet-admins", "global",
 			[]string{"111122223333/a.json", "111122223333/b.json", "444455556666/c.json", "777788889999/d.json"},
 			[]string{"eng", "ops", "sec"},
 			[]string{"2026-04 777788889999/d.json", "2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 1},
-		{"one group (account)", []string{"idp-eng"}, "group:eng",
+		{"one group (account)", "111122223333/eng", "group:eng",
 			[]string{"111122223333/a.json", "111122223333/b.json"}, []string{"eng"},
 			[]string{"2026-05 111122223333/a.json"}, 0},
-		{"one group (setups)", []string{"idp-ops"}, "group:ops",
+		{"one group (setups)", "111122223333/ops", "group:ops",
 			[]string{"111122223333/a.json", "444455556666/c.json"}, []string{"ops"},
 			[]string{"2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 0},
-		{"overlapping groups, each setup once", []string{"idp-eng", "idp-ops"}, "group:eng,ops",
-			[]string{"111122223333/a.json", "111122223333/b.json", "444455556666/c.json"}, []string{"eng", "ops"},
-			[]string{"2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 0},
-		{"one IdP group in two fleet groups", []string{"idp-shared"}, "group:ops,sec",
+		{"one role in two fleet groups", "111122223333/shared", "group:ops,sec",
 			[]string{"111122223333/a.json", "444455556666/c.json", "777788889999/d.json"}, []string{"ops", "sec"},
 			[]string{"2026-04 777788889999/d.json", "2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 0},
-		{"account admin", []string{"idp-acct-c"}, "account:444455556666",
+		{"account admin (a glob)", "444455556666/eu-dev", "account:444455556666",
 			[]string{"444455556666/c.json"}, nil, []string{"2026-05 444455556666/c.json"}, 0},
-		{"group and account admin: the union", []string{"idp-eng", "idp-acct-c"}, "group:eng;account:444455556666",
+		{"group and account admin: the union", "444455556666/eu-admins", "group:eng;account:444455556666",
 			[]string{"111122223333/a.json", "111122223333/b.json", "444455556666/c.json"}, []string{"eng"},
 			[]string{"2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 0},
-		{"account admin, overlapping a group, each setup once", []string{"idp-ops", "idp-acct-c"}, "group:ops;account:444455556666",
+		{"account admin, overlapping a group, each setup once", "444455556666/eu-ops", "group:ops;account:444455556666",
 			[]string{"111122223333/a.json", "444455556666/c.json"}, []string{"ops"},
 			[]string{"2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 0},
-		{"setup admin: one setup, not its siblings", []string{"idp-setup-b"}, "account:111122223333/b",
+		{"setup admin: one setup, not its siblings", "111122223333/both-x", "none", nil, nil, nil, 0},
+		{"setup admin of a setup without a report yet", "111122223333/both", "account:111122223333/b,111122223333/zz",
 			[]string{"111122223333/b.json"}, nil, nil, 0},
-		{"setup admin of a setup without a report yet", []string{"idp-both"}, "account:111122223333/b,111122223333/zz",
-			[]string{"111122223333/b.json"}, nil, nil, 0},
-		{"setup and account admin", []string{"idp-setup-b", "idp-acct-c"}, "account:111122223333/b,444455556666",
-			[]string{"111122223333/b.json", "444455556666/c.json"}, nil, []string{"2026-05 444455556666/c.json"}, 0},
-		{"account admin of an account without setups", []string{"idp-empty"}, "account:999900001111", nil, nil, nil, 0},
-		{"global wins over account", []string{"idp-acct-c", "idp-fleet-admins"}, "global",
+		{"setup admin and group reader: the union", "111122223333/setup-b", "group:ops;account:111122223333/b",
+			[]string{"111122223333/a.json", "111122223333/b.json", "444455556666/c.json"}, []string{"ops"},
+			[]string{"2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 0},
+		{"account admin of an account without setups", "999900001111/empty", "account:999900001111", nil, nil, nil, 0},
+		{"global wins over account", "444455556666/eu-root", "global",
 			[]string{"111122223333/a.json", "111122223333/b.json", "444455556666/c.json", "777788889999/d.json"},
 			[]string{"eng", "ops", "sec"},
 			[]string{"2026-04 777788889999/d.json", "2026-05 111122223333/a.json", "2026-05 444455556666/c.json"}, 1},
-		{"none", []string{"idp-other"}, "none", nil, nil, nil, 0},
+		{"none", "111122223333/other", "none", nil, nil, nil, 0},
+		{"a role of the mapping's name in another account", "777788889999/eng", "none", nil, nil, nil, 0},
+		// A Bedrock user sees no admin page: their own usage is only on My usage.
+		{"Bedrock user", "111122223333/bedrock-user-b-alice", "user:111122223333/b", nil, nil, nil, 0},
+		{"personal role name in another account", "444455556666/bedrock-user-b-alice", "none", nil, nil, nil, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			a := Resolve(c.idp, global, s.Groups, s.Accounts)
+			a := Resolve(caller(t, c.role), global, s.Groups, s.Accounts, s.Reports)
 			if a.Roles() != c.roles || a.Any() != (c.roles != "none") {
 				t.Fatalf("access = %+v (%s)", a, a.Roles())
 			}
@@ -132,8 +144,8 @@ func TestScope(t *testing.T) {
 				if !a.Global && !slices.ContainsFunc(a.Accounts, func(t string) bool { return t == m.Account || strings.HasPrefix(t, m.Account+"/") }) {
 					t.Errorf("sees the mapping of account %s", m.Account)
 				}
-				if !a.Global && (m.IdPGroups != nil || m.Setups != nil) {
-					t.Errorf("sees the IdP groups or setups of account %s's admins: %+v", m.Account, m)
+				if !a.Global && (m.Roles != nil || m.Setups != nil) {
+					t.Errorf("sees the roles or setups of account %s's admins: %+v", m.Account, m)
 				}
 			}
 			if len(v.Problems) != c.problems {
@@ -143,31 +155,24 @@ func TestScope(t *testing.T) {
 	}
 }
 
-func TestResolveFollowsCurrentGroups(t *testing.T) {
+func TestResolveFollowsCurrentMappings(t *testing.T) {
 	s := Build(objects(), 1, time.Now())
-	if a := Resolve([]string{"idp-eng"}, nil, s.Groups, s.Accounts); !slices.Equal(a.Groups, []string{"eng"}) {
+	eng := caller(t, "111122223333/eng")
+	if a := Resolve(eng, nil, s.Groups, s.Accounts, s.Reports); !slices.Equal(a.Groups, []string{"eng"}) {
 		t.Fatalf("access = %+v", a)
 	}
-	// The IdP group is removed from the fleet group: access ends at once.
+	// The role is removed from the group's readers: access ends at once.
 	objs := objects()
-	objs[7].Body = []byte(`{"name":"eng","members":["111122223333"],"idp_groups":["idp-other"]}`)
+	objs[7].Body = []byte(`{"name":"eng","members":["111122223333"],"readers":["arn:aws:iam::111122223333:role/other"]}`)
 	s = Build(objs, 2, time.Now())
-	if a := Resolve([]string{"idp-eng"}, nil, s.Groups, s.Accounts); a.Any() {
+	if a := Resolve(eng, nil, s.Groups, s.Accounts, s.Reports); a.Any() {
 		t.Fatalf("access = %+v", a)
 	}
 	// Likewise for an account's admins.
-	objs[len(objs)-2].Body = []byte(`{"account":"444455556666","idp_groups":["idp-other"]}`)
+	objs[len(objs)-2].Body = []byte(`{"account":"444455556666","roles":["arn:aws:iam::444455556666:role/other"]}`)
 	s = Build(objs, 3, time.Now())
-	if a := Resolve([]string{"idp-acct-c"}, nil, s.Groups, s.Accounts); a.Any() {
+	if a := Resolve(caller(t, "444455556666/eu-dev"), nil, s.Groups, s.Accounts, s.Reports); a.Any() {
 		t.Fatalf("access = %+v", a)
-	}
-}
-
-func TestRelevant(t *testing.T) {
-	s := Build(objects(), 1, time.Now())
-	got := Relevant([]string{"Everyone", "idp-ops", "idp-acct-c", "idp-fleet-admins", "idp-ops", "idp-setup-b"}, []string{"idp-fleet-admins"}, s.Groups, s.Accounts)
-	if !slices.Equal(got, []string{"idp-acct-c", "idp-fleet-admins", "idp-ops", "idp-setup-b"}) {
-		t.Fatalf("relevant = %v", got)
 	}
 }
 
@@ -225,5 +230,43 @@ func TestBuildUsesTrackedSpend(t *testing.T) {
 	}
 	if b.SpendUSD != 20 || b.SpendFrom != "" {
 		t.Errorf("b: %+v", b)
+	}
+}
+
+func TestMe(t *testing.T) {
+	t0 := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	o := func(key, kind, body string) store.Object {
+		return store.Object{Key: key, Kind: kind, Body: []byte(body), LastModified: t0}
+	}
+	s := Build([]store.Object{
+		o("111122223333/b.json", store.KindReport, `{"account":"111122223333","id":"b","month":"2026-05","region":"us-west-2","people":[
+			{"email":"alice@example.com","role":"bedrock-user-b-alice","set_up":true,"paused":true,"spend_usd":12,"limit_usd":50},
+			{"email":"bob@example.com","role":"bedrock-user-b-bob","set_up":true,"spend_usd":99,"limit_usd":500}]}`),
+		o("111122223333/b/usage/2026-05.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-05","as_of":"2026-05-10T00:00:00Z","people":[
+			{"role":"bedrock-user-b-alice","tracked_usd":9,"days":[{"date":"2026-05-01","usd":4},{"date":"2026-05-03","usd":5}],"models":[{"key":"claude-sonnet-4-5","usd":9}]},
+			{"role":"bedrock-user-b-bob","tracked_usd":90,"days":[{"date":"2026-05-01","usd":90}],"models":[{"key":"claude-opus-4-1","usd":90}]}]}`),
+		o("111122223333/b/usage/2026-03.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-03","people":[{"role":"bedrock-user-b-alice","tracked_usd":3}]}`),
+	}, 1, t0)
+	now := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
+	a := Resolve(caller(t, "111122223333/bedrock-user-b-alice"), nil, s.Groups, s.Accounts, s.Reports)
+	m := s.Me(a, now)
+	if m == nil || !m.Found || m.Status != "paused" || m.SpendUSD != 12 || m.LimitUSD != 50 || m.Region != "us-west-2" {
+		t.Fatalf("me = %+v", m)
+	}
+	if !m.Tracked || m.TrackedUSD != 9 || len(m.Models) != 1 || m.Models[0].Key != "claude-sonnet-4-5" || len(m.Days) != 11 || m.ForecastUSD == nil {
+		t.Errorf("tracked = %+v", m)
+	}
+	want := []MonthUSD{{"2025-12", 0}, {"2026-01", 0}, {"2026-02", 0}, {"2026-03", 3}, {"2026-04", 0}, {"2026-05", 9}}
+	if !slices.Equal(m.Months, want) {
+		t.Errorf("months = %v", m.Months)
+	}
+	// Admins and people without a personal role have no My usage; a personal role not in the report
+	// has no row, and nothing of anyone else.
+	if s.Me(Access{Global: true}, now) != nil {
+		t.Error("global admin has My usage")
+	}
+	m = s.Me(Access{Self: Self{Account: "111122223333", ID: "b", Role: "bedrock-user-b-carol"}}, now)
+	if m.Found || m.Tracked || m.Status != "not set up" || m.SpendUSD != 0 || m.Months != nil {
+		t.Errorf("carol = %+v", m)
 	}
 }

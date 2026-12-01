@@ -199,11 +199,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS fleet_audit_email_at ON fleet_audit (email, at)`,
 		`CREATE INDEX IF NOT EXISTS fleet_audit_event_at ON fleet_audit (event, at)`,
 		`CREATE INDEX IF NOT EXISTS fleet_audit_roles_at ON fleet_audit (roles, at)`,
-		`CREATE TABLE IF NOT EXISTS fleet_logout_hints (
-			id TEXT PRIMARY KEY,
-			hint TEXT NOT NULL,
-			expires BIGINT NOT NULL)`,
-		`CREATE INDEX IF NOT EXISTS fleet_logout_hints_expires ON fleet_logout_hints (expires)`,
+		// Older versions kept OpenID Connect ID tokens here.
+		`DROP TABLE IF EXISTS fleet_logout_hints`,
+		`CREATE TABLE IF NOT EXISTS fleet_login_nonces (nonce TEXT PRIMARY KEY, expires BIGINT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS fleet_login_nonces_expires ON fleet_login_nonces (expires)`,
+		`CREATE TABLE IF NOT EXISTS fleet_login_codes (id TEXT PRIMARY KEY, principal TEXT NOT NULL, expires BIGINT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS fleet_login_codes_expires ON fleet_login_codes (expires)`,
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -358,7 +359,8 @@ func (s *Store) Audit(ctx context.Context, e AuditEvent) error {
 // AuditFilter picks audit events: each field set narrows them.
 type AuditFilter struct {
 	Event string
-	// Role is global, group (any group admin) or none.
+	// Role is global, group (any group admin), account (any account or setup admin), user (a
+	// Bedrock user, on My usage) or none.
 	Role  string
 	Email string
 	// From and To bound the time, To excluded.
@@ -381,6 +383,8 @@ func (s *Store) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEvent, erro
 	case "group":
 		// A range rather than LIKE, so both databases use the index.
 		add(`roles >= ? AND roles < ?`, "group:", "group;")
+	case "user":
+		add(`roles >= ? AND roles < ?`, "user:", "user;")
 	case "account":
 		// "account:..." alone, or after a group admin's groups.
 		add(`((roles >= ? AND roles < ?) OR roles LIKE ?)`, "account:", "account;", "%;account:%")
@@ -493,40 +497,48 @@ func (s *Store) PruneAudit(ctx context.Context, cutoff time.Time, batch int) (in
 	}
 }
 
-// PutLogoutHint stores (or replaces) a session's sealed ID token for signing out at the IdP,
-// until expires.
-func (s *Store) PutLogoutHint(ctx context.Context, id, hint string, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO fleet_logout_hints (id, hint, expires) VALUES (?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET hint = excluded.hint, expires = excluded.expires`), id, hint, expires.Unix())
+// UseNonce records a sign-in request's nonce until expires. It returns false if the nonce was
+// recorded already: of replicas recording the same nonce at once, one gets true.
+func (s *Store) UseNonce(ctx context.Context, nonce string, expires time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, s.q(`INSERT INTO fleet_login_nonces (nonce, expires) VALUES (?, ?) ON CONFLICT (nonce) DO NOTHING`),
+		nonce, expires.Unix())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// PutLoginCode stores a one-time sign-in code's sealed principal until expires.
+func (s *Store) PutLoginCode(ctx context.Context, id, sealed string, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO fleet_login_codes (id, principal, expires) VALUES (?, ?, ?)`), id, sealed, expires.Unix())
 	return err
 }
 
-// TakeLogoutHint deletes a session's hint and returns it ("" when there is none or it expired).
-// Of replicas taking the same hint at once, one gets it.
-func (s *Store) TakeLogoutHint(ctx context.Context, id string, now time.Time) (string, error) {
-	var hint string
+// TakeLoginCode deletes a code and returns its sealed principal ("" when there is none or it
+// expired). Of replicas taking the same code at once, one gets it.
+func (s *Store) TakeLoginCode(ctx context.Context, id string, now time.Time) (string, error) {
+	var sealed string
 	var expires int64
-	err := s.db.QueryRowContext(ctx, s.q(`DELETE FROM fleet_logout_hints WHERE id = ? RETURNING hint, expires`), id).Scan(&hint, &expires)
+	err := s.db.QueryRowContext(ctx, s.q(`DELETE FROM fleet_login_codes WHERE id = ? RETURNING principal, expires`), id).Scan(&sealed, &expires)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && expires <= now.Unix() {
 		return "", nil
 	}
-	return hint, err
+	return sealed, err
 }
 
-// DeleteLogoutHint deletes a session's hint, if any.
-func (s *Store) DeleteLogoutHint(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM fleet_logout_hints WHERE id = ?`), id)
-	return err
-}
-
-// DeleteExpiredLogoutHints deletes the hints of sessions that ended by expiring. Replicas may run
-// it at once.
-func (s *Store) DeleteExpiredLogoutHints(ctx context.Context, now time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM fleet_logout_hints WHERE expires <= ?`), now.Unix())
-	if err != nil {
-		return 0, err
+// DeleteExpiredLogins deletes expired nonces and codes. Replicas may run it at once.
+func (s *Store) DeleteExpiredLogins(ctx context.Context, now time.Time) (int64, error) {
+	var total int64
+	for _, t := range []string{"fleet_login_nonces", "fleet_login_codes"} {
+		res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM `+t+` WHERE expires <= ?`), now.Unix())
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
 	}
-	return res.RowsAffected()
+	return total, nil
 }
 
 // Lease is held leadership: one replica syncs the bucket.

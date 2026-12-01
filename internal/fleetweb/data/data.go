@@ -103,21 +103,32 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 	return s
 }
 
-// Access is what a signed-in admin may see: the whole fleet, or the setups of some groups and of
-// some accounts or single setups (an account admin's), the union of both.
+// Access is what a signed-in person may see: the whole fleet, or the setups of some groups and of
+// some accounts or single setups (an account admin's), the union of both. Self is a Bedrock user's
+// own row, for My usage only; it never widens a View.
 type Access struct {
 	Global bool
 	Groups []string
 	// Accounts are account admin grants in the member syntax: "111122223333" (every setup of the
 	// account) or "111122223333/dev" (one setup).
 	Accounts []string
+	// Self is the caller's own setup (fleet.Key) and personal role, for a caller signed in with a
+	// personal role bedrock-user-<id>-<name> of a reporting setup in the same account.
+	Self Self
 }
 
-// Any reports whether the admin may see anything.
-func (a Access) Any() bool { return a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 }
+// Self is a Bedrock user: their setup and personal role.
+type Self struct{ Account, ID, Role string }
+
+// Admin reports whether the person may see any setup's admin pages.
+func (a Access) Admin() bool { return a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 }
+
+// Any reports whether the person may see anything: admin pages or their own usage.
+func (a Access) Any() bool { return a.Admin() || a.Self.Role != "" }
 
 // Roles is the access for logs and the page: "global", "group:eng,ops", "account:111122223333",
-// "account:111122223333/dev,444455556666", "group:eng;account:111122223333" or "none".
+// "account:111122223333/dev,444455556666", "group:eng;account:111122223333", "user:111122223333/dev"
+// or "none".
 func (a Access) Roles() string {
 	if a.Global {
 		return "global"
@@ -129,64 +140,45 @@ func (a Access) Roles() string {
 	if len(a.Accounts) > 0 {
 		out = append(out, "account:"+strings.Join(a.Accounts, ","))
 	}
+	if a.Self.Role != "" {
+		out = append(out, "user:"+a.Self.Account+"/"+a.Self.ID)
+	}
 	if len(out) == 0 {
 		return "none"
 	}
 	return strings.Join(out, ";")
 }
 
-// Resolve maps an admin's IdP groups to access: global when one is in globalIdP, otherwise every
-// fleet group whose idp_groups has one, and every account (or single setup) whose admins'
-// idp_groups has one. It is
-// resolved on every request against the current groups and accounts, so removing an IdP group
-// takes effect at once.
-func Resolve(idpGroups, globalIdP []string, groups []fleet.Group, accounts []fleet.AccountAdmin) Access {
-	has := map[string]bool{}
-	for _, g := range idpGroups {
-		has[g] = true
-	}
-	for _, g := range globalIdP {
-		if has[g] {
-			return Access{Global: true}
-		}
+// Resolve maps an AWS caller to access: global when it matches one of globalRoles, otherwise every
+// fleet group whose readers match it, every account (or single setup) whose admin roles match it,
+// and its own usage when it is a personal role of a reporting setup in its account. It is resolved
+// on every request against the current groups, accounts and reports, so a removed mapping takes
+// effect at once.
+func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report) Access {
+	if fleet.MatchAnyRole(globalRoles, c) {
+		return Access{Global: true}
 	}
 	var a Access
-	in := func(n string) bool { return has[n] }
 	for _, g := range groups {
-		if slices.ContainsFunc(g.IdPGroups, in) {
+		if fleet.MatchAnyRole(g.Readers, c) {
 			a.Groups = append(a.Groups, g.Name)
 		}
 	}
 	for _, m := range accounts {
-		a.Accounts = append(a.Accounts, m.Grants(in)...)
+		a.Accounts = append(a.Accounts, m.Grants(c)...)
+	}
+	if c.Kind == "role" {
+		var ids []string
+		for _, r := range reports {
+			if r.Account == c.Account {
+				ids = append(ids, r.ID)
+			}
+		}
+		if id := fleet.PersonalSetup(c.Name, ids); id != "" {
+			a.Self = Self{Account: c.Account, ID: id, Role: c.Name}
+		}
 	}
 	return a
-}
-
-// Relevant keeps the IdP groups that grant access (to keep sessions small).
-func Relevant(idpGroups, globalIdP []string, groups []fleet.Group, accounts []fleet.AccountAdmin) []string {
-	want := map[string]bool{}
-	for _, g := range globalIdP {
-		want[g] = true
-	}
-	for _, g := range groups {
-		for _, n := range g.IdPGroups {
-			want[n] = true
-		}
-	}
-	for _, m := range accounts {
-		for _, n := range m.AllIdPGroups() {
-			want[n] = true
-		}
-	}
-	var out []string
-	for _, g := range idpGroups {
-		if want[g] && !slices.Contains(out, g) {
-			out = append(out, g)
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // View is the part of a snapshot an admin may see. Every page is built from a View, never from
@@ -196,7 +188,7 @@ type View struct {
 	Reports []fleet.Report
 	Groups  []fleet.Group
 	// Accounts are the account admin mappings: all of them for a global admin; otherwise only the
-	// account and name of those that grant the admin something (no IdP groups, no other setups).
+	// account and name of those that grant the admin something (no roles, no other setups).
 	Accounts []fleet.AccountAdmin
 	Usage    map[string]map[string]*usage.FleetUsage
 	Problems []string

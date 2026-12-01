@@ -33,10 +33,9 @@ type Group struct {
 	Name   string `json:"name"`
 	// Members are account IDs (every setup of the account) or account/id (one setup).
 	Members []string `json:"members"`
-	// Readers are the IAM principal ARNs that may read the group (the CLI).
-	Readers []string `json:"readers,omitempty"`
-	// IdPGroups are identity provider groups whose people may read the group in the web app.
-	IdPGroups   []string  `json:"idp_groups,omitempty"`
+	// Readers are the IAM principal ARNs that may read the group: with the CLI through the access
+	// point, and in the web app when they sign in with AWS.
+	Readers     []string  `json:"readers,omitempty"`
 	AccessPoint string    `json:"access_point"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
@@ -45,7 +44,6 @@ var (
 	groupNameRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$`)
 	memberRe    = regexp.MustCompile(`^(\d{12})(?:/([a-z0-9]{1,20}))?$`)
 	readerRe    = regexp.MustCompile(`^arn:aws(?:-[a-z]+)*:iam::\d{12}:(?:root|(?:role|user)/[\w+=,.@/-]{1,512})$`)
-	idpGroupRe  = regexp.MustCompile(`^[^\s*?]{1,256}$`)
 )
 
 // CheckGroupName checks a group name: 1-40 lowercase letters, digits and single hyphens, as it
@@ -74,14 +72,6 @@ func CheckReader(arn string) error {
 	return nil
 }
 
-// CheckIdPGroup checks an identity provider group name.
-func CheckIdPGroup(name string) error {
-	if !idpGroupRe.MatchString(name) {
-		return fmt.Errorf("IdP group %q: no spaces or wildcards, up to 256 characters", name)
-	}
-	return nil
-}
-
 // Check validates the group.
 func (g Group) Check() error {
 	if err := CheckGroupName(g.Name); err != nil {
@@ -94,11 +84,6 @@ func (g Group) Check() error {
 	}
 	for _, r := range g.Readers {
 		if err := CheckReader(r); err != nil {
-			return err
-		}
-	}
-	for _, i := range g.IdPGroups {
-		if err := CheckIdPGroup(i); err != nil {
 			return err
 		}
 	}
@@ -139,7 +124,6 @@ func (g *Group) Normalize() {
 		return err == nil && id != "" && accounts[acc]
 	})
 	g.Readers = sortedUnique(g.Readers)
-	g.IdPGroups = sortedUnique(g.IdPGroups)
 }
 
 func sortedUnique(s []string) []string {

@@ -82,8 +82,10 @@ func (pg page) ScopeChip() string {
 		return "Group: " + pg.Groups[0] + more(len(pg.Groups)-1+len(pg.AccountAdmin))
 	case len(pg.AccountAdmin) > 0:
 		return "Account admin: " + pg.AccountAdmin[0] + more(len(pg.AccountAdmin)-1)
+	case pg.HasMe:
+		return "My usage"
 	}
-	return "No groups"
+	return "No access"
 }
 
 // Role is the admin's role in words: "Global admin", "Group admin: a, b", "Account admin: eu", or
@@ -98,6 +100,9 @@ func (pg page) Role() string {
 	}
 	if len(pg.AccountAdmin) > 0 {
 		out = append(out, "Account admin: "+strings.Join(pg.AccountAdmin, ", "))
+	}
+	if len(out) == 0 && pg.HasMe {
+		return "Bedrock user"
 	}
 	return strings.Join(out, " · ")
 }

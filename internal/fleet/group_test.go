@@ -41,9 +41,6 @@ func TestCheckGroup(t *testing.T) {
 			t.Errorf("member %q accepted", m)
 		}
 	}
-	if (Group{Name: "a", Members: []string{"111122223333"}, IdPGroups: []string{"has space"}}).Check() == nil {
-		t.Error("IdP group with a space accepted")
-	}
 }
 
 func TestGroupFromAccessPoint(t *testing.T) {

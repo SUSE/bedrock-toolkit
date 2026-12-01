@@ -242,7 +242,10 @@ func SetupFrom(cfg *config.Config, version string) Setup {
 
 // Person is one user in a report of a setup with include_emails on (the default).
 type Person struct {
-	Email   string `json:"email"`
+	Email string `json:"email"`
+	// Role is the personal role's name (bedrock-user-<id>-<name>), so a user signed in with AWS
+	// finds their own row; missing in reports from versions before it was added.
+	Role    string `json:"role,omitempty"`
 	Kind    string `json:"kind"`
 	Product string `json:"product,omitempty"`
 	SetUp   bool   `json:"set_up"`
@@ -335,7 +338,7 @@ func Build(s Setup, account, status, source string, us []User, now time.Time) Re
 			if p == "" {
 				p = s.Product
 			}
-			r.People = append(r.People, Person{Email: u.Email, Kind: u.Kind, Product: p, SetUp: u.SetUp(), Paused: u.Paused(),
+			r.People = append(r.People, Person{Email: u.Email, Role: u.Role, Kind: u.Kind, Product: p, SetUp: u.SetUp(), Paused: u.Paused(),
 				SpendUSD: cents(u.SpendUSD), LimitUSD: u.LimitUSD, Regions: u.Regions})
 		}
 	}

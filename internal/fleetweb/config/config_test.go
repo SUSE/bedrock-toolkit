@@ -17,36 +17,32 @@ func TestLoadFileThenEnv(t *testing.T) {
 bucket: bedrock-reports-111122223333
 database_url: postgres://fleet@db:5432/fleet
 pull_interval: 10m
-oidc:
-  issuer: https://idp.example.com
-  client_id: fleet
-  idp_logout: true
-global_idp_groups: [fleet-admins]
+global_roles: ["arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*"]
 `), 0o600)
 	secret := filepath.Join(dir, "secret")
 	_ = os.WriteFile(secret, []byte(strings.Repeat("x", 40)+"\n"), 0o600)
 	c, err := Load(env(map[string]string{
 		"BEDROCK_FLEET_CONFIG": file, "BEDROCK_FLEET_SESSION_SECRET_FILE": secret,
-		"BEDROCK_FLEET_BUCKET": "other", "BEDROCK_FLEET_DISCOVER_QUEUE": "false", "BEDROCK_FLEET_OIDC_SCOPES": "openid,email groups",
+		"BEDROCK_FLEET_BUCKET": "other", "BEDROCK_FLEET_DISCOVER_QUEUE": "false", "BEDROCK_FLEET_STS_REGIONS": "us-west-2,eu-west-1",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Bucket != "other" || c.PullInterval != 10*time.Minute || c.ResyncInterval != time.Hour || *c.DiscoverQueue ||
-		c.SessionSecret != strings.Repeat("x", 40) || len(c.OIDC.Scopes) != 3 || c.Listen != ":8080" || c.GlobalIdPGroups[0] != "fleet-admins" || !c.OIDC.IdPLogout {
+		c.SessionSecret != strings.Repeat("x", 40) || len(c.STSRegions) != 2 || c.Listen != ":8080" || c.GlobalRoles[0] != "arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*" || c.SessionTTL != 8*time.Hour {
 		t.Errorf("got %+v", c)
 	}
 }
 
 func TestCheck(t *testing.T) {
 	_, err := Load(env(nil))
-	for _, want := range []string{"BUCKET", "DATABASE_URL", "BASE_URL", "SESSION_SECRET", "OIDC_ISSUER", "GLOBAL_IDP_GROUPS"} {
+	for _, want := range []string{"BUCKET", "DATABASE_URL", "BASE_URL", "SESSION_SECRET", "GLOBAL_ROLES"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %s: %v", want, err)
 		}
 	}
 	base := map[string]string{"BEDROCK_FLEET_BUCKET": "b", "BEDROCK_FLEET_DATABASE_URL": "sqlite:x.db", "BEDROCK_FLEET_BASE_URL": "http://localhost:8080",
-		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_IDP_GROUPS": "fleet-admins"}
+		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_ROLE": "arn:aws:iam::111122223333:role/fleet-admin"}
 	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
 		t.Errorf("dev sign-in on every interface: %v", err)
 	}
@@ -54,19 +50,22 @@ func TestCheck(t *testing.T) {
 	if _, err := Load(env(base)); err != nil {
 		t.Errorf("dev: %v", err)
 	}
-	base["BEDROCK_FLEET_OIDC_IDP_LOGOUT"] = "true"
-	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "OIDC_IDP_LOGOUT") {
-		t.Errorf("IdP logout with the dev sign-in: %v", err)
+	base["BEDROCK_FLEET_GLOBAL_ROLES"] = "arn:aws:iam::111122223333:role/a*/b,arn:aws:iam::1:role/x"
+	base["BEDROCK_FLEET_STS_REGIONS"] = "us-west-2,https://evil"
+	base["BEDROCK_FLEET_SESSION_TTL"] = "1m"
+	if _, err := Load(env(base)); err == nil || strings.Count(err.Error(), "GLOBAL_ROLES") != 2 || !strings.Contains(err.Error(), "STS_REGIONS") ||
+		!strings.Contains(err.Error(), "SESSION_TTL") {
+		t.Errorf("bad roles, regions and TTL: %v", err)
 	}
-	delete(base, "BEDROCK_FLEET_OIDC_IDP_LOGOUT")
+	delete(base, "BEDROCK_FLEET_GLOBAL_ROLES")
+	delete(base, "BEDROCK_FLEET_STS_REGIONS")
+	delete(base, "BEDROCK_FLEET_SESSION_TTL")
 	base["BEDROCK_FLEET_PULL_INTERVAL"] = "1s"
-	base["BEDROCK_FLEET_GROUP_REFRESH"] = "10s"
 	base["BEDROCK_FLEET_QUEUE_URL"] = "http://x"
-	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "PULL_INTERVAL") || !strings.Contains(err.Error(), "QUEUE_URL") ||
-		!strings.Contains(err.Error(), "GROUP_REFRESH") {
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "PULL_INTERVAL") || !strings.Contains(err.Error(), "QUEUE_URL") {
 		t.Errorf("bad values: %v", err)
 	}
-	for k := range map[string]bool{"BEDROCK_FLEET_PULL_INTERVAL": true, "BEDROCK_FLEET_GROUP_REFRESH": true, "BEDROCK_FLEET_QUEUE_URL": true} {
+	for k := range map[string]bool{"BEDROCK_FLEET_PULL_INTERVAL": true, "BEDROCK_FLEET_QUEUE_URL": true} {
 		delete(base, k)
 	}
 	c, err := Load(env(base))
@@ -118,7 +117,7 @@ func TestAccountNames(t *testing.T) {
 	file := filepath.Join(dir, "names")
 	_ = os.WriteFile(file, []byte("111122223333=Production\n"), 0o600)
 	base := map[string]string{"BEDROCK_FLEET_BUCKET": "b", "BEDROCK_FLEET_DATABASE_URL": "sqlite:x.db", "BEDROCK_FLEET_BASE_URL": "http://localhost:8080",
-		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_IDP_GROUPS": "a", "BEDROCK_FLEET_LISTEN": "127.0.0.1:8080",
+		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_ROLE": "arn:aws:iam::111122223333:role/a", "BEDROCK_FLEET_LISTEN": "127.0.0.1:8080",
 		"BEDROCK_FLEET_ACCOUNT_NAMES_FILE": file}
 	if c, err := Load(env(base)); err != nil || c.AccountNames["111122223333"] != "Production" {
 		t.Errorf("file: %v %v", c.AccountNames, err)
@@ -131,7 +130,7 @@ func TestAccountNames(t *testing.T) {
 
 func TestDatabaseIAMAuth(t *testing.T) {
 	base := map[string]string{"BEDROCK_FLEET_BUCKET": "b", "BEDROCK_FLEET_BASE_URL": "http://localhost:8080",
-		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_IDP_GROUPS": "a", "BEDROCK_FLEET_LISTEN": "127.0.0.1:8080",
+		"BEDROCK_FLEET_SESSION_SECRET": strings.Repeat("x", 32), "BEDROCK_FLEET_DEV_ROLE": "arn:aws:iam::111122223333:role/a", "BEDROCK_FLEET_LISTEN": "127.0.0.1:8080",
 		"BEDROCK_FLEET_DATABASE_IAM_AUTH": "true"}
 	for url, want := range map[string]string{
 		"postgres://fleet_app@db.example.com:5432/fleet?sslmode=verify-full": "",

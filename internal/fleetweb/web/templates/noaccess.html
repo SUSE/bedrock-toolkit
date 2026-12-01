@@ -1,0 +1,17 @@
+{{define "noaccess.html"}}{{template "head" .}}{{$n := .NoAccess}}
+<div class="card" id="no-access">
+<h1>No access yet</h1>
+<p>You are signed in as</p>
+<pre><code id="no-access-arn">{{$n.ARN}}</code></pre>
+<p>but this identity may see nothing in this fleet.</p>
+{{if $n.Personal}}<p>It looks like a personal Bedrock role, but its setup doesn't report to this fleet yet. Ask your setup admin to turn on central reporting.</p>
+{{else}}<p>Send the ARN above to a fleet admin, who can grant one of:</p>
+<ul>
+<li>every setup in account {{$n.Account}}, or one of them: <code>bedrock-fleet account set {{$n.Account}}[/&lt;id&gt;] --role {{$n.ARN}}</code></li>
+<li>a fleet group: <code>bedrock-fleet group add &lt;name&gt; --reader {{$n.ARN}}</code></li>
+<li>the whole fleet: add it to the app's global admin roles</li>
+</ul>
+<p>Bedrock users sign in with their personal role instead: <code>bedrock web login {{.Origin}}</code>.</p>{{end}}
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="btn ghost">Sign out</button></form>
+</div>
+{{template "foot" .}}{{end}}

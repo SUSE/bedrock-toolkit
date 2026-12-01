@@ -62,19 +62,18 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 
 // accessGroup is a fleet group on the Access page.
 type accessGroup struct {
-	Name      string
-	Members   []string
-	IdPGroups []string
-	Readers   []string
+	Name    string
+	Members []string
+	Readers []string
 }
 
-// accessPage is who may see what: the IdP groups of global admins, each fleet group's IdP groups
-// and IAM readers, and each person's last sign-in.
+// accessPage is who may see what: the global admins' roles, each fleet group's readers, the
+// account admins' roles, and each person's last sign-in.
 type accessPage struct {
-	GlobalIdP []string
-	Groups    []accessGroup
-	Accounts  []fleet.AccountAdmin
-	People    []store.AuditEvent
+	GlobalRoles []string
+	Groups      []accessGroup
+	Accounts    []fleet.AccountAdmin
+	People      []store.AuditEvent
 }
 
 func (s *Server) access(w http.ResponseWriter, r *http.Request) {
@@ -90,9 +89,9 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	pg := s.page(p, v, query{By: "setup"}, now)
 	pg.Title, pg.Nav = "Access", "access"
 	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Access", ""}}
-	a := &accessPage{GlobalIdP: s.GlobalIdP}
+	a := &accessPage{GlobalRoles: s.GlobalRoles}
 	for _, g := range v.Groups {
-		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, IdPGroups: g.IdPGroups, Readers: g.Readers})
+		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, Readers: g.Readers})
 	}
 	a.Accounts = v.Accounts
 	people, err := s.Store.LastSignIns(r.Context())

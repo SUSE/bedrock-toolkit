@@ -2,16 +2,16 @@
 <div class="titlebar"><div><h1>Access</h1><div class="sub">Who may see what. Change it with <code>bedrock-fleet group</code>, <code>bedrock-fleet account</code> and the app's role mapping; the app is read-only.</div></div></div>
 {{template "notices" .}}
 <div class="grid c12">
-<div class="card"><div class="chead"><div><h3>Global admins</h3><div class="hint">IdP groups that see every setup</div></div></div>
-<div class="chips">{{range $a.GlobalIdP}}<code title="{{.}}">{{.}}</code>{{else}}<p class="empty">No IdP group is mapped to global.</p>{{end}}</div></div>
-<div class="card"><div class="chead"><div><h3>Group admins</h3><div class="hint">Each fleet group's IdP groups (web app) and IAM readers (CLI, through its access point)</div></div></div>
-<div class="scroll"><table id="access-groups" data-table><thead><tr><th class="sortable">Group</th><th class="sortable">Members</th><th class="sortable">IdP groups</th><th class="sortable">IAM readers</th></tr></thead><tbody>
-{{range $a.Groups}}<tr><td class="key" title="{{.Name}}"><a href="/?group={{.Name}}">{{.Name}}</a></td><td class="chips">{{range .Members}}<code title="{{acct .}}">{{acct .}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td class="chips">{{range .IdPGroups}}<code title="{{.}}">{{.}}</code>{{else}}<span class="hint">none: no web access</span>{{end}}</td><td class="chips">{{range .Readers}}<code title="{{.}}">{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
+<div class="card"><div class="chead"><div><h3>Global admins</h3><div class="hint">IAM roles that see every setup: <code>BEDROCK_FLEET_GLOBAL_ROLES</code></div></div></div>
+<div class="chips">{{range $a.GlobalRoles}}<code title="{{.}}">{{.}}</code>{{else}}<p class="empty">No global admin role is set.</p>{{end}}</div></div>
+<div class="card"><div class="chead"><div><h3>Group admins</h3><div class="hint">Each fleet group's IAM readers: the web app and, through its access point, the CLI</div></div></div>
+<div class="scroll"><table id="access-groups" data-table><thead><tr><th class="sortable">Group</th><th class="sortable">Members</th><th class="sortable">IAM readers</th></tr></thead><tbody>
+{{range $a.Groups}}<tr><td class="key" title="{{.Name}}"><a href="/?group={{.Name}}">{{.Name}}</a></td><td class="chips">{{range .Members}}<code title="{{acct .}}">{{acct .}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td class="chips">{{range .Readers}}<code title="{{.}}">{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="4" class="empty">No groups yet: <code>bedrock-fleet group add</code></td></tr>{{end}}
 </tbody></table></div></div>
-<div class="card"><div class="chead"><div><h3>Account admins</h3><div class="hint">IdP groups that see one account's setups, or one setup, and their users (web app only)</div></div></div>
-<div class="scroll"><table id="access-accounts" data-table><thead><tr><th class="sortable">Account</th><th class="sortable">IdP groups (whole account)</th><th>Single setups</th></tr></thead><tbody>
-{{range $a.Accounts}}{{$m := .}}<tr><td class="key" title="{{acct .Account}}"><a href="/setups?account={{.Account}}">{{acct .Account}}</a></td><td class="chips">{{range .IdPGroups}}<code title="{{.}}">{{.}}</code>{{else}}<span class="muted">–</span>{{end}}</td><td class="chips">{{range .SetupIDs}}<span class="nowrap"><a href="/setups/{{$m.Account}}/{{.}}">{{.}}</a>: {{range (index $m.Setups .).IdPGroups}}<code title="{{.}}">{{.}}</code>{{end}}</span> {{else}}<span class="muted">–</span>{{end}}</td></tr>
+<div class="card"><div class="chead"><div><h3>Account admins</h3><div class="hint">IAM roles that see one account's setups, or one setup, and their users (web app only)</div></div></div>
+<div class="scroll"><table id="access-accounts" data-table><thead><tr><th class="sortable">Account</th><th class="sortable">Roles (whole account)</th><th>Single setups</th></tr></thead><tbody>
+{{range $a.Accounts}}{{$m := .}}<tr><td class="key" title="{{acct .Account}}"><a href="/setups?account={{.Account}}">{{acct .Account}}</a></td><td class="chips">{{range .Roles}}<code title="{{.}}">{{.}}</code>{{else}}<span class="muted">–</span>{{end}}</td><td class="chips">{{range .SetupIDs}}<span class="nowrap"><a href="/setups/{{$m.Account}}/{{.}}">{{.}}</a>: {{range (index $m.Setups .).Roles}}<code title="{{.}}">{{.}}</code>{{end}}</span> {{else}}<span class="muted">–</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="3" class="empty">No account admins yet: <code>bedrock-fleet account set</code></td></tr>{{end}}
 </tbody></table></div></div>
 </div>

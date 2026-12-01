@@ -11,7 +11,6 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -51,8 +50,8 @@ type Server struct {
 	}
 	// AuditRetention is how long sign-ins are kept (0: forever), for the Sign-ins page.
 	AuditRetention time.Duration
-	// GlobalIdP are the IdP groups of the global admins.
-	GlobalIdP []string
+	// GlobalRoles are the role (or user) ARNs of the global admins; * matches in a role name.
+	GlobalRoles []string
 	// AccountNames are names shown next to account IDs; they win over the names of the account
 	// admin mappings (see names).
 	AccountNames map[string]string
@@ -93,6 +92,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /signed-out", s.signedOut)
+	if !s.Auth.Dev() {
+		mux.HandleFunc("GET /login", s.login)
+	}
+	mux.HandleFunc("GET /me", s.me)
 	mux.HandleFunc("GET /audit", s.audit)
 	mux.HandleFunc("GET /access", s.access)
 	mux.HandleFunc("GET /{$}", s.dashboard)
@@ -109,7 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /spend", s.report)
 	mux.HandleFunc("GET /days", spendRedirect("day"))
 	mux.HandleFunc("GET /months", spendRedirect("month"))
-	return headers(mux, s.Auth.FormActions)
+	return headers(mux)
 }
 
 // staticFiles serves the embedded files. A URL with the file's hash (?h=, from the asset template
@@ -162,11 +165,10 @@ func (s *Server) staticFiles(static fs.FS) http.Handler {
 func (s *Server) asset(name string) string { return "/static/" + name + "?h=" + s.hashes[name] }
 
 // headers sets the security headers. formActions are the other origins forms may end up at.
-func headers(h http.Handler, formActions func() []string) http.Handler {
+func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
-		fa := strings.Join(append([]string{"'self'"}, formActions()...), " ")
-		hd.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action "+fa+"; frame-ancestors 'none'; base-uri 'none'")
+		hd.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("X-Frame-Options", "DENY")
 		hd.Set("Referrer-Policy", "same-origin")
@@ -177,7 +179,9 @@ func headers(h http.Handler, formActions func() []string) http.Handler {
 	})
 }
 
-// session is the signed-in admin and what they may see, or an error page already written.
+// session is the signed-in admin and what they may see, or an error page already written: a
+// Bedrock user without an admin scope goes to My usage, anyone else without access gets the
+// no-access page.
 func (s *Server) session(w http.ResponseWriter, r *http.Request) (*auth.Principal, *data.View, bool) {
 	return s.sessionFor(w, r, false)
 }
@@ -185,30 +189,42 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) (*auth.Principa
 // sessionFor is session; for the API (api), errors are JSON and a missing session is a 401, not a
 // redirect.
 func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, api bool) (*auth.Principal, *data.View, bool) {
-	p, err := s.Auth.Session(w, r)
-	if errors.Is(err, auth.ErrNoAccess) {
-		s.fail(w, api, http.StatusForbidden, "Your IdP groups no longer give you access to this app.")
+	p, snap, access, ok := s.signedIn(w, r, api)
+	if !ok {
 		return nil, nil, false
 	}
+	if !access.Admin() {
+		switch {
+		case api || r.URL.Query().Has("format"):
+			s.fail(w, true, http.StatusForbidden, "only admins may use this")
+		case access.Self.Role != "":
+			http.Redirect(w, r, "/me", http.StatusFound)
+		default:
+			s.noAccess(w, p)
+		}
+		return nil, nil, false
+	}
+	return p, snap.For(access), true
+}
+
+// signedIn is the signed-in person, the snapshot and their access, which may be none; or an error
+// already written.
+func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, api bool) (*auth.Principal, *data.Snapshot, data.Access, bool) {
+	p, err := s.Auth.Session(w, r)
 	if err != nil {
 		if api {
 			s.fail(w, true, http.StatusUnauthorized, "sign in first")
-			return nil, nil, false
+			return nil, nil, data.Access{}, false
 		}
 		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-		return nil, nil, false
+		return nil, nil, data.Access{}, false
 	}
 	snap := s.Data.Current()
 	if snap == nil {
 		s.fail(w, api, http.StatusServiceUnavailable, "The app is still loading the reports. Try again in a minute.")
-		return nil, nil, false
+		return nil, nil, data.Access{}, false
 	}
-	access := data.Resolve(p.Groups, s.GlobalIdP, snap.Groups, snap.Accounts)
-	if !access.Any() {
-		s.fail(w, api, http.StatusForbidden, "You are signed in as "+p.Display()+", but none of your groups may see any setup now.")
-		return nil, nil, false
-	}
-	return p, snap.For(access), true
+	return p, snap, data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports), true
 }
 
 // fail writes an error: a page, or for the API a JSON object.
@@ -276,8 +292,17 @@ type page struct {
 	MonthCounts  []int
 	// StatusOptions are the users view's status choices: value and label.
 	StatusOptions [][2]string
-	// IdPLogout: Sign out ends the IdP session too.
-	IdPLogout bool
+	// Admin: the person may see admin pages; HasMe: they have My usage (a personal Bedrock role).
+	Admin bool
+	HasMe bool
+	// MyUsage is the My usage page.
+	MyUsage *mePage
+	// Info is a neutral notice.
+	Info string
+	// NoAccess is the signed-in ARN on the no-access page.
+	NoAccess *noAccessPage
+	// Origin is the app's URL, for the web login commands.
+	Origin string
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -375,7 +400,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		nav = "spend"
 	}
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Problems: v.Problems, Setups: len(v.Reports), NGroups: len(v.Groups),
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Origin: s.Auth.Origin(), Problems: v.Problems, Setups: len(v.Reports), NGroups: len(v.Groups),
 		Crumbs: []crumb{{"Fleet", "/"}, {viewTitles[q.By], ""}}}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)
@@ -415,6 +440,9 @@ func (pg page) Notices() []notice {
 	var out []notice
 	if pg.Error != "" {
 		out = append(out, notice{Kind: "error", Text: pg.Error})
+	}
+	if pg.Info != "" {
+		out = append(out, notice{Kind: "info", Text: pg.Info})
 	}
 	out = append(out, pg.Result.Notices...)
 	if pg.Dash != nil {
@@ -473,11 +501,32 @@ func isNumber(s string) bool {
 }
 
 func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
-	pg := page{Title: "Signed out", IdPLogout: s.Auth.IdPLogout()}
-	if pg.IdPLogout && r.URL.Query().Get("idp") == "unavailable" {
-		pg.Error = "The identity provider couldn't be asked to sign you out: it may still have you signed in. Sign out there, or close the browser."
+	s.render(w, http.StatusOK, "signed-out.html", page{Title: "Signed out", Origin: s.Auth.Origin()})
+}
+
+// login is the sign-in page: people sign in from a terminal, with their AWS credentials.
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.Auth.Session(w, r); err == nil {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
 	}
-	s.render(w, http.StatusOK, "signed-out.html", pg)
+	s.render(w, http.StatusOK, "login.html", page{Title: "Sign in", Origin: s.Auth.Origin()})
+}
+
+// noAccessPage is who the person is signed in as, and the account their role is in.
+type noAccessPage struct {
+	ARN     string
+	Account string
+	// Personal is set for a personal role of a setup that doesn't report to this fleet.
+	Personal bool
+}
+
+// noAccess is the page of a person signed in without access: who they are and how to get access.
+func (s *Server) noAccess(w http.ResponseWriter, p *auth.Principal) {
+	c := p.Caller()
+	pg := page{Title: "No access", CSRF: p.CSRF, Origin: s.Auth.Origin(),
+		NoAccess: &noAccessPage{ARN: c.ARN, Account: c.Account, Personal: strings.HasPrefix(c.Name, "bedrock-user-")}}
+	s.render(w, http.StatusForbidden, "noaccess.html", pg)
 }
 
 // Health is /healthz: the app answers while degraded, serving the last reports it loaded. It is

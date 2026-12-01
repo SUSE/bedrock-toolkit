@@ -1,8 +1,14 @@
-// Package auth signs admins in to the fleet web app with OpenID Connect (authorization code with
-// PKCE) and keeps them signed in with an encrypted, authenticated session cookie. The session holds
-// only the IdP groups that grant access; what they grant is resolved on every request. The groups
-// are checked with the IdP again every GroupRefresh: with the refresh token when the IdP gave one,
-// else by a new sign-in.
+// Package auth signs people in to the fleet web app with their AWS identity and keeps them signed
+// in with an encrypted, authenticated session cookie.
+//
+// The sign-in is the one Vault and EKS use: `bedrock-fleet web login` (or `bedrock web login`)
+// signs an sts:GetCallerIdentity request with the person's AWS credentials and posts it, unsent, to
+// /api/login/aws. The app checks the request is for an official STS endpoint and for this app
+// (a signed X-Bedrock-Fleet-Server header), that it's fresh and its nonce unused, sends it to STS,
+// and gets back who signed it. The credentials never reach the app; the signature can't be used
+// for anything but asking STS who signed it. The app answers with a one-time code that the browser
+// exchanges, once and within a minute, for the session cookie. The session holds only who the
+// person is; what they may see is resolved on every request.
 package auth
 
 import (
@@ -22,84 +28,74 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
-	"golang.org/x/oauth2"
-
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
-// Principal is a signed-in admin.
+// Principal is a signed-in person: the AWS identity that signed the sign-in request.
 type Principal struct {
-	Subject string   `json:"sub"`
-	Email   string   `json:"email,omitempty"`
-	Name    string   `json:"name,omitempty"`
-	Groups  []string `json:"groups,omitempty"`
-	Expires int64    `json:"exp"`
+	// ARN is what STS returned: arn:aws:sts::<account>:assumed-role/<role>/<session>, an IAM
+	// user's ARN or the account root's.
+	ARN     string `json:"arn"`
+	UserID  string `json:"uid,omitempty"`
+	Expires int64  `json:"exp"`
 	// CSRF is the session's token for forms.
 	CSRF string `json:"csrf"`
-	// Checked is when the IdP last confirmed Groups (Unix seconds).
-	Checked int64 `json:"chk,omitempty"`
-	// Refresh is the IdP's refresh token, if it gave one. The cookie is encrypted.
-	Refresh string `json:"rt,omitempty"`
 }
 
-// Display is the admin's name for the page.
+// Caller is the principal's parsed identity.
+func (p *Principal) Caller() fleet.Caller {
+	c, _ := fleet.ParseCaller(p.ARN)
+	return c
+}
+
+// Display is the person's name for the page: the role session name (usually the email for IAM
+// Identity Center), else the role or user name.
 func (p *Principal) Display() string {
-	for _, s := range []string{p.Email, p.Name, p.Subject} {
-		if s != "" {
-			return s
-		}
+	if d := p.Caller().Display(); d != "" {
+		return d
 	}
-	return "unknown"
+	return p.ARN
 }
 
 // Config configures sign-in.
 type Config struct {
-	Issuer       string
-	ClientID     string
-	ClientSecret string
-	// Scopes default to openid, email and profile.
-	Scopes []string
-	// GroupsClaim is the ID token (or user info) claim with the admin's IdP groups (default "groups").
-	GroupsClaim string
-	// BaseURL is the app's external URL; the redirect URL is BaseURL + "/callback".
+	// BaseURL is the app's external URL. Sign-in requests must be signed for it.
 	BaseURL       string
 	SessionSecret []byte
 	// SessionTTL defaults to 8 hours.
 	SessionTTL time.Duration
-	// GroupRefresh is how often a session's IdP groups are checked again (default 15 minutes).
-	GroupRefresh time.Duration
-	// DevGroups, when set, replaces the IdP: /login signs in a local developer with these groups.
-	// Only for a base URL on localhost.
-	DevGroups []string
-	// Authorize keeps the IdP groups that grant access and says what they grant ("" for nothing).
-	Authorize func(groups []string) (relevant []string, roles string)
-	// IdPLogout makes Sign out end the session at the IdP too (OpenID Connect RP-Initiated
-	// Logout), with the session's ID token, kept in LogoutHints, as the id_token_hint.
-	IdPLogout   bool
-	LogoutHints LogoutHints
+	// DevRole, when set, replaces the AWS sign-in: /login signs in a local developer as this role
+	// (or IAM user) ARN. Only for a base URL on localhost.
+	DevRole string
+	// STS checks sign-in requests. Required unless DevRole is set.
+	STS *Verifier
+	// Tickets keeps the sign-in nonces and one-time codes, shared by the replicas. The store
+	// implements it.
+	Tickets Tickets
+	// Authorize says what the caller may see now, for the audit log ("" for nothing).
+	Authorize func(c fleet.Caller) (roles string)
 	// TrustedProxies are the proxies whose X-Forwarded-For the audit log believes.
 	TrustedProxies []netip.Prefix
 	// Audit records sign-ins, sign-outs and denied sign-ins.
-	Audit  func(ctx context.Context, e store.AuditEvent)
-	Log    *slog.Logger
-	Client *http.Client
+	Audit func(ctx context.Context, e store.AuditEvent)
+	Log   *slog.Logger
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 }
 
-// LogoutHints keeps sessions' sealed ID tokens server-side, so the session cookie doesn't grow.
-// The store implements it.
-type LogoutHints interface {
-	PutLogoutHint(ctx context.Context, id, hint string, expires time.Time) error
-	TakeLogoutHint(ctx context.Context, id string, now time.Time) (string, error)
-	DeleteLogoutHint(ctx context.Context, id string) error
-	DeleteExpiredLogoutHints(ctx context.Context, now time.Time) (int64, error)
+// Tickets keeps sign-in state that every replica must see.
+type Tickets interface {
+	// UseNonce records a sign-in request's nonce until expires; false if it was used already.
+	UseNonce(ctx context.Context, nonce string, expires time.Time) (bool, error)
+	PutLoginCode(ctx context.Context, id, sealed string, expires time.Time) error
+	// TakeLoginCode deletes a code and returns what it holds ("" when there is none or it expired).
+	TakeLoginCode(ctx context.Context, id string, now time.Time) (string, error)
+	DeleteExpiredLogins(ctx context.Context, now time.Time) (int64, error)
 }
 
 // Auth handles sign-in and sessions.
@@ -109,13 +105,6 @@ type Auth struct {
 	secure  bool
 	origin  string
 	session string
-	login   string
-
-	mu       sync.Mutex
-	provider *oidc.Provider
-	// refreshing are the group checks in flight, by session, so that a page's parallel requests
-	// use a (possibly rotating) refresh token once.
-	refreshing sync.Map
 }
 
 func (a *Auth) now() time.Time { return a.cfg.Now() }
@@ -123,45 +112,34 @@ func (a *Auth) now() time.Time { return a.cfg.Now() }
 // MinSecret is the shortest session secret accepted.
 const MinSecret = 32
 
+// CodeTTL is how long the one-time sign-in code lasts.
+const CodeTTL = time.Minute
+
 // New checks cfg and returns the handler.
 func New(cfg Config) (*Auth, error) {
 	u, err := url.Parse(cfg.BaseURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || strings.Trim(u.Path, "/") != "" {
 		return nil, errors.New("base URL: want https://host[:port]")
 	}
 	local := IsLocalHost(u.Hostname())
 	if u.Scheme == "http" && !local {
 		return nil, errors.New("base URL: use https, or http only on localhost")
 	}
-	if len(cfg.DevGroups) > 0 && !local {
-		return nil, errors.New("dev sign-in is only for a base URL on localhost")
-	}
-	if len(cfg.DevGroups) == 0 && (cfg.Issuer == "" || cfg.ClientID == "") {
-		return nil, errors.New("OIDC issuer and client ID are required")
-	}
-	if cfg.IdPLogout && len(cfg.DevGroups) > 0 {
-		return nil, errors.New("signing out at the IdP needs an IdP, not the dev sign-in")
-	}
-	if cfg.IdPLogout && cfg.LogoutHints == nil {
-		return nil, errors.New("signing out at the IdP needs a store for the ID tokens")
+	if cfg.DevRole != "" {
+		if !local {
+			return nil, errors.New("dev sign-in is only for a base URL on localhost")
+		}
+		if err := fleet.CheckRole(cfg.DevRole); err != nil || strings.Contains(cfg.DevRole, "*") {
+			return nil, errors.New("dev role: want an IAM role or user ARN, without *")
+		}
+	} else if cfg.STS == nil || cfg.Tickets == nil {
+		return nil, errors.New("AWS sign-in needs the STS verifier and a store")
 	}
 	if len(cfg.SessionSecret) < MinSecret {
 		return nil, fmt.Errorf("session secret: at least %d bytes", MinSecret)
 	}
-	if cfg.GroupsClaim == "" {
-		cfg.GroupsClaim = "groups"
-	}
-	if len(cfg.Scopes) == 0 {
-		cfg.Scopes = []string{oidc.ScopeOpenID, "email", "profile"}
-	}
-	if !slices.Contains(cfg.Scopes, oidc.ScopeOpenID) {
-		cfg.Scopes = append([]string{oidc.ScopeOpenID}, cfg.Scopes...)
-	}
 	if cfg.SessionTTL <= 0 {
 		cfg.SessionTTL = 8 * time.Hour
-	}
-	if cfg.GroupRefresh <= 0 {
-		cfg.GroupRefresh = 15 * time.Minute
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -169,8 +147,8 @@ func New(cfg Config) (*Auth, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: 15 * time.Second}
+	if cfg.Authorize == nil {
+		cfg.Authorize = func(fleet.Caller) string { return "" }
 	}
 	key := sha256.Sum256(cfg.SessionSecret)
 	block, err := aes.NewCipher(key[:])
@@ -181,10 +159,9 @@ func New(cfg Config) (*Auth, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Auth{cfg: cfg, aead: aead, secure: u.Scheme == "https", origin: u.Scheme + "://" + u.Host,
-		session: "bedrock-fleet", login: "bedrock-fleet-login"}
+	a := &Auth{cfg: cfg, aead: aead, secure: u.Scheme == "https", origin: u.Scheme + "://" + u.Host, session: "bedrock-fleet"}
 	if a.secure {
-		a.session, a.login = "__Host-"+a.session, "__Host-"+a.login
+		a.session = "__Host-" + a.session
 	}
 	return a, nil
 }
@@ -198,33 +175,57 @@ func IsLocalHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Dev reports whether the dev sign-in replaces the IdP.
-func (a *Auth) Dev() bool { return len(a.cfg.DevGroups) > 0 }
-
-// IdPLogout reports whether Sign out ends the IdP session too.
-func (a *Auth) IdPLogout() bool { return a.cfg.IdPLogout }
-
-// Origin is the app's origin (scheme://host[:port]).
-func (a *Auth) Origin() string { return a.origin }
-
-// Routes adds /login, /callback and /logout.
-func (a *Auth) Routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /login", a.handleLogin)
-	mux.HandleFunc("GET /callback", a.handleCallback)
-	mux.HandleFunc("POST /logout", a.handleLogout)
+// roleParts splits arn:<partition>:iam::<account>:role/[path/]<name>.
+func roleParts(arn string) (partition, account, name string, ok bool) {
+	f := strings.SplitN(arn, ":", 6)
+	if len(f) != 6 || f[0] != "arn" || f[2] != "iam" || !strings.HasPrefix(f[5], "role/") {
+		return "", "", "", false
+	}
+	return f[1], f[4], f[5][strings.LastIndex(f[5], "/")+1:], true
 }
 
-// Principal returns the request's signed-in admin.
+// Dev reports whether the dev sign-in replaces the AWS sign-in.
+func (a *Auth) Dev() bool { return a.cfg.DevRole != "" }
+
+// Origin is the app's origin (scheme://host[:port]), which sign-in requests are signed for.
+func (a *Auth) Origin() string { return a.origin }
+
+// Routes adds the sign-in and sign-out routes. GET /login is the page's: it explains how to sign
+// in, except with the dev sign-in.
+func (a *Auth) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+weblogin.Path, a.handleAWS)
+	mux.HandleFunc("GET /login/aws", a.handleCode)
+	mux.HandleFunc("POST /logout", a.handleLogout)
+	if a.Dev() {
+		mux.HandleFunc("GET /login", a.handleDev)
+	}
+}
+
+// Principal returns the request's signed-in person.
 func (a *Auth) Principal(r *http.Request) (*Principal, bool) {
 	c, err := r.Cookie(a.session)
 	if err != nil {
 		return nil, false
 	}
 	var p Principal
-	if err := a.open(a.session, c.Value, &p); err != nil || a.now().Unix() >= p.Expires || p.Subject == "" {
+	if err := a.open(a.session, c.Value, &p); err != nil || a.now().Unix() >= p.Expires || p.ARN == "" {
+		return nil, false
+	}
+	if _, err := fleet.ParseCaller(p.ARN); err != nil {
 		return nil, false
 	}
 	return &p, true
+}
+
+// ErrSignIn: no valid session.
+var ErrSignIn = errors.New("sign in")
+
+// Session returns the request's signed-in person, or ErrSignIn.
+func (a *Auth) Session(_ http.ResponseWriter, r *http.Request) (*Principal, error) {
+	if p, ok := a.Principal(r); ok {
+		return p, nil
+	}
+	return nil, ErrSignIn
 }
 
 // CheckCSRF checks a state-changing request: its csrf form value must be the session's, and its
@@ -252,494 +253,182 @@ func SafeNext(next string) string {
 	return next
 }
 
-type loginState struct {
-	State    string `json:"state"`
-	Nonce    string `json:"nonce"`
-	Verifier string `json:"verifier"`
-	Next     string `json:"next"`
-	Expires  int64  `json:"exp"`
+// LoginRequest is the body of POST /api/login/aws: a signed, unsent sts:GetCallerIdentity request.
+type LoginRequest = weblogin.LoginRequest
+
+// LoginResponse answers it.
+type LoginResponse = weblogin.LoginResponse
+
+func jsonError(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
-func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
-	next := SafeNext(r.URL.Query().Get("next"))
+func (a *Auth) handleAWS(w http.ResponseWriter, r *http.Request) {
 	if a.Dev() {
-		a.cfg.Log.Warn("dev sign-in: no identity provider; anyone who can reach this address is signed in", "groups", a.cfg.DevGroups)
-		a.signIn(w, r, claims{Subject: "dev", Email: "dev@localhost", Name: "Local developer"}, a.cfg.DevGroups, "", "", next)
+		jsonError(w, http.StatusNotFound, "this app uses the dev sign-in: open "+a.origin+"/login")
 		return
 	}
-	p, err := a.oidcProvider(r.Context())
-	if err != nil {
-		a.cfg.Log.Error("identity provider unavailable", "issuer", a.cfg.Issuer, "error", err)
-		Error(w, http.StatusServiceUnavailable, "The identity provider can't be reached. Try again in a minute.")
+	var req LoginRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		jsonError(w, http.StatusBadRequest, "the body must be a signed sts:GetCallerIdentity request")
 		return
 	}
-	ls := loginState{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(), Next: next,
-		Expires: a.now().Add(10 * time.Minute).Unix()}
-	v, err := a.seal(a.login, ls)
-	if err != nil {
-		Error(w, http.StatusInternalServerError, "Can't start the sign-in.")
-		return
-	}
-	a.setCookie(w, a.login, v, 600)
-	http.Redirect(w, r, a.oauth(p).AuthCodeURL(ls.State, oidc.Nonce(ls.Nonce), oauth2.S256ChallengeOption(ls.Verifier)), http.StatusFound)
-}
-
-type claims struct {
-	Subject string `json:"sub"`
-	Email   string `json:"email"`
-	Name    string `json:"name"`
-}
-
-func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
-	ctx := oidc.ClientContext(r.Context(), a.cfg.Client)
-	c, err := r.Cookie(a.login)
-	var ls loginState
-	if err != nil || a.open(a.login, c.Value, &ls) != nil || a.now().Unix() >= ls.Expires {
-		Error(w, http.StatusBadRequest, "The sign-in expired or was started in another browser. Sign in again.")
-		return
-	}
-	a.setCookie(w, a.login, "", -1)
-	q := r.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(ls.State)) != 1 {
-		Error(w, http.StatusBadRequest, "The sign-in doesn't match this browser. Sign in again.")
-		return
-	}
-	if e := q.Get("error"); e != "" {
-		a.cfg.Log.Warn("identity provider refused the sign-in", "error", e, "description", q.Get("error_description"))
-		Error(w, http.StatusForbidden, "The identity provider refused the sign-in: "+e)
-		return
-	}
-	p, err := a.oidcProvider(ctx)
-	if err != nil {
-		Error(w, http.StatusServiceUnavailable, "The identity provider can't be reached. Try again in a minute.")
-		return
-	}
-	oc := a.oauth(p)
-	tok, err := oc.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(ls.Verifier))
-	if err != nil {
-		a.cfg.Log.Warn("sign-in: code exchange failed", "error", err)
-		Error(w, http.StatusBadGateway, "The sign-in couldn't be completed. Sign in again.")
-		return
-	}
-	raw, _ := tok.Extra("id_token").(string)
-	idt, err := p.Verifier(&oidc.Config{ClientID: a.cfg.ClientID}).Verify(ctx, raw)
-	if err != nil || subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(ls.Nonce)) != 1 {
-		a.cfg.Log.Warn("sign-in: invalid ID token", "error", err)
-		Error(w, http.StatusBadGateway, "The identity provider's answer isn't valid. Sign in again.")
-		return
-	}
-	var cl claims
-	var all map[string]any
-	if err := idt.Claims(&cl); err != nil || idt.Claims(&all) != nil {
-		Error(w, http.StatusBadGateway, "The identity provider's answer isn't valid. Sign in again.")
-		return
-	}
-	groups, found := groupsClaim(all, a.cfg.GroupsClaim)
-	if !found || cl.Email == "" {
-		// Some IdPs send groups and email only from the user info endpoint.
-		if ui, err := p.UserInfo(ctx, oc.TokenSource(ctx, tok)); err == nil {
-			var uall map[string]any
-			if ui.Claims(&uall) == nil {
-				if g, ok := groupsClaim(uall, a.cfg.GroupsClaim); ok && !found {
-					groups = g
-				}
-			}
-			if cl.Email == "" && ui.Subject == cl.Subject {
-				cl.Email = ui.Email
-			}
-		}
-	}
-	a.signIn(w, r, cl, groups, tok.RefreshToken, raw, ls.Next)
-}
-
-func groupsClaim(all map[string]any, name string) ([]string, bool) {
-	v, ok := all[name]
-	if !ok {
-		return nil, false
-	}
-	switch g := v.(type) {
-	case string:
-		return strings.Fields(strings.ReplaceAll(g, ",", " ")), true
-	case []any:
-		var out []string
-		for _, x := range g {
-			if s, ok := x.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out, true
-	}
-	return nil, false
-}
-
-func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, cl claims, groups []string, refresh, idToken, next string) {
-	relevant, roles := a.cfg.Authorize(groups)
-	ev := store.AuditEvent{At: a.now().UTC(), Subject: cl.Subject, Email: cl.Email}
+	id, err := a.cfg.STS.Verify(r.Context(), a.origin, req)
+	ev := store.AuditEvent{At: a.now().UTC()}
 	ev.IP, ev.Remote = ClientIP(r, a.cfg.TrustedProxies)
-	if roles == "" {
-		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no IdP group grants access"
-		a.audit(r.Context(), ev)
-		Error(w, http.StatusForbidden, "You are signed in as "+(&Principal{Subject: cl.Subject, Email: cl.Email}).Display()+
-			", but none of your groups may use this app. Ask a central admin to add your IdP group to a fleet group or make it an account's admins.")
-		return
-	}
-	p := Principal{Subject: cl.Subject, Email: cl.Email, Name: cl.Name, Groups: relevant,
-		Expires: a.now().Add(a.cfg.SessionTTL).Unix(), CSRF: random(), Checked: a.now().Unix(), Refresh: refresh}
-	v, err := a.sealSession(&p)
 	if err != nil {
-		a.cfg.Log.Error("can't make the session", "error", err)
-		Error(w, http.StatusInternalServerError, "Can't sign you in: too many IdP groups grant access.")
+		var ve *VerifyError
+		if errors.As(err, &ve) {
+			a.cfg.Log.Warn("sign-in request refused", "reason", ve.Msg, "ip", ev.IP)
+			jsonError(w, ve.Code, ve.Msg)
+			return
+		}
+		a.cfg.Log.Error("sign-in: STS can't be reached", "error", err)
+		jsonError(w, http.StatusBadGateway, "AWS STS can't be reached; try again in a minute")
 		return
 	}
+	c, _ := fleet.ParseCaller(id.ARN)
+	p := Principal{ARN: id.ARN, UserID: id.UserID}
+	code := random()
+	sealed, err := a.seal("login-code:"+codeID(code), p)
+	if err == nil {
+		err = a.cfg.Tickets.PutLoginCode(r.Context(), codeID(code), sealed, a.now().Add(CodeTTL))
+	}
+	if err != nil {
+		a.cfg.Log.Error("sign-in: can't keep the code", "error", err)
+		jsonError(w, http.StatusServiceUnavailable, "the app can't sign you in now; try again in a minute")
+		return
+	}
+	roles := a.cfg.Authorize(c)
+	a.cfg.Log.Info("sign-in request verified", "arn", id.ARN, "roles", roles)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(LoginResponse{ARN: id.ARN, Roles: roles, URL: a.origin + "/login/aws?code=" + url.QueryEscape(code)})
+}
+
+// codeID is what the store keys a code by, so that the database doesn't hold usable codes.
+func codeID(code string) string {
+	sum := sha256.Sum256([]byte("login-code\x00" + code))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (a *Auth) handleCode(w http.ResponseWriter, r *http.Request) {
+	code := r.URL.Query().Get("code")
+	var p Principal
+	var sealed string
+	var err error
+	if code != "" && len(code) < 128 {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		sealed, err = a.cfg.Tickets.TakeLoginCode(ctx, codeID(code), a.now())
+		cancel()
+	}
+	if err != nil {
+		a.cfg.Log.Error("sign-in: can't read the code", "error", err)
+		Error(w, http.StatusServiceUnavailable, "The app can't sign you in now. Try again in a minute.")
+		return
+	}
+	if sealed == "" || a.open("login-code:"+codeID(code), sealed, &p) != nil {
+		Error(w, http.StatusBadRequest, "This sign-in link was used already or has expired. Run web login again.")
+		return
+	}
+	a.signIn(w, r, p, "/")
+}
+
+func (a *Auth) handleDev(w http.ResponseWriter, r *http.Request) {
+	arn := a.cfg.DevRole
+	// A role signs in as a session of that role, like the AWS sign-in.
+	if p, acct, name, ok := roleParts(arn); ok {
+		arn = fmt.Sprintf("arn:%s:sts::%s:assumed-role/%s/dev@localhost", p, acct, name)
+	}
+	a.cfg.Log.Warn("dev sign-in: anyone who can reach this address is signed in", "arn", arn)
+	a.signIn(w, r, Principal{ARN: arn}, SafeNext(r.URL.Query().Get("next")))
+}
+
+func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, p Principal, next string) {
+	c, err := fleet.ParseCaller(p.ARN)
+	if err != nil {
+		Error(w, http.StatusBadRequest, "This identity can't sign in: "+err.Error())
+		return
+	}
+	p.Expires, p.CSRF = a.now().Add(a.cfg.SessionTTL).Unix(), random()
+	ev := a.event(r, c, p.ARN)
+	roles := a.cfg.Authorize(c)
+	v, err := a.seal(a.session, p)
+	if err != nil {
+		Error(w, http.StatusInternalServerError, "Can't sign you in.")
+		return
+	}
+	// A person without access gets a session too: every page then says who they are and how to get
+	// access, and the access is resolved again on every request.
 	a.setCookie(w, a.session, v, int(a.cfg.SessionTTL/time.Second))
-	a.keepHint(r.Context(), &p, idToken)
-	ev.Event, ev.Roles = "sign-in", roles
+	if roles == "" {
+		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no access for "+p.ARN
+	} else {
+		ev.Event, ev.Roles = "sign-in", roles
+	}
 	a.audit(r.Context(), ev)
-	a.cfg.Log.Info("sign-in", "subject", cl.Subject, "email", cl.Email, "roles", roles)
+	a.cfg.Log.Info(ev.Event, "arn", p.ARN, "roles", ev.Roles)
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
-// maxCookie keeps the session cookie under browsers' 4096-byte limit, with its name and attributes.
-const maxCookie = 3800
-
-// sealSession seals p for the session cookie. When the refresh token makes it too large, the
-// session goes without it: the groups are then checked by signing in again.
-func (a *Auth) sealSession(p *Principal) (string, error) {
-	v, err := a.seal(a.session, p)
-	if err == nil && len(v) > maxCookie && p.Refresh != "" {
-		a.cfg.Log.Warn("session too large with the refresh token; groups will be checked by signing in again", "subject", p.Subject)
-		p.Refresh = ""
-		v, err = a.seal(a.session, p)
+// event is an audit event for c: the subject is the caller's role (or user) ARN, the person the
+// session name.
+func (a *Auth) event(r *http.Request, c fleet.Caller, raw string) store.AuditEvent {
+	ev := store.AuditEvent{At: a.now().UTC(), Subject: c.ARN, Email: c.Display()}
+	if ev.Subject == "" {
+		ev.Subject = raw
 	}
-	if err == nil && len(v) > maxCookie {
-		err = errors.New("session too large")
-	}
-	return v, err
-}
-
-// Errors of Session.
-var (
-	// ErrSignIn: no valid session, or its groups must be checked by signing in again.
-	ErrSignIn = errors.New("sign in")
-	// ErrNoAccess: the IdP no longer puts the admin in a group that grants access.
-	ErrNoAccess = errors.New("no IdP group grants access any more")
-)
-
-// Session returns the request's signed-in admin, after checking the admin's IdP groups again when
-// the last check is older than GroupRefresh. It may rewrite the session cookie. ErrSignIn means
-// sign in (again); ErrNoAccess means the groups no longer grant access, and the session is gone.
-func (a *Auth) Session(w http.ResponseWriter, r *http.Request) (*Principal, error) {
-	p, ok := a.Principal(r)
-	if !ok {
-		return nil, ErrSignIn
-	}
-	now := a.now()
-	if now.Sub(time.Unix(p.Checked, 0)) < a.cfg.GroupRefresh {
-		return p, nil
-	}
-	c, _ := r.Cookie(a.session)
-	sum := sha256.Sum256([]byte(c.Value))
-	key := string(sum[:])
-	call := &refreshCall{done: make(chan struct{})}
-	if prev, loaded := a.refreshing.LoadOrStore(key, call); loaded {
-		call = prev.(*refreshCall)
-		select {
-		case <-call.done:
-		case <-r.Context().Done():
-			return nil, r.Context().Err()
-		}
-	} else {
-		call.p, call.cookie, call.err = a.recheck(r, p)
-		close(call.done)
-		// Keep the result a little for requests that sent the old cookie meanwhile.
-		time.AfterFunc(30*time.Second, func() { a.refreshing.Delete(key) })
-	}
-	switch {
-	case errors.Is(call.err, ErrNoAccess), errors.Is(call.err, ErrSignIn):
-		a.setCookie(w, a.session, "", -1)
-		a.forgetHint(r.Context(), p)
-		return nil, call.err
-	case call.err != nil:
-		// The IdP is down: keep the groups for a while.
-		if now.Sub(time.Unix(p.Checked, 0)) < 2*a.cfg.GroupRefresh {
-			return p, nil
-		}
-		a.setCookie(w, a.session, "", -1)
-		return nil, ErrSignIn
-	}
-	a.setCookie(w, a.session, call.cookie, int(call.p.Expires-now.Unix()))
-	return call.p, nil
-}
-
-type refreshCall struct {
-	done   chan struct{}
-	p      *Principal
-	cookie string
-	err    error
-}
-
-// recheck asks the IdP for p's groups again, with the refresh token. Its errors: ErrSignIn when
-// only a new sign-in can tell, ErrNoAccess, or another error when the IdP can't be reached.
-func (a *Auth) recheck(r *http.Request, old *Principal) (*Principal, string, error) {
-	p := *old
-	groups := a.cfg.DevGroups
-	var idToken string
-	if !a.Dev() {
-		if p.Refresh == "" {
-			return nil, "", ErrSignIn
-		}
-		var rt string
-		var err error
-		groups, rt, idToken, err = a.refreshGroups(r.Context(), &p)
-		if err != nil {
-			a.cfg.Log.Warn("can't check the IdP groups again", "subject", p.Subject, "error", err)
-			return nil, "", err
-		}
-		if rt != "" {
-			p.Refresh = rt
-		}
-	}
-	relevant, roles := a.cfg.Authorize(groups)
-	ev := store.AuditEvent{At: a.now().UTC(), Subject: p.Subject, Email: p.Email}
-	if roles == "" {
-		ev.Event, ev.Roles, ev.Detail = "denied", "none", "group check: no IdP group grants access any more"
-		a.audit(r.Context(), ev)
-		a.cfg.Log.Info("access removed", "subject", p.Subject, "email", p.Email)
-		return nil, "", ErrNoAccess
-	}
-	if !slices.Equal(relevant, p.Groups) {
-		ev.Event, ev.Roles, ev.Detail = "access-changed", roles, "group check: IdP groups changed"
-		a.audit(r.Context(), ev)
-		a.cfg.Log.Info("access changed", "subject", p.Subject, "email", p.Email, "roles", roles)
-	}
-	p.Groups, p.Checked = relevant, a.now().Unix()
-	v, err := a.sealSession(&p)
-	if err != nil {
-		return nil, "", ErrSignIn
-	}
-	// A fresh ID token is the better hint: some IdPs refuse an expired one.
-	a.keepHint(r.Context(), &p, idToken)
-	return &p, v, nil
-}
-
-// refreshGroups gets p's groups with its refresh token, the new refresh token if the IdP rotated
-// it, and the new ID token if the IdP sent one.
-func (a *Auth) refreshGroups(ctx context.Context, p *Principal) (groups []string, refresh, idToken string, err error) {
-	ctx, cancel := context.WithTimeout(oidc.ClientContext(context.WithoutCancel(ctx), a.cfg.Client), 15*time.Second)
-	defer cancel()
-	prov, err := a.oidcProvider(ctx)
-	if err != nil {
-		return nil, "", "", err
-	}
-	oc := a.oauth(prov)
-	tok, err := oc.TokenSource(ctx, &oauth2.Token{RefreshToken: p.Refresh}).Token()
-	if err != nil {
-		var re *oauth2.RetrieveError
-		if errors.As(err, &re) && (re.ErrorCode == "invalid_grant" || re.Response != nil && re.Response.StatusCode < 500 && re.Response.StatusCode != http.StatusTooManyRequests) {
-			return nil, "", "", fmt.Errorf("%w: the IdP refused the refresh token: %w", ErrSignIn, err)
-		}
-		return nil, "", "", err
-	}
-	found := false
-	raw, _ := tok.Extra("id_token").(string)
-	if raw != "" {
-		idt, err := prov.Verifier(&oidc.Config{ClientID: a.cfg.ClientID}).Verify(ctx, raw)
-		if err != nil {
-			return nil, "", "", fmt.Errorf("%w: the refreshed ID token: %w", ErrSignIn, err)
-		}
-		if idt.Subject != p.Subject {
-			return nil, "", "", fmt.Errorf("%w: the refreshed ID token is for another subject", ErrSignIn)
-		}
-		var all map[string]any
-		if idt.Claims(&all) == nil {
-			groups, found = groupsClaim(all, a.cfg.GroupsClaim)
-		}
-	}
-	if !found {
-		ui, err := prov.UserInfo(ctx, oauth2.StaticTokenSource(tok))
-		if err != nil {
-			return nil, "", "", err
-		}
-		var all map[string]any
-		if ui.Subject != p.Subject || ui.Claims(&all) != nil {
-			return nil, "", "", fmt.Errorf("%w: the userinfo is for another subject or unreadable", ErrSignIn)
-		}
-		if groups, found = groupsClaim(all, a.cfg.GroupsClaim); !found {
-			// Some IdPs leave out an empty claim, others send it only at sign-in: only a new
-			// sign-in can tell, and it denies access when the claim is missing there too.
-			return nil, "", "", fmt.Errorf("%w: no %q claim in the ID token or userinfo", ErrSignIn, a.cfg.GroupsClaim)
-		}
-	}
-	rt := ""
-	if tok.RefreshToken != p.Refresh {
-		rt = tok.RefreshToken
-	}
-	return groups, rt, raw, nil
+	ev.IP, ev.Remote = ClientIP(r, a.cfg.TrustedProxies)
+	return ev
 }
 
 func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
-	p, ok := a.Principal(r)
-	if ok {
+	if p, ok := a.Principal(r); ok {
 		if !a.CheckCSRF(r, p) {
 			Error(w, http.StatusForbidden, "The request didn't come from this app.")
 			return
 		}
-		ev := store.AuditEvent{At: a.now().UTC(), Event: "sign-out", Subject: p.Subject, Email: p.Email}
-		ev.IP, ev.Remote = ClientIP(r, a.cfg.TrustedProxies)
-		if a.cfg.Authorize != nil {
-			_, ev.Roles = a.cfg.Authorize(p.Groups)
+		c := p.Caller()
+		ev := a.event(r, c, p.ARN)
+		ev.Event, ev.Roles = "sign-out", a.cfg.Authorize(c)
+		if ev.Roles == "" {
+			ev.Roles = "none"
 		}
 		a.audit(r.Context(), ev)
 	}
 	a.setCookie(w, a.session, "", -1)
-	if !ok || !a.cfg.IdPLogout {
-		http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, a.idpLogoutURL(r.Context(), p), http.StatusSeeOther)
+	http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
 }
 
-// idpLogoutURL is where Sign out sends the browser to end the session at the IdP too: its
-// end_session_endpoint, which sends it back to /signed-out. Without the endpoint the app signs out
-// alone and says so.
-func (a *Auth) idpLogoutURL(ctx context.Context, p *Principal) string {
-	hint := a.takeHint(ctx, p)
-	prov, err := a.oidcProvider(ctx)
-	if err != nil {
-		a.cfg.Log.Warn("sign-out: the identity provider can't be reached; signed out of the app only", "error", err)
-		return "/signed-out?idp=unavailable"
-	}
-	u, err := url.Parse(endSession(prov))
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "/signed-out?idp=unavailable"
-	}
-	q := u.Query()
-	q.Set("client_id", a.cfg.ClientID)
-	q.Set("post_logout_redirect_uri", a.origin+"/signed-out")
-	if hint != "" {
-		q.Set("id_token_hint", hint)
-	}
-	u.RawQuery = q.Encode()
-	return u.String()
-}
+// Cleanup is how often expired nonces and codes are deleted.
+const Cleanup = 10 * time.Minute
 
-func endSession(p *oidc.Provider) string {
-	var d struct {
-		EndSession string `json:"end_session_endpoint"`
-	}
-	_ = p.Claims(&d)
-	return d.EndSession
-}
-
-// FormActions are the origins, besides the app's, that the Sign out form may end up at: the IdP's,
-// when Sign out ends the IdP session too. Pages allow them in their CSP form-action, which browsers
-// apply to the form's redirects.
-func (a *Auth) FormActions() []string {
-	if !a.cfg.IdPLogout {
-		return nil
-	}
-	var out []string
-	add := func(raw string) {
-		if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
-			if o := u.Scheme + "://" + u.Host; o != a.origin && !slices.Contains(out, o) {
-				out = append(out, o)
-			}
-		}
-	}
-	add(a.cfg.Issuer)
-	a.mu.Lock()
-	prov := a.provider
-	a.mu.Unlock()
-	if prov != nil {
-		add(endSession(prov))
-	}
-	return out
-}
-
-// hintID keys a session's logout hint: a hash of the session's CSRF token, which is random per
-// session and kept across group checks, so the cookie needs nothing more and the database doesn't
-// hold the token itself.
-func hintID(p *Principal) string {
-	sum := sha256.Sum256([]byte("logout-hint\x00" + p.CSRF))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-// keepHint stores the session's ID token for signing out at the IdP, sealed. On failure, signing
-// out goes without id_token_hint: most IdPs then ask the admin to confirm.
-func (a *Auth) keepHint(ctx context.Context, p *Principal, idToken string) {
-	if !a.cfg.IdPLogout || idToken == "" {
-		return
-	}
-	id := hintID(p)
-	sealed, err := a.seal("logout-hint:"+id, idToken)
-	if err == nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		err = a.cfg.LogoutHints.PutLogoutHint(ctx, id, sealed, time.Unix(p.Expires, 0))
-	}
-	if err != nil {
-		a.cfg.Log.Warn("can't keep the ID token for signing out at the IdP", "subject", p.Subject, "error", err)
-	}
-}
-
-// takeHint deletes the session's ID token and returns it ("" when there is none).
-func (a *Auth) takeHint(ctx context.Context, p *Principal) string {
-	id := hintID(p)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	sealed, err := a.cfg.LogoutHints.TakeLogoutHint(ctx, id, a.now())
-	if err != nil {
-		a.cfg.Log.Warn("can't read the ID token for signing out at the IdP", "subject", p.Subject, "error", err)
-	}
-	var tok string
-	if sealed == "" || a.open("logout-hint:"+id, sealed, &tok) != nil {
-		return ""
-	}
-	return tok
-}
-
-// forgetHint deletes the hint of a session that ended without Sign out.
-func (a *Auth) forgetHint(ctx context.Context, p *Principal) {
-	if !a.cfg.IdPLogout {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := a.cfg.LogoutHints.DeleteLogoutHint(ctx, hintID(p)); err != nil {
-		a.cfg.Log.Warn("can't delete the ID token kept for signing out at the IdP", "subject", p.Subject, "error", err)
-	}
-}
-
-// HintCleanup is how often expired sessions' ID tokens are deleted.
-const HintCleanup = time.Hour
-
-// Run deletes the ID tokens of expired sessions every HintCleanup until ctx ends. Every replica
-// may run it: the deletes are idempotent.
+// Run deletes expired nonces and codes every Cleanup until ctx ends. Every replica may run it: the
+// deletes are idempotent.
 func (a *Auth) Run(ctx context.Context) {
-	if !a.cfg.IdPLogout {
+	if a.cfg.Tickets == nil {
 		return
 	}
-	t := time.NewTicker(HintCleanup)
+	t := time.NewTicker(Cleanup)
 	defer t.Stop()
 	for {
-		a.cleanHints(ctx)
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		n, err := a.cfg.Tickets.DeleteExpiredLogins(cctx, a.now())
+		cancel()
+		switch {
+		case err != nil && ctx.Err() == nil:
+			a.cfg.Log.Warn("can't delete expired sign-in nonces and codes", "error", err)
+		case n > 0:
+			a.cfg.Log.Debug("deleted expired sign-in nonces and codes", "count", n)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-	}
-}
-
-func (a *Auth) cleanHints(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	n, err := a.cfg.LogoutHints.DeleteExpiredLogoutHints(ctx, a.now())
-	switch {
-	case err != nil && ctx.Err() == nil:
-		a.cfg.Log.Warn("can't delete expired ID tokens", "error", err)
-	case n > 0:
-		a.cfg.Log.Debug("deleted expired ID tokens", "count", n)
 	}
 }
 
@@ -787,54 +476,6 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) (ip, raw string) {
 		}
 	}
 	return addr.String(), raw
-}
-
-func (a *Auth) oauth(p *oidc.Provider) *oauth2.Config {
-	ep := p.Endpoint()
-	ep.AuthStyle = a.authStyle(p)
-	return &oauth2.Config{ClientID: a.cfg.ClientID, ClientSecret: a.cfg.ClientSecret, Endpoint: ep,
-		RedirectURL: a.origin + "/callback", Scopes: a.cfg.Scopes}
-}
-
-// authStyle is how the client authenticates at the token endpoint, from the IdP's discovery
-// document. Left to auto-detect, oauth2 sends a failed request again the other way, which uses an
-// authorization code or a rotating refresh token twice: the IdP then rejects the second and hides
-// why it refused the first, and may revoke what the code gave (RFC 6749, section 4.1.2).
-func (a *Auth) authStyle(p *oidc.Provider) oauth2.AuthStyle {
-	if a.cfg.ClientSecret == "" {
-		return oauth2.AuthStyleInParams
-	}
-	var d struct {
-		Methods []string `json:"token_endpoint_auth_methods_supported"`
-	}
-	_ = p.Claims(&d)
-	// client_secret_basic is the default when the IdP doesn't say (OpenID Connect Discovery 1.0).
-	if len(d.Methods) > 0 && !slices.Contains(d.Methods, "client_secret_basic") && slices.Contains(d.Methods, "client_secret_post") {
-		return oauth2.AuthStyleInParams
-	}
-	return oauth2.AuthStyleInHeader
-}
-
-// oidcProvider discovers the IdP on first use, and again after a failure, so the app starts while
-// the IdP is down.
-func (a *Auth) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.provider != nil {
-		return a.provider, nil
-	}
-	ctx, cancel := context.WithTimeout(oidc.ClientContext(context.WithoutCancel(ctx), a.cfg.Client), 15*time.Second)
-	defer cancel()
-	p, err := oidc.NewProvider(ctx, a.cfg.Issuer)
-	if err != nil {
-		return nil, err
-	}
-	if a.cfg.IdPLogout && endSession(p) == "" {
-		a.cfg.Log.Error("signing out at the IdP is on, but the IdP advertises no end_session_endpoint: Sign out signs out of the app only",
-			"issuer", a.cfg.Issuer)
-	}
-	a.provider = p
-	return p, nil
 }
 
 func (a *Auth) setCookie(w http.ResponseWriter, name, value string, maxAge int) {

@@ -1,5 +1,5 @@
 // Command bedrock-fleet-web serves the fleet report on the web: the views of bedrock-fleet report
-// for global and group admins, signed in with OIDC, from a database the report bucket feeds.
+// for global and group admins, signed in with their AWS identity, from a database the report bucket feeds.
 package main
 
 import (
@@ -235,23 +235,20 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	ctl := &ingest.Controller{In: in, SQS: sqsc, QueueURL: cfg.QueueURL, Discover: *cfg.DiscoverQueue,
 		PullInterval: cfg.PullInterval, ResyncInterval: cfg.ResyncInterval, Log: log}
 
-	authz := func(groups []string) ([]string, string) {
-		var gs []fleet.Group
-		var as []fleet.AccountAdmin
-		if snap := loader.Current(); snap != nil {
-			gs, as = snap.Groups, snap.Accounts
+	authz := func(c fleet.Caller) string {
+		snap := loader.Current()
+		if snap == nil {
+			return ""
 		}
-		rel := data.Relevant(groups, cfg.GlobalIdPGroups, gs, as)
-		a := data.Resolve(rel, cfg.GlobalIdPGroups, gs, as)
+		a := data.Resolve(c, cfg.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports)
 		if !a.Any() {
-			return nil, ""
+			return ""
 		}
-		return rel, a.Roles()
+		return a.Roles()
 	}
-	au, err := auth.New(auth.Config{Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.ClientID, ClientSecret: cfg.OIDC.ClientSecret,
-		Scopes: cfg.OIDC.Scopes, GroupsClaim: cfg.OIDC.GroupsClaim, BaseURL: cfg.BaseURL, SessionSecret: []byte(cfg.SessionSecret),
-		SessionTTL: cfg.SessionTTL, GroupRefresh: cfg.GroupRefresh, DevGroups: cfg.DevIdPGroups, Authorize: authz, Log: log,
-		IdPLogout: cfg.OIDC.IdPLogout, LogoutHints: st, TrustedProxies: cfg.Proxies,
+	au, err := auth.New(auth.Config{BaseURL: cfg.BaseURL, SessionSecret: []byte(cfg.SessionSecret), SessionTTL: cfg.SessionTTL,
+		DevRole: cfg.DevRole, STS: &auth.Verifier{Regions: cfg.STSRegions, Endpoint: cfg.STSEndpoint, Nonces: st}, Tickets: st,
+		Authorize: authz, Log: log, TrustedProxies: cfg.Proxies,
 		Audit: func(ctx context.Context, e store.AuditEvent) {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
@@ -262,13 +259,13 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	if au.IdPLogout() {
-		log.Info("sign out ends the identity provider session too")
-	}
 	if au.Dev() {
-		log.Warn("dev sign-in: no identity provider; anyone who can reach the app is signed in", "groups", cfg.DevIdPGroups)
+		log.Warn("dev sign-in: no AWS sign-in; anyone who can reach the app is signed in", "role", cfg.DevRole)
 	}
-	srv := &web.Server{Auth: au, Data: loader, Ingest: ctl, Store: st, GlobalIdP: cfg.GlobalIdPGroups, AccountNames: cfg.AccountNames, Version: version, Log: log,
+	if cfg.STSEndpoint != "" {
+		log.Warn("sign-in requests go to a test STS endpoint, not AWS", "endpoint", cfg.STSEndpoint)
+	}
+	srv := &web.Server{Auth: au, Data: loader, Ingest: ctl, Store: st, GlobalRoles: cfg.GlobalRoles, AccountNames: cfg.AccountNames, Version: version, Log: log,
 		AuditRetention: cfg.AuditRetention}
 
 	ctx, cancel := context.WithCancel(ctx)

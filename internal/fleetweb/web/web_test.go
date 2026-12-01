@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,10 +85,10 @@ func snapshot() *data.Snapshot {
 	}
 	return &data.Snapshot{Generation: 1, LoadedAt: now, Updated: now.Add(-time.Hour),
 		Reports: []fleet.Report{rep("111122223333", "a1", "achen@example.com", 10), rep("444455556666", "b1", "bsmith@example.com", 20)},
-		Groups: []fleet.Group{{Name: "team-a", Members: []string{"111122223333"}, IdPGroups: []string{"idp-team-a"}},
-			{Name: "team-b", Members: []string{"444455556666"}, IdPGroups: []string{"idp-team-b"}}},
-		Accounts: []fleet.AccountAdmin{{Account: "444455556666", IdPGroups: []string{"idp-acct-b"},
-			Setups: map[string]fleet.SetupAdmins{"b1": {IdPGroups: []string{"idp-setup-b1"}}}}},
+		Groups: []fleet.Group{{Name: "team-a", Members: []string{"111122223333"}, Readers: []string{role("*idp-team-a*")}},
+			{Name: "team-b", Members: []string{"444455556666"}, Readers: []string{role("*idp-team-b*")}}},
+		Accounts: []fleet.AccountAdmin{{Account: "444455556666", Roles: []string{role("*idp-acct-b*")},
+			Setups: map[string]fleet.SetupAdmins{"b1": {Roles: []string{role("*idp-setup-b1*")}}}}},
 		Usage: map[string]map[string]*usage.FleetUsage{
 			"2026-05": {
 				fleet.Key("111122223333", "a1"): us("111122223333", "a1", "2026-05", 10),
@@ -107,7 +108,7 @@ func newApp(t *testing.T, opts ...func(*Server)) *app {
 	t.Helper()
 	a := &app{data: &fakeData{snap: snapshot()}, st: &fakeStore{}}
 	au := newAuth(t, nil)
-	s := &Server{Auth: au, Data: a.data, Store: a.st, GlobalIdP: []string{"idp-admins"}, Now: func() time.Time { return now }, Log: quiet,
+	s := &Server{Auth: au, Data: a.data, Store: a.st, GlobalRoles: globalRoles, Now: func() time.Time { return now }, Log: quiet,
 		Ingest: fakeIngest{ingest.Status{Mode: ingest.ModePull, Queue: "https://sqs.us-west-2.amazonaws.com/111122223333/q", Reason: "denied", LastSyncError: "boom 111122223333"}}}
 	for _, o := range opts {
 		o(s)
@@ -117,18 +118,30 @@ func newApp(t *testing.T, opts ...func(*Server)) *app {
 	return a
 }
 
+// testAccount holds the test callers' roles; role is a role mapping in it.
+const testAccount = "444455556666"
+
+func role(name string) string { return "arn:aws:iam::" + testAccount + ":role/" + name }
+
+var globalRoles = []string{role("*idp-admins*")}
+
+// newAuth signs in dev as the role named for the mappings it should match, joined by "+"
+// ("idp-team-a+idp-acct-b"), or as the role itself when it starts with "bedrock-user-".
 func newAuth(t *testing.T, dev []string) *auth.Auth {
 	t.Helper()
-	groups := []fleet.Group{{Name: "team-a", IdPGroups: []string{"idp-team-a"}}, {Name: "team-b", IdPGroups: []string{"idp-team-b"}}}
-	accounts := snapshot().Accounts
-	au, err := auth.New(auth.Config{BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet, DevGroups: dev, Issuer: "https://idp.example.com", ClientID: "c",
-		Authorize: func(g []string) ([]string, string) {
-			rel := data.Relevant(g, []string{"idp-admins"}, groups, accounts)
-			a := data.Resolve(rel, []string{"idp-admins"}, groups, accounts)
+	devRole := ""
+	if len(dev) > 0 {
+		devRole = role(strings.Join(dev, "+"))
+	}
+	au, err := auth.New(auth.Config{BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet, DevRole: devRole,
+		STS: &auth.Verifier{}, Tickets: &tickets{},
+		Authorize: func(c fleet.Caller) string {
+			snap := snapshot()
+			a := data.Resolve(c, globalRoles, snap.Groups, snap.Accounts, snap.Reports)
 			if !a.Any() {
-				return nil, ""
+				return ""
 			}
-			return rel, a.Roles()
+			return a.Roles()
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +149,48 @@ func newAuth(t *testing.T, dev []string) *auth.Auth {
 	return au
 }
 
-// signIn returns a session cookie for a developer in groups, sealed with the same secret.
+// tickets is an in-memory auth.Tickets.
+type tickets struct {
+	mu    sync.Mutex
+	codes map[string]string
+	used  map[string]bool
+}
+
+func (k *tickets) UseNonce(_ context.Context, n string, _ time.Time) (bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.used == nil {
+		k.used = map[string]bool{}
+	}
+	if k.used[n] {
+		return false, nil
+	}
+	k.used[n] = true
+	return true, nil
+}
+
+func (k *tickets) PutLoginCode(_ context.Context, id, v string, _ time.Time) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.codes == nil {
+		k.codes = map[string]string{}
+	}
+	k.codes[id] = v
+	return nil
+}
+
+func (k *tickets) TakeLoginCode(_ context.Context, id string, _ time.Time) (string, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	v := k.codes[id]
+	delete(k.codes, id)
+	return v, nil
+}
+
+func (k *tickets) DeleteExpiredLogins(context.Context, time.Time) (int64, error) { return 0, nil }
+
+// signIn returns a session cookie for a developer matching the named mappings, sealed with the
+// same secret.
 func signIn(t *testing.T, groups ...string) *http.Cookie {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -349,16 +403,16 @@ func TestSetupAdminSeesOnlyTheirSetup(t *testing.T) {
 
 func TestAccountAdminNames(t *testing.T) {
 	a := newApp(t, func(s *Server) { s.AccountNames = map[string]string{"111122223333": "platform"} })
-	a.data.snap.Accounts = []fleet.AccountAdmin{{Account: "444455556666", Name: "eu-products", IdPGroups: []string{"idp-acct-b"},
-		Setups: map[string]fleet.SetupAdmins{"b1": {IdPGroups: []string{"idp-setup-b1"}}}},
-		{Account: "111122223333", Name: "ignored", IdPGroups: []string{"idp-x"}}}
+	a.data.snap.Accounts = []fleet.AccountAdmin{{Account: "444455556666", Name: "eu-products", Roles: []string{role("*idp-acct-b*")},
+		Setups: map[string]fleet.SetupAdmins{"b1": {Roles: []string{role("*idp-setup-b1*")}}}},
+		{Account: "111122223333", Name: "ignored", Roles: []string{"arn:aws:iam::111122223333:role/x"}}}
 	_, body, _ := a.get(t, "/setups", signIn(t, "idp-admins"))
 	if !strings.Contains(body, "eu-products (444455556666)") || !strings.Contains(body, "platform (111122223333)") || strings.Contains(body, "ignored") {
 		t.Errorf("names: the mapping's name, unless account_names has one")
 	}
 	_, body, _ = a.get(t, "/access", signIn(t, "idp-admins"))
-	if !strings.Contains(body, `id="access-accounts"`) || !strings.Contains(body, "<code title=\"idp-acct-b\">idp-acct-b</code>") ||
-		!strings.Contains(body, "<code title=\"idp-setup-b1\">idp-setup-b1</code>") {
+	if !strings.Contains(body, `id="access-accounts"`) || !strings.Contains(body, "<code title=\"arn:aws:iam::444455556666:role/*idp-acct-b*\">") ||
+		!strings.Contains(body, "<code title=\"arn:aws:iam::444455556666:role/*idp-setup-b1*\">") {
 		t.Errorf("/access lacks the account admins")
 	}
 	_, body, _ = a.get(t, "/setups", signIn(t, "idp-acct-b"))
@@ -436,7 +490,7 @@ func TestAccessFollowsTheCurrentGroups(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-team-a")
 	snap := snapshot()
-	snap.Groups[0].IdPGroups = []string{"idp-someone-else"}
+	snap.Groups[0].Readers = []string{role("someone-else")}
 	a.data.snap = snap
 	if code, _, _ := a.get(t, "/", c); code != 403 {
 		t.Fatalf("removed group: %d", code)
@@ -628,7 +682,7 @@ func TestStaticFiles(t *testing.T) {
 	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != "e84270bd0cd5bdf60fefc26d00c2a391cb2e81f4d26a7a9ee16185a54773a3cf" {
 		t.Errorf("echarts.min.js changed: %x", sum)
 	}
-	srv := &Server{}
+	srv := &Server{Auth: newAuth(t, nil)}
 	_ = srv.Handler()
 	url := srv.asset("app.js")
 	req, _ := http.NewRequest("GET", a.srv.URL+url, nil)
@@ -672,37 +726,79 @@ func TestAdminDoesNotImportTheWebApp(t *testing.T) {
 	}
 }
 
-type noHints struct{}
-
-func (noHints) PutLogoutHint(context.Context, string, string, time.Time) error { return nil }
-func (noHints) TakeLogoutHint(context.Context, string, time.Time) (string, error) {
-	return "", nil
+func TestSignInPages(t *testing.T) {
+	a := newApp(t, func(s *Server) {
+		au, err := auth.New(auth.Config{BaseURL: "https://fleet.example.com", SessionSecret: secret, Log: quiet,
+			STS: &auth.Verifier{}, Tickets: &tickets{}, Authorize: func(fleet.Caller) string { return "" }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Auth = au
+	})
+	for path, want := range map[string]string{
+		"/login":      "bedrock-fleet web login https://fleet.example.com",
+		"/signed-out": "bedrock web login https://fleet.example.com",
+	} {
+		code, body, h := a.get(t, path, nil)
+		if code != 200 || !strings.Contains(body, want) || !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'self';") {
+			t.Errorf("%s: %d, no %q\n%s", path, code, want, body)
+		}
+	}
 }
-func (noHints) DeleteLogoutHint(context.Context, string) error { return nil }
-func (noHints) DeleteExpiredLogoutHints(context.Context, time.Time) (int64, error) {
-	return 0, nil
+
+func TestMyUsage(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	snap.Reports[1].People[0].Role = "bedrock-user-b1-bsmith"
+	snap.Reports[1].People[0].LimitUSD = 50
+	snap.Usage["2026-05"][fleet.Key(testAccount, "b1")].People = []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 12.5,
+		Models: []usage.Amount{{Key: "claude-sonnet-4", USD: 12.5}}}}
+	a.data.snap = snap
+	c := signIn(t, "bedrock-user-b1-bsmith")
+	code, body, _ := a.get(t, "/me", c)
+	if code != 200 {
+		t.Fatalf("/me: %d\n%s", code, body)
+	}
+	for _, want := range []string{"<h1>My usage</h1>", "$12.50", "claude-sonnet-4", `href="/me"`, ">Bedrock user<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/me: no %q", want)
+		}
+	}
+	// Nothing of the fleet: no other person, setup or admin page.
+	for _, leak := range []string{"achen@example.com", "bsmith@example.com", "a1", `href="/setups"`, `href="/users"`, `id="find-open"`, "$20"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("/me shows %q", leak)
+		}
+	}
+	for _, path := range []string{"/", "/setups", "/users?account=444455556666", "/setups/444455556666/b1", "/access", "/spend"} {
+		if code, _, h := a.get(t, path, c); code != http.StatusFound || h.Get("Location") != "/me" {
+			t.Errorf("%s: %d to %q, want a redirect to /me", path, code, h.Get("Location"))
+		}
+	}
+	for _, path := range []string{"/api/dashboard", "/api/search", "/users?format=csv", "/setups?format=json", "/api/setups/444455556666/b1"} {
+		if code, body, _ := a.get(t, path, c); code != http.StatusForbidden || strings.Contains(body, "bsmith") {
+			t.Errorf("%s: %d %s, want 403", path, code, body)
+		}
+	}
+	// An admin without a personal role has no My usage.
+	if code, _, h := a.get(t, "/me", signIn(t, "idp-admins")); code != http.StatusFound || h.Get("Location") != "/" {
+		t.Errorf("admin /me: %d %q", code, h.Get("Location"))
+	}
 }
 
-func TestIdPLogoutPages(t *testing.T) {
-	plain := newApp(t)
-	_, body, h := plain.get(t, "/signed-out", nil)
-	if !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'self';") || !strings.Contains(body, "may still have you signed in") {
-		t.Fatalf("without the option: %s\n%s", h.Get("Content-Security-Policy"), body)
+func TestNoAccess(t *testing.T) {
+	a := newApp(t)
+	// A role nobody mapped: dev sign-in lets it in, every page says who it is and how to get access.
+	c := signIn(t, "idp-team-a")
+	a.data.snap.Groups = nil
+	for _, path := range []string{"/", "/me", "/setups"} {
+		code, body, _ := a.get(t, path, c)
+		if code != http.StatusForbidden || !strings.Contains(body, role("idp-team-a")) || !strings.Contains(body, "bedrock-fleet account set 444455556666") {
+			t.Errorf("%s: %d\n%s", path, code, body)
+		}
 	}
-	au, err := auth.New(auth.Config{BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet, Issuer: "https://idp.example.com/realms/r", ClientID: "c",
-		IdPLogout: true, LogoutHints: noHints{}, Authorize: func([]string) ([]string, string) { return nil, "" }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := newApp(t, func(s *Server) { s.Auth = au })
-	_, body, h = a.get(t, "/signed-out", nil)
-	// Browsers apply form-action to the Sign out form's redirect to the IdP.
-	if !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'self' https://idp.example.com;") || !strings.Contains(body, "and of your identity provider") {
-		t.Fatalf("with the option: %s\n%s", h.Get("Content-Security-Policy"), body)
-	}
-	_, body, _ = a.get(t, "/signed-out?idp=unavailable", nil)
-	if !strings.Contains(body, "couldn&#39;t be asked to sign you out") || strings.Contains(body, "and of your identity provider") {
-		t.Fatalf("IdP unavailable:\n%s", body)
+	if code, _, _ := a.get(t, "/api/dashboard", c); code != http.StatusForbidden {
+		t.Errorf("api: %d", code)
 	}
 }
 

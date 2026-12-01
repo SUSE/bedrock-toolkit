@@ -29,7 +29,7 @@ is for an admin of several accounts or setups. An account can have several setup
 
 The central admin (the profile of the report bucket's account) manages them:
 
-  bedrock-fleet account set <target>      map IdP groups to the account or setup, or change them
+  bedrock-fleet account set <target>      map IAM roles to the account or setup, or change them
   bedrock-fleet account list              the bucket's account admins
   bedrock-fleet account remove <target>   stop the account's (or setup's) admins seeing it
 
@@ -47,15 +47,15 @@ func cloneAccount(old *fleet.AccountAdmin, account string) fleet.AccountAdmin {
 		return fleet.AccountAdmin{Schema: 1, Account: account}
 	}
 	want := *old
-	want.IdPGroups = slices.Clone(old.IdPGroups)
+	want.Roles = slices.Clone(old.Roles)
 	want.Setups = map[string]fleet.SetupAdmins{}
 	for id, s := range old.Setups {
-		want.Setups[id] = fleet.SetupAdmins{IdPGroups: slices.Clone(s.IdPGroups)}
+		want.Setups[id] = fleet.SetupAdmins{Roles: slices.Clone(s.Roles)}
 	}
 	return want
 }
 
-// editAccount applies set's changes to old (nil: none yet): to the account-wide IdP groups when id
+// editAccount applies set's changes to old (nil: none yet): to the account-wide roles when id
 // is "", else to the setup id's. name is nil when not given.
 func editAccount(old *fleet.AccountAdmin, account, id string, name *string, add, remove []string) (fleet.AccountAdmin, error) {
 	want := cloneAccount(old, account)
@@ -66,9 +66,9 @@ func editAccount(old *fleet.AccountAdmin, account, id string, name *string, add,
 	if name != nil {
 		want.Name = *name
 	}
-	groups := want.IdPGroups
+	groups := want.Roles
 	if id != "" {
-		groups = want.Setups[id].IdPGroups
+		groups = want.Setups[id].Roles
 	}
 	var missing []string
 	for _, r := range remove {
@@ -77,23 +77,23 @@ func editAccount(old *fleet.AccountAdmin, account, id string, name *string, add,
 		}
 	}
 	if len(missing) > 0 {
-		return want, fmt.Errorf("%s has no IdP group %s", target, strings.Join(missing, ", "))
+		return want, fmt.Errorf("%s has no role %s", target, strings.Join(missing, ", "))
 	}
 	groups = slices.DeleteFunc(append(groups, add...), func(g string) bool { return slices.Contains(remove, g) })
 	if id == "" {
-		want.IdPGroups = groups
+		want.Roles = groups
 	} else {
 		if want.Setups == nil {
 			want.Setups = map[string]fleet.SetupAdmins{}
 		}
-		want.Setups[id] = fleet.SetupAdmins{IdPGroups: groups}
+		want.Setups[id] = fleet.SetupAdmins{Roles: groups}
 	}
 	want.Normalize()
-	if len(want.AllIdPGroups()) == 0 {
+	if len(want.AllRoles()) == 0 {
 		if old == nil {
-			return want, fmt.Errorf("pass --idp-group: %s has no admins yet", target)
+			return want, fmt.Errorf("pass --role: %s has no admins yet", target)
 		}
-		return want, fmt.Errorf("that leaves account %s without IdP groups: remove it with bedrock-fleet account remove %s", account, account)
+		return want, fmt.Errorf("that leaves account %s without roles: remove it with bedrock-fleet account remove %s", account, account)
 	}
 	return want, want.Check()
 }
@@ -109,7 +109,7 @@ func removeAccountTarget(old *fleet.AccountAdmin, account, id string) (*fleet.Ac
 	want := cloneAccount(old, account)
 	delete(want.Setups, id)
 	want.Normalize()
-	if len(want.AllIdPGroups()) == 0 {
+	if len(want.AllRoles()) == 0 {
 		return nil, nil
 	}
 	return &want, nil
@@ -137,11 +137,11 @@ func accountDiff(old, want *fleet.AccountAdmin) []string {
 			}
 		}
 	}
-	diff("IdP groups", old.IdPGroups, want.IdPGroups)
+	diff("roles", old.Roles, want.Roles)
 	ids := append(old.SetupIDs(), want.SetupIDs()...)
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
-		diff("setup "+id+" IdP groups", old.Setups[id].IdPGroups, want.Setups[id].IdPGroups)
+		diff("setup "+id+" roles", old.Setups[id].Roles, want.Setups[id].Roles)
 	}
 	return out
 }
@@ -195,19 +195,21 @@ func (a *App) fleetAccountSetCmd() *cobra.Command {
 	var add, remove []string
 	cmd := &cobra.Command{
 		Use:   "set <account-id>[/<id>]",
-		Short: "Map IdP groups to an account's or a setup's admins, or change them",
-		Long: `fleet account set lets the people of --idp-group (a group of your identity provider) see, in the
-fleet web app, every setup of the account and their users, including setups installed later; with
-<account-id>/<id>, only that setup (an account can host several). Repeat --idp-group for more.
---remove-idp-group takes one away from the same target, and --name sets the name shown next to the
-account ID (--name "" removes it; the web app's account_names setting wins over it).
+		Short: "Map IAM roles to an account's or a setup's admins, or change them",
+		Long: `fleet account set lets the callers of --role (an IAM role of that account, such as its IAM Identity
+Center admin role) see, in the fleet web app, every setup of the account and their users, including
+setups installed later; with <account-id>/<id>, only that setup (an account can host several).
+--role is a role ARN whose name may hold * (any characters), an IAM user ARN or the account's root
+ARN; repeat it for more. --remove-role takes one away from the same target, and --name sets the
+name shown next to the account ID (--name "" removes it; the web app's account_names setting wins
+over it). It grants only web app access, not S3 or CLI access.
 
 It writes _accounts/<account-id>.json to the report bucket; the web app picks it up at its next
-sync, and people already signed in at their next group check. It asks before changing anything
+sync, and applies it to signed-in people at once. It asks before changing anything
 unless --yes is given; --dry-run only shows what it would do.`,
-		Example: `  bedrock-fleet account set 111122223333 --idp-group bedrock-team-a-admins --name team-a
-  bedrock-fleet account set 111122223333/dev --idp-group bedrock-dev-team
-  bedrock-fleet account set 111122223333 --remove-idp-group bedrock-old-admins`,
+		Example: `  bedrock-fleet account set 111122223333 --role 'arn:aws:iam::111122223333:role/AWSReservedSSO_AdministratorAccess_*' --name team-a
+  bedrock-fleet account set 111122223333/dev --role arn:aws:iam::111122223333:role/dev-team
+  bedrock-fleet account set 111122223333 --remove-role arn:aws:iam::111122223333:role/old-admins`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -220,10 +222,10 @@ unless --yes is given; --dry-run only shows what it would do.`,
 				np = &name
 			}
 			if len(add)+len(remove) == 0 && np == nil {
-				return errors.New("pass --idp-group, --remove-idp-group or --name")
+				return errors.New("pass --role, --remove-role or --name")
 			}
-			for _, g := range append(slices.Clone(add), remove...) {
-				if err := fleet.CheckIdPGroup(g); err != nil {
+			for _, r := range append(slices.Clone(add), remove...) {
+				if err := fleet.CheckAccountRole(account, r); err != nil {
 					return err
 				}
 			}
@@ -249,8 +251,8 @@ unless --yes is given; --dry-run only shows what it would do.`,
 	fl := cmd.Flags()
 	fl.StringVar(&bucket, "bucket", "", "name of the central report bucket (default: the one fleet init tagged)")
 	fl.StringVar(&region, "region", "", "region of the bucket (default: the bucket's own)")
-	fl.StringSliceVar(&add, "idp-group", nil, "identity provider group whose people may see the account (or the setup) in the web app; repeat for more")
-	fl.StringSliceVar(&remove, "remove-idp-group", nil, "IdP group to take away; repeat for more")
+	fl.StringSliceVar(&add, "role", nil, "IAM role ARN of the account (* allowed in the name) whose callers may see the account (or the setup) in the web app; repeat for more")
+	fl.StringSliceVar(&remove, "remove-role", nil, "role to take away; repeat for more")
 	fl.StringVar(&name, "name", "", "name shown next to the account ID in the web app")
 	return cmd
 }
@@ -261,8 +263,7 @@ func (a *App) fleetAccountRemoveCmd() *cobra.Command {
 		Use:   "remove <account-id>[/<id>]",
 		Short: "Stop an account's (or a setup's) admins seeing it in the web app",
 		Long: `fleet account remove deletes _accounts/<account-id>.json: none of the account's admins, account-wide
-or per setup, see it in the web app any more (from its next sync; signed-in people at their next
-group check). With <account-id>/<id>, it removes only that setup's own admins. The setups and
+or per setup, see it in the web app any more (from its next sync, also for people already signed in). With <account-id>/<id>, it removes only that setup's own admins. The setups and
 reports stay. It asks before changing anything unless --yes is given; --dry-run only shows what it
 would do.`,
 		Example: `  bedrock-fleet account remove 111122223333/dev
@@ -312,8 +313,8 @@ func (a *App) fleetAccountListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the account admins of the report bucket",
-		Long: `fleet account list shows, for the central admin, each account with admins: its name, the IdP
-groups that see the whole account, and those that see one setup (as <id>: <groups>).`,
+		Long: `fleet account list shows, for the central admin, each account with admins: its name, the roles
+that see the whole account, and those that see one setup (as <id>: <roles>).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -333,7 +334,7 @@ groups that see the whole account, and those that see one setup (as <id>: <group
 				a.Printf("No account admins in s3://%s: add them with bedrock-fleet account set.\n", rb.Name)
 				return nil
 			}
-			writeTabs(a, []string{"ACCOUNT", "NAME", "IDP GROUPS", "SETUPS"}, accountRows(accounts))
+			writeTabs(a, []string{"ACCOUNT", "NAME", "ROLES", "SETUPS"}, accountRows(accounts))
 			return nil
 		},
 	}
@@ -347,9 +348,9 @@ func accountRows(accounts []fleet.AccountAdmin) [][]string {
 	for i, m := range accounts {
 		var setups []string
 		for _, id := range m.SetupIDs() {
-			setups = append(setups, id+": "+strings.Join(m.Setups[id].IdPGroups, ", "))
+			setups = append(setups, id+": "+strings.Join(m.Setups[id].Roles, ", "))
 		}
-		rows[i] = []string{m.Account, m.Name, cmp.Or(strings.Join(m.IdPGroups, ", "), "-"), cmp.Or(strings.Join(setups, "; "), "-")}
+		rows[i] = []string{m.Account, m.Name, cmp.Or(strings.Join(m.Roles, ", "), "-"), cmp.Or(strings.Join(setups, "; "), "-")}
 	}
 	return rows
 }

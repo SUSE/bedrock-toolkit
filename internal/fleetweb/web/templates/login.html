@@ -1,0 +1,11 @@
+{{define "login.html"}}{{template "head" .}}
+<div class="card" id="signin">
+<h1>Sign in with AWS</h1>
+<p>Sign in from a terminal with the AWS credentials you already use. The command proves who you are to this app and opens it in your browser; your credentials never leave your computer.</p>
+<p class="lbl">Bedrock users</p>
+<pre><code>bedrock web login {{.Origin}}</code></pre>
+<p class="lbl">Fleet admins</p>
+<pre><code>bedrock-fleet web login {{.Origin}}</code></pre>
+<p class="hint">Add <code>--profile &lt;name&gt;</code> to pick an AWS profile. On a computer without a browser, add <code>--no-browser</code> and open the link it prints.</p>
+</div>
+{{template "foot" .}}{{end}}

@@ -194,7 +194,7 @@ func TestAuditAccountRole(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	for i, roles := range []string{"account:444455556666", "group:team-a;account:444455556666", "group:team-a", "global"} {
+	for i, roles := range []string{"account:444455556666", "group:team-a;account:444455556666", "group:team-a", "global", "user:111122223333/dev"} {
 		if err := s.Audit(ctx, AuditEvent{At: t0.Add(time.Duration(i) * time.Hour), Event: "sign-in", Email: roles + "@example.com", Roles: roles}); err != nil {
 			t.Fatal(err)
 		}
@@ -202,6 +202,7 @@ func TestAuditAccountRole(t *testing.T) {
 	for role, want := range map[string][]string{
 		"account": {"group:team-a;account:444455556666@example.com", "account:444455556666@example.com"},
 		"group":   {"group:team-a@example.com", "group:team-a;account:444455556666@example.com"},
+		"user":    {"user:111122223333/dev@example.com"},
 	} {
 		log, err := s.AuditLog(ctx, AuditFilter{Role: role})
 		var got []string
@@ -265,7 +266,7 @@ func TestMigrateAddsTheIPColumn(t *testing.T) {
 	}
 }
 
-func TestLogoutHints(t *testing.T) {
+func TestLoginTickets(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
@@ -275,27 +276,29 @@ func TestLogoutHints(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(s.PutLogoutHint(ctx, "a", "old", now.Add(time.Hour)))
-	must(s.PutLogoutHint(ctx, "a", "new", now.Add(2*time.Hour)))
-	must(s.PutLogoutHint(ctx, "b", "b", now.Add(time.Hour)))
-	must(s.PutLogoutHint(ctx, "gone", "x", now.Add(-time.Second)))
-	must(s.PutLogoutHint(ctx, "late", "y", now.Add(-time.Second)))
-
-	if h, err := s.TakeLogoutHint(ctx, "a", now); err != nil || h != "new" {
-		t.Fatalf("take a = %q, %v; want the replaced hint", h, err)
+	if ok, err := s.UseNonce(ctx, "n1", now.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("first use = %v, %v", ok, err)
 	}
-	if h, err := s.TakeLogoutHint(ctx, "a", now); err != nil || h != "" {
+	if ok, err := s.UseNonce(ctx, "n1", now.Add(time.Minute)); err != nil || ok {
+		t.Fatalf("replayed nonce = %v, %v; want refused", ok, err)
+	}
+	must(s.PutLoginCode(ctx, "a", "sealed-a", now.Add(time.Minute)))
+	must(s.PutLoginCode(ctx, "late", "y", now.Add(-time.Second)))
+	if s.PutLoginCode(ctx, "a", "other", now.Add(time.Minute)) == nil {
+		t.Fatal("a code was stored twice")
+	}
+	if h, err := s.TakeLoginCode(ctx, "a", now); err != nil || h != "sealed-a" {
+		t.Fatalf("take a = %q, %v", h, err)
+	}
+	if h, err := s.TakeLoginCode(ctx, "a", now); err != nil || h != "" {
 		t.Fatalf("second take a = %q, %v; want none", h, err)
 	}
-	if h, err := s.TakeLogoutHint(ctx, "late", now); err != nil || h != "" {
+	if h, err := s.TakeLoginCode(ctx, "late", now); err != nil || h != "" {
 		t.Fatalf("take expired = %q, %v; want none", h, err)
 	}
-	if n, err := s.DeleteExpiredLogoutHints(ctx, now); err != nil || n != 1 {
-		t.Fatalf("delete expired = %d, %v; want 1 (gone)", n, err)
-	}
-	must(s.DeleteLogoutHint(ctx, "b"))
-	if h, err := s.TakeLogoutHint(ctx, "b", now); err != nil || h != "" {
-		t.Fatalf("take deleted = %q, %v", h, err)
+	must(s.PutLoginCode(ctx, "gone", "x", now.Add(-time.Second)))
+	if n, err := s.DeleteExpiredLogins(ctx, now.Add(2*time.Minute)); err != nil || n != 2 {
+		t.Fatalf("delete expired = %d, %v; want 2 (n1, gone)", n, err)
 	}
 }
 

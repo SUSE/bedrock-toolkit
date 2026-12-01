@@ -35,8 +35,8 @@ reports, the central admin sees every report.
 
 The central admin (the profile of the report bucket's account) manages groups:
 
-  bedrock-fleet group add <group>      create a group, or add members, readers and IdP groups
-  bedrock-fleet group remove <group>   delete a group, or remove members, readers or IdP groups
+  bedrock-fleet group add <group>      create a group, or add members and readers
+  bedrock-fleet group remove <group>   delete a group, or remove members or readers
   bedrock-fleet group list             the bucket's groups
   bedrock-fleet group show <group>     one group, and the command its readers run
 
@@ -237,7 +237,6 @@ func groupDiff(old, want *fleet.Group) []string {
 	}
 	add("members", old.Members, want.Members)
 	add("readers", old.Readers, want.Readers)
-	add("IdP groups", old.IdPGroups, want.IdPGroups)
 	if old.AccessPoint != want.AccessPoint {
 		out = append(out, "access point "+want.AccessPoint)
 	}
@@ -381,14 +380,14 @@ func reconcileGroups(ctx context.Context, ap accessPointAPI, store groupStore, a
 
 func (a *App) fleetGroupAddCmd() *cobra.Command {
 	var bucket, region string
-	var members, readers, idps []string
+	var members, readers []string
 	cmd := &cobra.Command{
 		Use:   "add <group>",
-		Short: "Create a fleet group, or add members, readers and IdP groups to it",
+		Short: "Create a fleet group, or add members and readers to it",
 		Long: `fleet group add creates the group, or adds to it: --member (an account ID for every setup of the
 account, or account/id for one setup), --reader (the ARN of an IAM role or user that may read the
-group: its admin; it may be in another account) and --idp-group (a group of your identity provider
-whose people may read it in the fleet web app, later). Repeat them for more.
+group: its admin; it may be in another account). Repeat them for more. Readers also see the group in
+the fleet web app when they sign in with that role or user.
 
 It writes _groups/<group>.json to the report bucket and creates the access point bedrock-<group>,
 whose policy lets the readers read the members' reports. It then prints the command the readers
@@ -398,8 +397,7 @@ reports as sent, with users' emails where a setup sends them (include_emails).
 It needs a bucket that fleet init has set up for groups. It asks before changing anything unless
 --yes is given; --dry-run only shows what it would do.`,
 		Example: `  bedrock-fleet group add team-a --member 111122223333 --member 444455556666/mlm1 \
-    --reader arn:aws:iam::444455556666:role/team-a-admin
-  bedrock-fleet group add team-a --idp-group bedrock-team-a`,
+    --reader arn:aws:iam::444455556666:role/team-a-admin`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -407,10 +405,10 @@ It needs a bucket that fleet init has set up for groups. It asks before changing
 			if err := fleet.CheckGroupName(name); err != nil {
 				return err
 			}
-			if len(members)+len(readers)+len(idps) == 0 {
-				return errors.New("pass --member, --reader or --idp-group")
+			if len(members)+len(readers) == 0 {
+				return errors.New("pass --member or --reader")
 			}
-			add := fleet.Group{Name: name, Members: members, Readers: readers, IdPGroups: idps}
+			add := fleet.Group{Name: name, Members: members, Readers: readers}
 			if err := add.Check(); err != nil {
 				return err
 			}
@@ -432,7 +430,6 @@ It needs a bucket that fleet init has set up for groups. It asks before changing
 			}
 			want.Members = append(slices.Clone(want.Members), members...)
 			want.Readers = append(slices.Clone(want.Readers), readers...)
-			want.IdPGroups = append(slices.Clone(want.IdPGroups), idps...)
 			want.AccessPoint = policy.AccessPointARN(rb.Region, c.Account, fleet.AccessPointName(name))
 			want.Normalize()
 			if len(want.Members) == 0 {
@@ -455,7 +452,6 @@ It needs a bucket that fleet init has set up for groups. It asks before changing
 	fl.StringVar(&region, "region", "", "region of the bucket (default: the bucket's own)")
 	fl.StringSliceVar(&members, "member", nil, "account ID (all its setups) or account/id (one setup); repeat for more")
 	fl.StringSliceVar(&readers, "reader", nil, "IAM role or user ARN that may read the group; repeat for more")
-	fl.StringSliceVar(&idps, "idp-group", nil, "identity provider group that may read the group in the web app; repeat for more")
 	return cmd
 }
 
@@ -473,11 +469,11 @@ func (a *App) printGroupUse(g fleet.Group) {
 
 func (a *App) fleetGroupRemoveCmd() *cobra.Command {
 	var bucket, region string
-	var members, readers, idps []string
+	var members, readers []string
 	cmd := &cobra.Command{
 		Use:   "remove <group>",
-		Short: "Delete a fleet group, or remove members, readers or IdP groups from it",
-		Long: `fleet group remove without --member, --reader or --idp-group deletes the group: its access point
+		Short: "Delete a fleet group, or remove members or readers from it",
+		Long: `fleet group remove without --member or --reader deletes the group: its access point
 (so its readers can't read any more) and its file. With them, it removes just those from the group
 and updates the access point's policy. The setups' reports stay. It asks before changing anything
 unless --yes is given; --dry-run only shows what it would do.`,
@@ -500,7 +496,7 @@ unless --yes is given; --dry-run only shows what it would do.`,
 				return err
 			}
 			var want *fleet.Group
-			if len(members)+len(readers)+len(idps) > 0 {
+			if len(members)+len(readers) > 0 {
 				if old == nil {
 					return fmt.Errorf("no group %s in s3://%s", name, rb.Name)
 				}
@@ -514,7 +510,7 @@ unless --yes is given; --dry-run only shows what it would do.`,
 					}
 					return slices.DeleteFunc(slices.Clone(list), func(s string) bool { return slices.Contains(remove, s) })
 				}
-				g.Members, g.Readers, g.IdPGroups = drop(g.Members, members), drop(g.Readers, readers), drop(g.IdPGroups, idps)
+				g.Members, g.Readers = drop(g.Members, members), drop(g.Readers, readers)
 				if len(missing) > 0 {
 					return fmt.Errorf("group %s has no %s", name, strings.Join(missing, ", "))
 				}
@@ -541,7 +537,6 @@ unless --yes is given; --dry-run only shows what it would do.`,
 	fl.StringVar(&region, "region", "", "region of the bucket (default: the bucket's own)")
 	fl.StringSliceVar(&members, "member", nil, "member to remove; repeat for more")
 	fl.StringSliceVar(&readers, "reader", nil, "reader ARN to remove; repeat for more")
-	fl.StringSliceVar(&idps, "idp-group", nil, "IdP group to remove; repeat for more")
 	return cmd
 }
 
@@ -598,8 +593,8 @@ func (a *App) fleetGroupListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the fleet groups: the bucket's, or those you saved",
-		Long: `For the central admin, fleet group list shows the report bucket's groups: members, readers, IdP
-groups and access point. For anyone else (a group's admin), it shows the groups saved with fleet
+		Long: `For the central admin, fleet group list shows the report bucket's groups: members, readers and
+access point. For anyone else (a group's admin), it shows the groups saved with fleet
 group use, which one fleet report shows by default, and whether they may still read each.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -627,9 +622,9 @@ group use, which one fleet report shows by default, and whether they may still r
 				}
 				rows := make([][]string, len(groups))
 				for i, g := range groups {
-					rows[i] = []string{g.Name, fmt.Sprint(len(g.Members)), fmt.Sprint(len(g.Readers)), fmt.Sprint(len(g.IdPGroups)), g.AccessPoint}
+					rows[i] = []string{g.Name, fmt.Sprint(len(g.Members)), fmt.Sprint(len(g.Readers)), g.AccessPoint}
 				}
-				writeTabs(a, []string{"GROUP", "MEMBERS", "READERS", "IDP GROUPS", "ACCESS POINT"}, rows)
+				writeTabs(a, []string{"GROUP", "MEMBERS", "READERS", "ACCESS POINT"}, rows)
 				return nil
 			}
 			saved, err := a.loadSavedGroups()
@@ -680,7 +675,7 @@ func (a *App) fleetGroupShowCmd() *cobra.Command {
 	var bucket, region string
 	cmd := &cobra.Command{
 		Use:   "show <group>",
-		Short: "Show a fleet group: members, readers, IdP groups and access point",
+		Short: "Show a fleet group: members, readers and access point",
 		Long: `fleet group show prints a group of the report bucket (central admin), or a group saved with
 fleet group use (a group's admin), and for the central admin the command its readers run.`,
 		Args: cobra.ExactArgs(1),
@@ -730,8 +725,8 @@ fleet group use (a group's admin), and for the central admin the command its rea
 				}
 				return strings.Join(s, "\n  ")
 			}
-			a.Printf("Group %s\nAccess point: %s\nMembers:\n  %s\nReaders:\n  %s\nIdP groups:\n  %s\n",
-				g.Name, g.AccessPoint, none(g.Members), none(g.Readers), none(g.IdPGroups))
+			a.Printf("Group %s\nAccess point: %s\nMembers:\n  %s\nReaders:\n  %s\n",
+				g.Name, g.AccessPoint, none(g.Members), none(g.Readers))
 			if !g.UpdatedAt.IsZero() {
 				a.Printf("Updated: %s\n", g.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"))
 			}

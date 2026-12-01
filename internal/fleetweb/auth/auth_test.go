@@ -2,12 +2,12 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
 	"crypto/sha256"
-	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -19,190 +19,143 @@ import (
 	"testing"
 	"time"
 
-	jose "github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
-// idp is a fake OpenID provider. /authorize signs in user at once and redirects back with a code.
-type idp struct {
-	srv    *httptest.Server
-	key    *rsa.PrivateKey
-	mu     sync.Mutex
-	codes  map[string]url.Values // code -> the authorize request
-	claims map[string]any
-	// badNonce makes the ID token carry another nonce.
-	badNonce bool
-	// giveRefresh makes the IdP issue refresh tokens, which it rotates on each use.
-	giveRefresh bool
-	refresh     map[string]bool
-	// down makes the token endpoint fail with a 503.
-	down bool
-	// refreshes counts the refresh grants.
-	refreshes int
-	// methods are the token endpoint's client authentication methods it announces.
-	methods []string
-	// refuseCode makes the code grant fail; tokenCalls records each token request's client
-	// authentication ("basic" or "post") and grant type.
-	refuseCode bool
-	tokenCalls []string
-	// endSession makes the IdP announce an end_session_endpoint.
-	endSession bool
+const (
+	acct     = "111122223333"
+	adminARN = "arn:aws:sts::" + acct + ":assumed-role/AWSReservedSSO_Admin_abc/achen@example.com"
+	userARN  = "arn:aws:sts::" + acct + ":assumed-role/bedrock-user-dev-bsmith/bsmith@example.com"
+)
+
+// keys are the fake STS's credentials: access key ID -> secret and the ARN it signs in as.
+var keys = map[string]struct{ secret, arn string }{
+	"AKIDADMIN": {"admin-secret", adminARN},
+	"AKIDUSER":  {"user-secret", userARN},
 }
 
-func newIdP(t *testing.T) *idp {
+// fakeSTS checks each request's SigV4 signature, as STS does, and answers GetCallerIdentity.
+type fakeSTS struct {
+	srv   *httptest.Server
+	mu    sync.Mutex
+	calls int
+	down  bool
+}
+
+func newSTS(t *testing.T) *fakeSTS {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &idp{key: key, codes: map[string]url.Values{}, refresh: map[string]bool{}}
-	mux := http.NewServeMux()
-	p.srv = httptest.NewServer(mux)
-	t.Cleanup(p.srv.Close)
-	iss := p.srv.URL
-	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		d := map[string]any{"issuer": iss, "authorization_endpoint": iss + "/authorize",
-			"token_endpoint": iss + "/token", "jwks_uri": iss + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"}}
-		if p.methods != nil {
-			d["token_endpoint_auth_methods_supported"] = p.methods
+	f := &fakeSTS{}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.calls++
+		down := f.down
+		f.mu.Unlock()
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.endSession {
-			d["end_session_endpoint"] = iss + "/logout?realm=r"
+		body, _ := io.ReadAll(r.Body)
+		scope, signed, err := parseAuthorization(r.Header.Get("Authorization"))
+		k, ok := keys[scope[0]]
+		if err != nil || !ok {
+			stsDeny(w, "InvalidClientTokenId", "unknown key")
+			return
 		}
-		_ = json.NewEncoder(w).Encode(d)
-	})
-	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
-	})
-	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		code := random()
-		p.mu.Lock()
-		p.codes[code] = q
-		p.mu.Unlock()
-		http.Redirect(w, r, q.Get("redirect_uri")+"?code="+code+"&state="+url.QueryEscape(q.Get("state")), http.StatusFound)
-	})
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		how := "post"
-		if _, _, ok := r.BasicAuth(); ok {
-			how = "basic"
-		}
-		p.tokenCalls = append(p.tokenCalls, how+" "+r.PostForm.Get("grant_type"))
-		invalid := func() {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
-		}
-		cl := map[string]any{"iss": iss, "aud": r.PostForm.Get("client_id"), "sub": "u-1",
-			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}
-		if r.PostForm.Get("grant_type") == "refresh_token" {
-			p.refreshes++
-			if p.down {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			if !p.refresh[r.PostForm.Get("refresh_token")] {
-				invalid()
-				return
-			}
-			delete(p.refresh, r.PostForm.Get("refresh_token"))
-		} else {
-			q, ok := p.codes[r.PostForm.Get("code")]
-			delete(p.codes, r.PostForm.Get("code"))
-			if p.refuseCode {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(`{"error":"not_allowed"}`))
-				return
-			}
-			sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
-			if !ok || q.Get("code_challenge_method") != "S256" || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") {
-				invalid()
-				return
-			}
-			cl["aud"], cl["nonce"] = q.Get("client_id"), q.Get("nonce")
-			if p.badNonce {
-				cl["nonce"] = "other"
+		// Sign the request again with only its signed headers; the signatures must match.
+		re, _ := http.NewRequest(http.MethodPost, "https://"+r.Host+"/", strings.NewReader(string(body)))
+		for _, h := range signed {
+			if h != "host" && h != "content-length" {
+				re.Header[http.CanonicalHeaderKey(h)] = r.Header.Values(h)
 			}
 		}
-		if cl["aud"] == "" {
-			cl["aud"] = "fleet"
+		at, _ := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
+		sum := sha256.Sum256(body)
+		_ = v4.NewSigner().SignHTTP(context.Background(), aws.Credentials{AccessKeyID: scope[0], SecretAccessKey: k.secret},
+			re, hex.EncodeToString(sum[:]), "sts", scope[2], at)
+		if re.Header.Get("Authorization") != r.Header.Get("Authorization") {
+			stsDeny(w, "SignatureDoesNotMatch", "bad signature")
+			return
 		}
-		for k, v := range p.claims {
-			cl[k] = v
-		}
-		sig, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "k1"))
-		raw, _ := jwt.Signed(sig).Claims(cl).Serialize()
-		resp := map[string]any{"access_token": "at", "token_type": "Bearer", "id_token": raw, "expires_in": 3600}
-		if p.giveRefresh {
-			rt := random()
-			p.refresh[rt] = true
-			resp["refresh_token"] = rt
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
-	})
-	return p
+		c, _ := fleet.ParseCaller(k.arn)
+		_, _ = fmt.Fprintf(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>%s</Arn><UserId>AROA:%s</UserId><Account>%s</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`,
+			k.arn, c.Session, c.Account)
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func stsDeny(w http.ResponseWriter, code, msg string) {
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = fmt.Fprintf(w, `<ErrorResponse><Error><Code>%s</Code><Message>%s</Message></Error></ErrorResponse>`, code, msg)
 }
 
 type app struct {
-	a      *Auth
-	srv    *httptest.Server
-	mu     sync.Mutex
-	events []store.AuditEvent
+	a     *Auth
+	srv   *httptest.Server
+	sts   *fakeSTS
+	clock *clock
+	mu    sync.Mutex
+	evs   []store.AuditEvent
 }
 
 func (ap *app) audit() []store.AuditEvent {
 	ap.mu.Lock()
 	defer ap.mu.Unlock()
-	return slices.Clone(ap.events)
+	return slices.Clone(ap.evs)
 }
 
-// newApp serves the auth routes and "/" (which shows the principal) on a loopback http URL.
-func newApp(t *testing.T, cfg Config) *app {
+// newApp serves the auth routes and "/" (which shows the principal) on a loopback http URL, with
+// AWS sign-in through a fake STS, or the dev sign-in when dev is set.
+func newApp(t *testing.T, dev string) *app {
 	t.Helper()
-	ap := &app{}
+	ap := &app{clock: &clock{t: time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)}}
 	mux := http.NewServeMux()
 	ap.srv = httptest.NewServer(mux)
 	t.Cleanup(ap.srv.Close)
-	cfg.BaseURL = ap.srv.URL
-	cfg.SessionSecret = []byte(strings.Repeat("s", 32))
-	cfg.Authorize = func(groups []string) ([]string, string) {
-		var rel []string
-		for _, g := range groups {
-			if strings.HasPrefix(g, "fleet-") {
-				rel = append(rel, g)
-			}
-		}
-		if len(rel) == 0 {
-			return nil, ""
-		}
-		return rel, "group:" + strings.Join(rel, ",")
-	}
-	cfg.Audit = func(_ context.Context, e store.AuditEvent) {
-		ap.mu.Lock()
-		defer ap.mu.Unlock()
-		ap.events = append(ap.events, e)
-	}
-	a, err := New(cfg)
+	st, err := store.Open("sqlite::memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ap.a = a
-	a.Routes(mux)
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ap.sts = newSTS(t)
+	cfg := Config{
+		BaseURL:       ap.srv.URL,
+		SessionSecret: []byte(strings.Repeat("s", 32)),
+		DevRole:       dev,
+		Tickets:       st,
+		Now:           ap.clock.Now,
+		Log:           slog.New(slog.DiscardHandler),
+		Authorize: func(c fleet.Caller) string {
+			if c.Name == "AWSReservedSSO_Admin_abc" {
+				return "global"
+			}
+			return ""
+		},
+		Audit: func(_ context.Context, e store.AuditEvent) {
+			ap.mu.Lock()
+			defer ap.mu.Unlock()
+			ap.evs = append(ap.evs, e)
+		},
+	}
+	if dev == "" {
+		cfg.STS = &Verifier{Endpoint: ap.sts.srv.URL, Nonces: st, Now: ap.clock.Now}
+	}
+	if ap.a, err = New(cfg); err != nil {
+		t.Fatal(err)
+	}
+	ap.a.Routes(mux)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		p, err := a.Session(w, r)
-		switch {
-		case errors.Is(err, ErrNoAccess):
-			w.WriteHeader(http.StatusForbidden)
-			return
-		case err != nil:
-			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+		p, err := ap.a.Session(w, r)
+		if err != nil {
+			http.Error(w, "sign in", http.StatusUnauthorized)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(p)
@@ -210,12 +163,42 @@ func newApp(t *testing.T, cfg Config) *app {
 	return ap
 }
 
-func client(t *testing.T) *http.Client {
+// sign makes a sign-in request with key, for server, at the app's clock.
+func (ap *app) sign(t *testing.T, key, region, server, nonce string) weblogin.LoginRequest {
+	t.Helper()
+	req, err := weblogin.Sign(context.Background(), aws.Credentials{AccessKeyID: key, SecretAccessKey: keys[key].secret},
+		region, server, nonce, ap.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+// post sends a sign-in request and returns the status and the answer (or the error message).
+func (ap *app) post(t *testing.T, req weblogin.LoginRequest) (int, weblogin.LoginResponse, string) {
+	t.Helper()
+	b, _ := json.Marshal(req)
+	resp, err := http.Post(ap.srv.URL+weblogin.Path, "application/json", strings.NewReader(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out weblogin.LoginResponse
+	var e struct {
+		Error string `json:"error"`
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = json.Unmarshal(raw, &out)
+	_ = json.Unmarshal(raw, &e)
+	return resp.StatusCode, out, e.Error
+}
+
+func client() *http.Client {
 	jar, _ := cookiejar.New(nil)
 	return &http.Client{Jar: jar}
 }
 
-func me(t *testing.T, c *http.Client, u string) (*Principal, *http.Response) {
+func me(t *testing.T, c *http.Client, u string) *Principal {
 	t.Helper()
 	resp, err := c.Get(u)
 	if err != nil {
@@ -223,181 +206,233 @@ func me(t *testing.T, c *http.Client, u string) (*Principal, *http.Response) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp
+		return nil
 	}
 	var p Principal
 	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
 		t.Fatal(err)
 	}
-	return &p, resp
+	return &p
 }
 
-func TestOIDCSignInAndOut(t *testing.T) {
-	p := newIdP(t)
-	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"Everyone", "fleet-eng"}}
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", ClientSecret: "secret"})
-	c := client(t)
+const nonce = "0123456789abcdef0123"
 
-	who, resp := me(t, c, ap.srv.URL+"/reports?by=user")
-	if who == nil {
-		t.Fatalf("sign-in failed: %s", resp.Status)
+func TestAWSSignInAndOut(t *testing.T) {
+	ap := newApp(t, "")
+	code, res, msg := ap.post(t, ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, nonce))
+	if code != 200 || res.ARN != adminARN || res.Roles != "global" || !strings.HasPrefix(res.URL, ap.srv.URL+"/login/aws?code=") {
+		t.Fatalf("sign-in request: %d %+v %s", code, res, msg)
 	}
-	if who.Email != "achen@example.com" || !slices.Equal(who.Groups, []string{"fleet-eng"}) || who.CSRF == "" {
-		t.Fatalf("principal %+v", who)
+	c := client()
+	if p := me(t, c, res.URL); p == nil || p.ARN != adminARN || p.CSRF == "" || p.Caller().Name != "AWSReservedSSO_Admin_abc" {
+		t.Fatalf("code: %+v", p)
 	}
-	if resp.Request.URL.Path != "/reports" || resp.Request.URL.RawQuery != "by=user" {
-		t.Fatalf("landed on %s", resp.Request.URL)
+	// The code is single use: a second browser can't take the same session.
+	if p := me(t, client(), res.URL); p != nil {
+		t.Fatal("code reused")
 	}
-	if ev := ap.audit(); len(ev) != 1 || ev[0].Event != "sign-in" || ev[0].Roles != "group:fleet-eng" || ev[0].IP == "" || ev[0].Remote == "" {
-		t.Fatalf("audit %+v", ev)
+	p := me(t, c, ap.srv.URL+"/")
+	if p == nil {
+		t.Fatal("no session")
 	}
-
-	// Sign-out needs the session's CSRF token and the app's origin.
-	post := func(token, origin string) int {
-		req, _ := http.NewRequest(http.MethodPost, ap.srv.URL+"/logout", strings.NewReader(url.Values{"csrf": {token}}.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		noFollow := *c
-		noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		resp, err := noFollow.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		return resp.StatusCode
+	// Sign-out needs the session's CSRF token.
+	resp, _ := c.PostForm(ap.srv.URL+"/logout", url.Values{"csrf": {"wrong"}})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("logout without csrf: %s", resp.Status)
 	}
-	if code := post("wrong", ap.srv.URL); code != http.StatusForbidden {
-		t.Fatalf("bad token: %d", code)
+	resp, _ = c.PostForm(ap.srv.URL+"/logout", url.Values{"csrf": {p.CSRF}})
+	if resp.Request.URL.Path != "/signed-out" || me(t, c, ap.srv.URL+"/") != nil {
+		t.Fatalf("logout: %s %s", resp.Status, resp.Request.URL)
 	}
-	if code := post(who.CSRF, "https://evil.example.com"); code != http.StatusForbidden {
-		t.Fatalf("bad origin: %d", code)
-	}
-	if code := post(who.CSRF, ap.srv.URL); code != http.StatusSeeOther {
-		t.Fatalf("logout: %d", code)
-	}
-	if ev := ap.audit(); len(ev) != 2 || ev[1].Event != "sign-out" {
-		t.Fatalf("audit %+v", ev)
-	}
-	// Signed out: back to the IdP (which signs in again at once in this fake).
-	noFollow := *c
-	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, _ = noFollow.Get(ap.srv.URL + "/")
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
-		t.Fatalf("after logout: %s %s", resp.Status, resp.Header.Get("Location"))
+	evs := ap.audit()
+	if len(evs) != 2 || evs[0].Event != "sign-in" || evs[1].Event != "sign-out" || evs[0].Roles != "global" ||
+		evs[0].Subject != "arn:aws:iam::"+acct+":role/AWSReservedSSO_Admin_abc" || evs[0].Email != "achen@example.com" {
+		t.Fatalf("audit: %+v", evs)
 	}
 }
 
-func TestOIDCClientAuthStyle(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		methods []string
-		secret  string
-		refuse  bool
-		want    []string
+func TestAWSSignInWithoutAccess(t *testing.T) {
+	ap := newApp(t, "")
+	code, res, _ := ap.post(t, ap.sign(t, "AKIDUSER", "", ap.srv.URL, nonce))
+	if code != 200 || res.Roles != "" {
+		t.Fatalf("%d %+v", code, res)
+	}
+	// A person without admin access still gets a session: the app shows them their own usage or
+	// how to get access.
+	if p := me(t, client(), res.URL); p == nil || p.ARN != userARN {
+		t.Fatalf("session: %+v", p)
+	}
+	if evs := ap.audit(); len(evs) != 1 || evs[0].Event != "denied" || evs[0].Roles != "none" {
+		t.Fatalf("audit: %+v", evs)
+	}
+}
+
+func TestAWSSignInRefusals(t *testing.T) {
+	ap := newApp(t, "")
+	good := func() weblogin.LoginRequest {
+		return ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, weblogin.Nonce())
+	}
+	for name, c := range map[string]struct {
+		req  func() weblogin.LoginRequest
+		code int
+		msg  string
 	}{
-		{name: "default basic", secret: "s", want: []string{"basic authorization_code"}},
-		{name: "post only", methods: []string{"client_secret_post", "private_key_jwt"}, secret: "s", want: []string{"post authorization_code"}},
-		{name: "both", methods: []string{"client_secret_post", "client_secret_basic"}, secret: "s", want: []string{"basic authorization_code"}},
-		{name: "public client", want: []string{"post authorization_code"}},
-		// A refused code isn't sent again the other way: the IdP's own error is what the admin sees.
-		{name: "refused once", secret: "s", refuse: true, want: []string{"basic authorization_code"}},
+		"another app": {func() weblogin.LoginRequest {
+			return ap.sign(t, "AKIDADMIN", "us-west-2", "https://other.example.com", weblogin.Nonce())
+		}, 400, "not this app"},
+		"not STS": {func() weblogin.LoginRequest {
+			r := good()
+			r.URL = "https://sts.evil.example.com/"
+			r.Headers["Host"] = []string{"sts.evil.example.com"}
+			return r
+		}, 400, "not an allowed STS endpoint"},
+		"unlisted region": {func() weblogin.LoginRequest {
+			return ap.sign(t, "AKIDADMIN", "xx-moon-1", ap.srv.URL, weblogin.Nonce())
+		}, 400, "not an allowed STS endpoint"},
+		"http": {func() weblogin.LoginRequest { r := good(); r.URL = "http://sts.us-west-2.amazonaws.com/"; return r }, 400, "https://sts"},
+		"host differs": {func() weblogin.LoginRequest {
+			r := good()
+			r.Headers["Host"] = []string{"sts.us-east-1.amazonaws.com"}
+			return r
+		}, 400, "Host header"},
+		"another action": {func() weblogin.LoginRequest {
+			r := good()
+			r.Body = "Action=AssumeRole&Version=2011-06-15"
+			return r
+		}, 400, "GetCallerIdentity"},
+		"nonce unsigned": {func() weblogin.LoginRequest {
+			r := good()
+			a := r.Headers["Authorization"][0]
+			r.Headers["Authorization"] = []string{strings.Replace(a, ";x-bedrock-fleet-nonce", "", 1)}
+			return r
+		}, 400, "cover x-bedrock-fleet-nonce"},
+		"short nonce": {func() weblogin.LoginRequest { return ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, "short") }, 400, "16 to 128"},
+		"tampered signature": {func() weblogin.LoginRequest {
+			r := good()
+			r.Headers[weblogin.NonceHeader] = []string{weblogin.Nonce()}
+			return r
+		}, 401, "SignatureDoesNotMatch"},
+		"unknown key": {func() weblogin.LoginRequest {
+			return ap.sign(t, "AKIDNOBODY", "us-west-2", ap.srv.URL, weblogin.Nonce())
+		}, 401, "InvalidClientTokenId"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := newIdP(t)
-			p.methods, p.refuseCode = tc.methods, tc.refuse
-			p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
-			ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", ClientSecret: tc.secret})
-			who, resp := me(t, client(t), ap.srv.URL+"/")
-			if (who != nil) == tc.refuse {
-				t.Fatalf("signed in: %v, %s", who != nil, resp.Status)
-			}
-			p.mu.Lock()
-			defer p.mu.Unlock()
-			if !slices.Equal(p.tokenCalls, tc.want) {
-				t.Fatalf("token requests %q, want %q", p.tokenCalls, tc.want)
-			}
-		})
+		code, res, msg := ap.post(t, c.req())
+		if code != c.code || !strings.Contains(msg, c.msg) || res.URL != "" {
+			t.Errorf("%s: %d %q, want %d %q", name, code, msg, c.code, c.msg)
+		}
+	}
+	if evs := ap.audit(); len(evs) != 0 {
+		t.Errorf("refused requests are audited: %+v", evs)
 	}
 }
 
-func TestOIDCDenied(t *testing.T) {
-	p := newIdP(t)
-	p.claims = map[string]any{"email": "achen@example.com", "groups": "Everyone,Staff"}
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet"})
-	who, resp := me(t, client(t), ap.srv.URL+"/")
-	if who != nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("got %+v, %s", who, resp.Status)
+func TestAWSSignInReplayAndExpiry(t *testing.T) {
+	ap := newApp(t, "")
+	req := ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, nonce)
+	if code, _, msg := ap.post(t, req); code != 200 {
+		t.Fatalf("first: %d %s", code, msg)
 	}
-	if ev := ap.audit(); len(ev) != 1 || ev[0].Event != "denied" || ev[0].Email != "achen@example.com" || ev[0].IP == "" || ev[0].Remote == "" {
-		t.Fatalf("audit %+v", ev)
+	if code, _, msg := ap.post(t, req); code != 401 || !strings.Contains(msg, "used already") {
+		t.Fatalf("replayed nonce: %d %s", code, msg)
+	}
+	old := ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, weblogin.Nonce())
+	ap.clock.Add(6 * time.Minute)
+	if code, _, msg := ap.post(t, old); code != 401 || !strings.Contains(msg, "more than") {
+		t.Fatalf("old request: %d %s", code, msg)
+	}
+	future := ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, weblogin.Nonce())
+	ap.clock.Add(-6 * time.Minute)
+	if code, _, msg := ap.post(t, future); code != 401 {
+		t.Fatalf("future request: %d %s", code, msg)
+	}
+	// The code lasts CodeTTL.
+	_, res, _ := ap.post(t, ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, weblogin.Nonce()))
+	ap.clock.Add(CodeTTL + time.Second)
+	if p := me(t, client(), res.URL); p != nil {
+		t.Fatal("expired code signed in")
+	}
+	if p := me(t, client(), ap.srv.URL+"/login/aws?code=made-up"); p != nil {
+		t.Fatal("made-up code signed in")
 	}
 }
 
-func TestOIDCRejectsBadNonceAndState(t *testing.T) {
-	p := newIdP(t)
-	p.claims = map[string]any{"groups": []string{"fleet-eng"}}
-	p.badNonce = true
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet"})
-	if who, resp := me(t, client(t), ap.srv.URL+"/"); who != nil || resp.StatusCode != http.StatusBadGateway {
-		t.Fatalf("bad nonce: %+v, %s", who, resp.Status)
+func TestAWSSignInSTSDown(t *testing.T) {
+	ap := newApp(t, "")
+	ap.sts.mu.Lock()
+	ap.sts.down = true
+	ap.sts.mu.Unlock()
+	if code, _, msg := ap.post(t, ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, nonce)); code != 502 || !strings.Contains(msg, "can't be reached") {
+		t.Fatalf("%d %s", code, msg)
 	}
-	// A callback without the browser's login cookie is refused.
-	resp, err := http.Get(ap.srv.URL + "/callback?code=x&state=y")
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestSessionExpires(t *testing.T) {
+	ap := newApp(t, "")
+	_, res, _ := ap.post(t, ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, nonce))
+	c := client()
+	if me(t, c, res.URL) == nil {
+		t.Fatal("no session")
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("forged callback: %s", resp.Status)
+	ap.clock.Add(8*time.Hour + time.Second)
+	if me(t, c, ap.srv.URL+"/") != nil {
+		t.Fatal("session outlived its TTL")
 	}
 }
 
 func TestDevSignIn(t *testing.T) {
-	ap := newApp(t, Config{DevGroups: []string{"fleet-admins"}})
-	who, resp := me(t, client(t), ap.srv.URL+"/")
-	if who == nil || who.Subject != "dev" || !slices.Equal(who.Groups, []string{"fleet-admins"}) {
-		t.Fatalf("dev sign-in: %+v, %s", who, resp.Status)
+	ap := newApp(t, "arn:aws:iam::"+acct+":role/team/AWSReservedSSO_Admin_abc")
+	c := client()
+	resp, err := noRedirect(c).Get(ap.srv.URL + "/login?next=%2Fsetups%3Fby%3Duser")
+	if err != nil || resp.Header.Get("Location") != "/setups?by=user" {
+		t.Fatalf("dev sign-in next: %v %v", err, resp.Header)
+	}
+	p := me(t, c, ap.srv.URL+"/")
+	if p == nil || p.ARN != "arn:aws:sts::"+acct+":assumed-role/AWSReservedSSO_Admin_abc/dev@localhost" {
+		t.Fatalf("dev sign-in: %+v", p)
+	}
+	if code, _, _ := ap.post(t, ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, nonce)); code != 404 {
+		t.Fatalf("AWS sign-in with the dev sign-in: %d", code)
 	}
 }
 
 func TestNewChecks(t *testing.T) {
 	secret := []byte(strings.Repeat("s", 32))
+	st := &store.Store{}
+	v := &Verifier{}
 	for _, c := range []struct {
 		name string
 		cfg  Config
 	}{
-		{"http off localhost", Config{BaseURL: "http://fleet.example.com", Issuer: "https://idp", ClientID: "c", SessionSecret: secret}},
-		{"dev off localhost", Config{BaseURL: "https://fleet.example.com", DevGroups: []string{"g"}, SessionSecret: secret}},
-		{"no issuer", Config{BaseURL: "https://fleet.example.com", ClientID: "c", SessionSecret: secret}},
-		{"short secret", Config{BaseURL: "https://fleet.example.com", Issuer: "https://idp", ClientID: "c", SessionSecret: []byte("short")}},
-		{"IdP logout with dev sign-in", Config{BaseURL: "http://127.0.0.1", DevGroups: []string{"g"}, SessionSecret: secret, IdPLogout: true, LogoutHints: newHints()}},
-		{"IdP logout without a store", Config{BaseURL: "https://fleet.example.com", Issuer: "https://idp", ClientID: "c", SessionSecret: secret, IdPLogout: true}},
+		{"http off localhost", Config{BaseURL: "http://fleet.example.com", STS: v, Tickets: st, SessionSecret: secret}},
+		{"path in base URL", Config{BaseURL: "https://fleet.example.com/app", STS: v, Tickets: st, SessionSecret: secret}},
+		{"dev off localhost", Config{BaseURL: "https://fleet.example.com", DevRole: "arn:aws:iam::" + acct + ":role/r", SessionSecret: secret}},
+		{"dev glob", Config{BaseURL: "http://localhost:8088", DevRole: "arn:aws:iam::" + acct + ":role/r*", SessionSecret: secret}},
+		{"no verifier", Config{BaseURL: "https://fleet.example.com", Tickets: st, SessionSecret: secret}},
+		{"no store", Config{BaseURL: "https://fleet.example.com", STS: v, SessionSecret: secret}},
+		{"short secret", Config{BaseURL: "https://fleet.example.com", STS: v, Tickets: st, SessionSecret: []byte("short")}},
 	} {
 		if _, err := New(c.cfg); err == nil {
 			t.Errorf("%s: accepted", c.name)
 		}
 	}
-	a, err := New(Config{BaseURL: "https://fleet.example.com", Issuer: "https://idp", ClientID: "c", SessionSecret: secret})
-	if err != nil || a.session != "__Host-bedrock-fleet" || !a.secure {
+	a, err := New(Config{BaseURL: "https://fleet.example.com", STS: v, Tickets: st, SessionSecret: secret})
+	if err != nil || a.session != "__Host-bedrock-fleet" || !a.secure || a.Origin() != "https://fleet.example.com" {
 		t.Fatalf("https: %v %+v", err, a)
 	}
 }
 
 func TestSessionCookieTampering(t *testing.T) {
-	a, err := New(Config{BaseURL: "https://fleet.example.com", Issuer: "https://idp", ClientID: "c", SessionSecret: []byte(strings.Repeat("s", 32))})
+	a, err := New(Config{BaseURL: "https://fleet.example.com", STS: &Verifier{}, Tickets: &store.Store{}, SessionSecret: []byte(strings.Repeat("s", 32))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := Principal{Subject: "u", Expires: time.Now().Add(time.Hour).Unix()}
+	p := Principal{ARN: adminARN, Expires: time.Now().Add(time.Hour).Unix()}
 	good, _ := a.seal(a.session, p)
-	expired, _ := a.seal(a.session, Principal{Subject: "u", Expires: time.Now().Add(-time.Second).Unix()})
-	asLogin, _ := a.seal(a.login, p)
+	expired, _ := a.seal(a.session, Principal{ARN: adminARN, Expires: time.Now().Add(-time.Second).Unix()})
+	asCode, _ := a.seal("login-code:x", p)
 	flip := []byte(good)
 	flip[10] ^= 1
-	for name, v := range map[string]string{"good": good, "expired": expired, "login cookie": asLogin, "tampered": string(flip), "junk": "x"} {
+	for name, v := range map[string]string{"good": good, "expired": expired, "code": asCode, "tampered": string(flip), "junk": "x"} {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.AddCookie(&http.Cookie{Name: a.session, Value: v})
 		if _, ok := a.Principal(r); ok != (name == "good") {
@@ -421,6 +456,12 @@ func TestSafeNext(t *testing.T) {
 	}
 }
 
+func noRedirect(c *http.Client) *http.Client {
+	n := *c
+	n.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &n
+}
+
 // clock is a settable test clock.
 type clock struct {
 	mu sync.Mutex
@@ -437,374 +478,6 @@ func (c *clock) Add(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.t = c.t.Add(d)
-}
-
-func noRedirect(c *http.Client) *http.Client {
-	n := *c
-	n.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &n
-}
-
-func TestGroupRefreshWithRefreshToken(t *testing.T) {
-	p := newIdP(t)
-	p.giveRefresh = true
-	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
-	clk := &clock{t: time.Now()}
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", GroupRefresh: 15 * time.Minute, Now: clk.Now})
-	c := client(t)
-	if who, resp := me(t, c, ap.srv.URL+"/"); who == nil || who.Refresh == "" {
-		t.Fatalf("sign-in: %+v %s", who, resp.Status)
-	}
-
-	// Within the interval: no IdP call.
-	clk.Add(10 * time.Minute)
-	if who, _ := me(t, noRedirect(c), ap.srv.URL+"/"); who == nil || p.refreshes != 0 {
-		t.Fatalf("early refresh: %d", p.refreshes)
-	}
-
-	// Added to a group: seen at the next check, without signing in again. Parallel requests use
-	// the rotating refresh token once.
-	p.mu.Lock()
-	p.claims["groups"] = []string{"fleet-eng", "fleet-ops"}
-	p.mu.Unlock()
-	clk.Add(6 * time.Minute)
-	var wg sync.WaitGroup
-	for range 5 {
-		wg.Go(func() {
-			if who, resp := me(t, noRedirect(c), ap.srv.URL+"/"); who == nil || !slices.Equal(who.Groups, []string{"fleet-eng", "fleet-ops"}) {
-				t.Errorf("after the change: %+v %s", who, resp.Status)
-			}
-		})
-	}
-	wg.Wait()
-	if p.refreshes != 1 {
-		t.Errorf("refreshes: %d", p.refreshes)
-	}
-	if ev := ap.audit(); len(ev) != 2 || ev[1].Event != "access-changed" || ev[1].Roles != "group:fleet-eng,fleet-ops" {
-		t.Errorf("audit %+v", ev)
-	}
-
-	// The IdP is down: the session keeps its groups for up to two intervals, then signs in again.
-	p.mu.Lock()
-	p.down = true
-	p.mu.Unlock()
-	clk.Add(16 * time.Minute)
-	if who, _ := me(t, noRedirect(c), ap.srv.URL+"/"); who == nil {
-		t.Fatal("IdP down: session dropped at once")
-	}
-	clk.Add(15 * time.Minute)
-	if who, resp := me(t, noRedirect(c), ap.srv.URL+"/x"); who != nil || resp.StatusCode != http.StatusFound {
-		t.Fatalf("IdP down too long: %+v", who)
-	}
-}
-
-func TestGroupRefreshRemovesAccess(t *testing.T) {
-	p := newIdP(t)
-	p.giveRefresh = true
-	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
-	clk := &clock{t: time.Now()}
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", Now: clk.Now})
-	c := client(t)
-	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil {
-		t.Fatal("sign-in")
-	}
-	p.mu.Lock()
-	p.claims["groups"] = []string{"Everyone"}
-	p.mu.Unlock()
-	clk.Add(16 * time.Minute)
-	if who, resp := me(t, noRedirect(c), ap.srv.URL+"/"); who != nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("removed: %+v %s", who, resp.Status)
-	}
-	if ev := ap.audit(); len(ev) != 2 || ev[1].Event != "denied" || !strings.Contains(ev[1].Detail, "group check") {
-		t.Errorf("audit %+v", ev)
-	}
-	// The session is gone.
-	if _, resp := me(t, noRedirect(c), ap.srv.URL+"/"); resp.StatusCode != http.StatusFound {
-		t.Errorf("after removal: %s", resp.Status)
-	}
-}
-
-func TestGroupRefreshWithoutRefreshToken(t *testing.T) {
-	p := newIdP(t)
-	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
-	clk := &clock{t: time.Now()}
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", Now: clk.Now})
-	c := client(t)
-	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil || who.Refresh != "" {
-		t.Fatal("sign-in")
-	}
-	clk.Add(16 * time.Minute)
-	resp, err := noRedirect(c).Get(ap.srv.URL + "/x?y=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/login?next=%2Fx%3Fy%3D1" {
-		t.Fatalf("got %s %s", resp.Status, resp.Header.Get("Location"))
-	}
-	// Signing in again (silent at the IdP) starts a fresh check.
-	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil || who.Checked != clk.Now().Unix() {
-		t.Fatalf("again: %+v", who)
-	}
-}
-
-func TestSessionDropsTooLargeRefreshToken(t *testing.T) {
-	a, err := New(Config{BaseURL: "http://localhost:8080", DevGroups: []string{"g"}, SessionSecret: []byte(strings.Repeat("s", 32)),
-		Authorize: func(g []string) ([]string, string) { return g, "x" }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &Principal{Subject: "u", Groups: []string{"g"}, Refresh: strings.Repeat("r", 4000)}
-	v, err := a.sealSession(p)
-	if err != nil || len(v) > maxCookie || p.Refresh != "" {
-		t.Fatalf("got %d bytes, %v, refresh %d", len(v), err, len(p.Refresh))
-	}
-	p.Groups = []string{strings.Repeat("g", 4000)}
-	if _, err := a.sealSession(p); err == nil {
-		t.Fatal("too many groups: no error")
-	}
-}
-
-// hints is an in-memory LogoutHints.
-type hints struct {
-	mu      sync.Mutex
-	m       map[string]string
-	expires map[string]time.Time
-	puts    int
-	cleaned int
-}
-
-func newHints() *hints { return &hints{m: map[string]string{}, expires: map[string]time.Time{}} }
-
-func (h *hints) PutLogoutHint(_ context.Context, id, hint string, expires time.Time) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.m[id], h.expires[id] = hint, expires
-	h.puts++
-	return nil
-}
-
-func (h *hints) TakeLogoutHint(_ context.Context, id string, now time.Time) (string, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	v, exp := h.m[id], h.expires[id]
-	delete(h.m, id)
-	if !exp.After(now) {
-		return "", nil
-	}
-	return v, nil
-}
-
-func (h *hints) DeleteLogoutHint(_ context.Context, id string) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	delete(h.m, id)
-	return nil
-}
-
-func (h *hints) DeleteExpiredLogoutHints(_ context.Context, now time.Time) (int64, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.cleaned++
-	var n int64
-	for id, exp := range h.expires {
-		if _, ok := h.m[id]; ok && !exp.After(now) {
-			delete(h.m, id)
-			n++
-		}
-	}
-	return n, nil
-}
-
-func (h *hints) only(t *testing.T) string {
-	t.Helper()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.m) != 1 {
-		t.Fatalf("hints: %d, want 1", len(h.m))
-	}
-	for _, v := range h.m {
-		return v
-	}
-	return ""
-}
-
-func (h *hints) len() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.m)
-}
-
-// logout posts Sign out and returns where it sends the browser.
-func logout(t *testing.T, ap *app, c *http.Client, csrf string) string {
-	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, ap.srv.URL+"/logout", strings.NewReader(url.Values{"csrf": {csrf}}.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", ap.srv.URL)
-	resp, err := noRedirect(c).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("logout: %s", resp.Status)
-	}
-	return resp.Header.Get("Location")
-}
-
-func sessionCookie(ap *app, c *http.Client) string {
-	u, _ := url.Parse(ap.srv.URL)
-	for _, k := range c.Jar.Cookies(u) {
-		if k.Name == "bedrock-fleet" {
-			return k.Value
-		}
-	}
-	return ""
-}
-
-func TestIdPLogout(t *testing.T) {
-	p := newIdP(t)
-	p.endSession = true
-	p.claims = map[string]any{"email": "achen@example.com", "groups": []string{"fleet-eng"}}
-	h := newHints()
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h})
-	c := client(t)
-	who, _ := me(t, c, ap.srv.URL+"/")
-	if who == nil {
-		t.Fatal("sign-in")
-	}
-	sealed := h.only(t)
-	if strings.Count(sealed, ".") != 0 {
-		t.Fatalf("hint stored in the clear: %s", sealed)
-	}
-	if fa := ap.a.FormActions(); !slices.Equal(fa, []string{p.srv.URL}) {
-		t.Fatalf("form actions %v", fa)
-	}
-
-	// The session cookie is the same size as without the option: the ID token is not in it.
-	plain := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet"})
-	c2 := client(t)
-	if who, _ := me(t, c2, plain.srv.URL+"/"); who == nil {
-		t.Fatal("sign-in without the option")
-	}
-	if a, b := len(sessionCookie(ap, c)), len(sessionCookie(plain, c2)); a != b {
-		t.Fatalf("cookie %d bytes with the option, %d without", a, b)
-	}
-	if plain.a.FormActions() != nil {
-		t.Fatal("form actions without the option")
-	}
-	if loc := logout(t, plain, c2, mustMe(t, c2, plain).CSRF); loc != "/signed-out" {
-		t.Fatalf("without the option: %s", loc)
-	}
-
-	loc, err := url.Parse(logout(t, ap, c, who.CSRF))
-	if err != nil || loc.Scheme+"://"+loc.Host+loc.Path != p.srv.URL+"/logout" {
-		t.Fatalf("logout went to %s", loc)
-	}
-	q := loc.Query()
-	if q.Get("realm") != "r" || q.Get("client_id") != "fleet" || q.Get("post_logout_redirect_uri") != ap.srv.URL+"/signed-out" {
-		t.Fatalf("logout query %v", q)
-	}
-	if strings.Count(q.Get("id_token_hint"), ".") != 2 {
-		t.Fatalf("id_token_hint %q", q.Get("id_token_hint"))
-	}
-	if h.len() != 0 {
-		t.Fatal("hint kept after sign-out")
-	}
-	if sessionCookie(ap, c) != "" {
-		t.Fatal("session kept after sign-out")
-	}
-	if ev := ap.audit(); ev[len(ev)-1].Event != "sign-out" {
-		t.Fatalf("audit %+v", ev)
-	}
-}
-
-func mustMe(t *testing.T, c *http.Client, ap *app) *Principal {
-	t.Helper()
-	who, resp := me(t, noRedirect(c), ap.srv.URL+"/")
-	if who == nil {
-		t.Fatalf("not signed in: %s", resp.Status)
-	}
-	return who
-}
-
-func TestIdPLogoutWithoutHintOrEndpoint(t *testing.T) {
-	p := newIdP(t)
-	p.endSession = true
-	p.claims = map[string]any{"groups": []string{"fleet-eng"}}
-	h := newHints()
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h})
-	c := client(t)
-	who, _ := me(t, c, ap.srv.URL+"/")
-	if who == nil {
-		t.Fatal("sign-in")
-	}
-	// The hint is gone (say, the database lost it): the IdP is still asked, without the hint.
-	_ = h.DeleteLogoutHint(context.Background(), hintID(who))
-	loc, _ := url.Parse(logout(t, ap, c, who.CSRF))
-	if loc.Path != "/logout" || loc.Query().Has("id_token_hint") || loc.Query().Get("client_id") != "fleet" {
-		t.Fatalf("without hint: %s", loc)
-	}
-
-	// No end_session_endpoint: the app signs out alone and says so.
-	p.mu.Lock()
-	p.endSession = false
-	p.mu.Unlock()
-	ap2 := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h})
-	c2 := client(t)
-	who2, _ := me(t, c2, ap2.srv.URL+"/")
-	if who2 == nil {
-		t.Fatal("sign-in 2")
-	}
-	if loc := logout(t, ap2, c2, who2.CSRF); loc != "/signed-out?idp=unavailable" {
-		t.Fatalf("no endpoint: %s", loc)
-	}
-	if h.len() != 0 {
-		t.Fatal("hint kept after sign-out without an endpoint")
-	}
-}
-
-func TestIdPLogoutHintFollowsTheSession(t *testing.T) {
-	p := newIdP(t)
-	p.endSession = true
-	p.giveRefresh = true
-	p.claims = map[string]any{"groups": []string{"fleet-eng"}}
-	h := newHints()
-	clk := &clock{t: time.Now()}
-	ap := newApp(t, Config{Issuer: p.srv.URL, ClientID: "fleet", IdPLogout: true, LogoutHints: h, Now: clk.Now})
-	c := client(t)
-	if who, _ := me(t, c, ap.srv.URL+"/"); who == nil {
-		t.Fatal("sign-in")
-	}
-	first := h.only(t)
-
-	// A group check brings a new ID token: it replaces the hint.
-	clk.Add(16 * time.Minute)
-	mustMe(t, c, ap)
-	if h.puts != 2 || h.only(t) == first {
-		t.Fatalf("hint not renewed: %d puts", h.puts)
-	}
-
-	// Access removed: the session and its hint go.
-	p.mu.Lock()
-	p.claims["groups"] = []string{"Everyone"}
-	p.mu.Unlock()
-	clk.Add(16 * time.Minute)
-	if _, resp := me(t, noRedirect(c), ap.srv.URL+"/"); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("after removal: %s", resp.Status)
-	}
-	if h.len() != 0 {
-		t.Fatal("hint kept after the session ended")
-	}
-
-	// Expired sessions' hints are deleted by the cleanup.
-	_ = h.PutLogoutHint(context.Background(), "old", "x", clk.Now().Add(-time.Second))
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	ap.a.Run(ctx)
-	if h.len() != 0 || h.cleaned != 1 {
-		t.Fatalf("cleanup: %d left, %d runs", h.len(), h.cleaned)
-	}
 }
 
 func TestClientIP(t *testing.T) {

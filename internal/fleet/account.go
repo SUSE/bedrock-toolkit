@@ -21,37 +21,41 @@ import (
 // _groups/, only the bucket's account writes there.
 const AccountsPrefix = "_accounts/"
 
-// AccountAdmin maps an account, or single setups in it, to the identity provider groups whose
-// people may see those setups and their users in the web app: the account's or the setup's own
-// admins. Unlike a group it has no access point; the CLI equivalent is bedrock-admin usage in the
-// account itself.
+// AccountAdmin maps an account, or single setups in it, to the IAM roles whose callers may see
+// those setups and their users in the web app: the account's or the setup's own admins. Unlike a
+// group it has no access point and grants no S3 or CLI access; the CLI equivalent is
+// bedrock-admin usage in the account itself.
 type AccountAdmin struct {
 	Schema  int    `json:"schema"`
 	Account string `json:"account"`
 	// Name is shown next to the account ID in the web app, unless the app's account_names has one.
 	Name string `json:"name,omitempty"`
-	// IdPGroups see every setup of the account, including later ones.
-	IdPGroups []string `json:"idp_groups,omitempty"`
-	// Setups are setup ID -> the IdP groups that see only that setup.
+	// Roles see every setup of the account, including later ones: IAM role ARNs in the account,
+	// whose name may hold * (see MatchRole).
+	Roles []string `json:"roles,omitempty"`
+	// Setups are setup ID -> the roles that see only that setup.
 	Setups    map[string]SetupAdmins `json:"setups,omitempty"`
 	UpdatedAt time.Time              `json:"updated_at"`
 }
 
-// SetupAdmins are the IdP groups of one setup's admins.
+// SetupAdmins are the roles of one setup's admins.
 type SetupAdmins struct {
-	IdPGroups []string `json:"idp_groups"`
+	Roles []string `json:"roles"`
 }
 
-// Grants returns what the IdP groups (has reports whether one is the admin's) may see in the
-// account: targets in the member syntax, the account ("111122223333") when an account-wide group
-// matches, else the matching setups ("111122223333/dev"), sorted.
-func (a AccountAdmin) Grants(has func(string) bool) []string {
-	if slices.ContainsFunc(a.IdPGroups, has) {
+// Grants returns what the caller may see in the account: targets in the member syntax, the account
+// ("111122223333") when an account-wide role matches, else the matching setups
+// ("111122223333/dev"), sorted. Only callers of the account itself match.
+func (a AccountAdmin) Grants(c Caller) []string {
+	if c.Account != a.Account {
+		return nil
+	}
+	if MatchAnyRole(a.Roles, c) {
 		return []string{a.Account}
 	}
 	var out []string
 	for id, s := range a.Setups {
-		if slices.ContainsFunc(s.IdPGroups, has) {
+		if MatchAnyRole(s.Roles, c) {
 			out = append(out, a.Account+"/"+id)
 		}
 	}
@@ -59,11 +63,11 @@ func (a AccountAdmin) Grants(has func(string) bool) []string {
 	return out
 }
 
-// AllIdPGroups are the account-wide and per-setup IdP groups, each once, sorted.
-func (a AccountAdmin) AllIdPGroups() []string {
-	out := slices.Clone(a.IdPGroups)
+// AllRoles are the account-wide and per-setup roles, each once, sorted.
+func (a AccountAdmin) AllRoles() []string {
+	out := slices.Clone(a.Roles)
 	for _, s := range a.Setups {
-		out = append(out, s.IdPGroups...)
+		out = append(out, s.Roles...)
 	}
 	return sortedUnique(out)
 }
@@ -102,30 +106,42 @@ func (a AccountAdmin) Check() error {
 	if err := CheckAccountName(a.Name); err != nil {
 		return err
 	}
-	if len(a.AllIdPGroups()) == 0 {
-		return fmt.Errorf("account %s: no IdP groups", a.Account)
+	if len(a.AllRoles()) == 0 {
+		return fmt.Errorf("account %s: no roles", a.Account)
 	}
 	for _, id := range a.SetupIDs() {
 		if _, _, err := ParseMember(a.Account + "/" + id); err != nil {
 			return fmt.Errorf("account %s: setup %q: use 1-20 lowercase letters and digits", a.Account, id)
 		}
-		if len(a.Setups[id].IdPGroups) == 0 {
-			return fmt.Errorf("account %s: setup %s has no IdP groups", a.Account, id)
+		if len(a.Setups[id].Roles) == 0 {
+			return fmt.Errorf("account %s: setup %s has no roles", a.Account, id)
 		}
 	}
-	for _, g := range a.AllIdPGroups() {
-		if err := CheckIdPGroup(g); err != nil {
+	for _, r := range a.AllRoles() {
+		if err := CheckAccountRole(a.Account, r); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Normalize sorts and dedupes the IdP groups and drops setups without any.
+// CheckAccountRole checks a role of an account's admins: a valid role mapping (CheckRole) in that
+// account, as an account's admins sign in with the account's own roles.
+func CheckAccountRole(account, r string) error {
+	if err := CheckRole(r); err != nil {
+		return err
+	}
+	if got := RoleAccount(r); got != account {
+		return fmt.Errorf("role %q is in account %s, not %s: an account's admins use the account's own roles", r, got, account)
+	}
+	return nil
+}
+
+// Normalize sorts and dedupes the roles and drops setups without any.
 func (a *AccountAdmin) Normalize() {
-	a.IdPGroups = sortedUnique(a.IdPGroups)
+	a.Roles = sortedUnique(a.Roles)
 	for id, s := range a.Setups {
-		if s.IdPGroups = sortedUnique(s.IdPGroups); len(s.IdPGroups) == 0 {
+		if s.Roles = sortedUnique(s.Roles); len(s.Roles) == 0 {
 			delete(a.Setups, id)
 		} else {
 			a.Setups[id] = s
