@@ -1,5 +1,5 @@
 {{define "me.html"}}{{template "head" .}}{{$m := .MyUsage}}
-<div class="titlebar"><div><h1>My usage</h1><div class="sub">{{long $m.Month}} · setup <b>{{$m.Self.ID}}</b> in {{$m.Account}}{{with $m.Region}} ({{.}}){{end}}{{if $m.AsOf}} · data as of {{$m.AsOf}} (billing lags up to a day){{end}}</div></div></div>
+<div class="titlebar"><div><h1>My usage</h1><div class="sub">{{long $m.Month}} · setup <b>{{$m.Self.ID}}</b> in {{$m.Account}}{{with $m.Region}} ({{.}}){{end}}{{if $m.AsOf}} · data as of {{stamp $m.AsOf}} (billing lags up to a day){{end}}</div></div></div>
 {{template "notices" .}}
 <div class="grid k4" id="me-kpis">
 <div class="card kpi"><div class="lbl">Spend to date</div><div class="val">${{money $m.SpendUSD}}</div>
@@ -11,9 +11,9 @@
 </div>
 <div class="grid c2 even">
 <div class="card" id="me-months"><div class="chead"><div><h3>Last {{len $m.Months}} months</h3><div class="hint">Your tracked spend, newest first</div></div></div>
-{{range $m.Months}}{{template "hb" (dict "Row" . "Class" "" "Right" "none")}}{{else}}<p class="empty">No monthly usage yet.</p>{{end}}</div>
+{{range $m.Months}}{{template "hb" (dict "Row" . "Class" "" "Right" "none" "Cents" true)}}{{else}}<p class="empty">No monthly usage yet.</p>{{end}}</div>
 <div class="card" id="me-models"><div class="chead"><div><h3>Models this month</h3><div class="hint">Your spend per model, and its share</div></div></div>
-{{range $i, $r := $m.Models}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" "share")}}{{else}}<p class="empty">No model usage this month yet.</p>{{end}}</div>
+{{range $i, $r := $m.Models}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" "share" "Cents" true)}}{{else}}<p class="empty">No model usage this month yet.</p>{{end}}</div>
 </div>
 {{if $m.Days}}<div class="card" id="me-days"><div class="chead"><div><h3>This month by day</h3><div class="hint">Newest first{{if $m.AsOf}} · days after the data's date may be incomplete{{end}}</div></div></div>
 <div class="scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Day</th><th class="sortable num">Spend</th></tr></thead><tbody>

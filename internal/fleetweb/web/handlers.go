@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/auth"
@@ -161,9 +162,15 @@ func (s *Server) funcs() template.FuncMap {
 		"asset":   s.asset,
 		"dollars": dollars,
 		"money":   money2,
-		"short":   shortMonth,
-		"long":    longMonth,
-		"change":  change,
+		"stamp": func(v string) string {
+			if t, err := time.Parse(time.RFC3339, v); err == nil {
+				return t.UTC().Format("2 Jan 15:04 UTC")
+			}
+			return v
+		},
+		"short":  shortMonth,
+		"long":   longMonth,
+		"change": change,
 		"deref": func(p *float64) float64 {
 			if p == nil {
 				return 0

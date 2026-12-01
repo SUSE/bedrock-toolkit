@@ -780,7 +780,7 @@ func TestMyUsage(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("/me: %d\n%s", code, body)
 	}
-	for _, want := range []string{"<h1>My usage</h1>", "$12.50", "claude-sonnet-4", `href="/me"`, ">Bedrock user<"} {
+	for _, want := range []string{"<h1>My usage</h1>", `<span class="n">$12.50</span>`, "claude-sonnet-4", `href="/me"`, ">Bedrock user<", " UTC (billing lags"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/me: no %q", want)
 		}
