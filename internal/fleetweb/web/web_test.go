@@ -531,6 +531,9 @@ func TestSetupsHideRemoved(t *testing.T) {
 		!strings.Contains(page, "2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups") {
 		t.Fatalf("hidden:\n%s", body)
 	}
+	if s, r := strings.Index(body, ">Status<"), strings.Index(body, ">Region<"); s < 0 || s > r {
+		t.Errorf("Status is not the second column:\n%s", body)
+	}
 	if n := len(snap.Reports) - 2; !strings.Contains(page, fmt.Sprintf(`<span class="count">%d</span>`, n)) {
 		t.Errorf("nav count is not %d", n)
 	}

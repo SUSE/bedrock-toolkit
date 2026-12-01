@@ -394,7 +394,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 	}
 	res := result{Title: "Fleet report, " + now.UTC().Format("January 2, 2006"),
 		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "FORECAST (USD)", "VS " + compare, "MONTH", "REPORTED", "STATUS"}}
-	t := table{Header: []string{"Setup", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Forecast", "vs " + shortMonth(compare), "Reported", "Status"}}
+	t := table{Header: []string{"Setup", "Status", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Forecast", "vs " + shortMonth(compare), "Reported"}}
 	for _, r := range reports {
 		k := fleet.Key(r.Account, r.ID)
 		st := stats[k]
@@ -413,9 +413,9 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		stat := setupStatus(r, now)
 		products := strings.Join(fleet.ProductNames(r), ", ")
 		t.Rows = append(t.Rows, []cell{{Key: true, Text: r.ID, Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
-			key(r.Region), key(r.Version), txt(products), num(r.Users.Onboarded),
+			{Text: stat.Text, Badge: stat.Class}, key(r.Region), key(r.Version), txt(products), num(r.Users.Onboarded),
 			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), {Text: forecast, Numeric: true}, vs,
-			reported(now, r.ReportedAt), {Text: stat.Text, Badge: stat.Class}})
+			reported(now, r.ReportedAt)})
 		row := []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
 			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), csvForecast, csvVs, r.Month,
 			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status}
