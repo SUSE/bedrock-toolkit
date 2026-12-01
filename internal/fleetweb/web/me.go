@@ -69,7 +69,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	case m.Pending:
 		pg.Info = fmt.Sprintf("Your usage for %s isn't billed yet: AWS bills each day about a day later, so it shows from the 2nd. Last month's is below.", longMonth(m.Month))
 	case !m.Tracked:
-		pg.Info = "Your setup doesn't send each person's usage to the fleet (include_emails is off), so only your budget's spend is shown."
+		pg.Info = "Your setup sends the fleet counts only, not each person's usage, so only your budget's spend is shown. Your setup's admin decides what it sends."
 	}
 	pg.MyUsage = mp
 	s.render(w, http.StatusOK, "me.html", pg)

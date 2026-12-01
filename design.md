@@ -142,7 +142,7 @@ web_search:                     # optional: Step 1.8
 report:                         # optional: central reporting, see section 8
   bucket: bedrock-reports-999999999999
   region: us-east-1             # the bucket's region
-  include_emails: true          # the default; false sends counts only
+  # include_emails: false       # opt out: counts only (default: each user's email)
 
 users:
   - email: achen@example.com
@@ -1070,7 +1070,8 @@ sets.
   credentials can't run `bedrock-admin` anyway. This is a guardrail against the wrong profile. IAM
   is the control: personal roles and users' IAM users have no admin rights.
 - Central reports leave the account only when `report:` is set and go only to that bucket. They hold
-  the users' emails unless `include_emails: false`. Who may read them: the bucket's account, the
+  the users' emails unless `include_emails: false`, the setup owner's opt-out; `apply` and `report`
+  say which they sent and how to opt out. Who may read them: the bucket's account, the
   setup's own account (its prefix only, as its IAM allows), and the readers of the groups the setup
   is in (through the group's access point, read-only). Group readers need no access to the setups'
   accounts and get none; a group's access point is created and changed only by the bucket's account.

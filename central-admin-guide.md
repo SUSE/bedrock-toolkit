@@ -242,9 +242,11 @@ SPEND is the user's budget's this month; FORECAST the end of the month at the pa
 `apply` shows `-` until the next daily run). It is where the models were called, as billed: with
 cross-region inference that is the region the user called, not where the model ran.
 
-Setups that send counts only are listed after the table, grouped by why, with what to do: in most
-cases set `include_emails: true` under `report:` in the setup's `bedrock.yaml` and run
-`bedrock-admin apply` (versions before 1.1.0 need an upgrade first). The web app shows one notice
+Setups that send counts only are listed after the table, grouped by why, with what to do: a setup
+on `bedrock-admin` 1.6.0 or earlier lists users only with `include_emails: true`, so its admin
+upgrades `bedrock-admin` and runs `bedrock-admin apply` (later releases list users by default); a
+setup whose `bedrock.yaml` sets `include_emails: false` opted out, and only its admin can change
+that. The web app shows one notice
 per reason, with the setups behind a disclosure. `--json` prints the same as `users` (and
 `not_listed`); `--json` without `--by` has every report's `people`, for scripts. `--by user` can't
 be used with `--format`: csv and `markdown` never list users or emails, as they are for sharing.

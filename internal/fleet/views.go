@@ -261,13 +261,17 @@ func ListUsers(reports []Report, product string, names map[string]string) UserLi
 	return out
 }
 
-// NoPeopleWhy is why a report with users lists none, and what to do. Released versions send
-// include_emails only when it's true, so a missing one means off, or a version before EmailsSince.
+// NoPeopleWhy is why a report with users lists none, and what to do. Versions after
+// EmailsOptInUntil always send include_emails, so false is an opt-out; up to it, they send it only
+// when it's true, so a missing one means the opt-in default, or a version before EmailsSince.
 func NoPeopleWhy(r Report) string {
-	if VersionBefore(r.Version, EmailsSince) {
-		return fmt.Sprintf("bedrock-admin %s can't list users. To list them, upgrade to %s or later, set include_emails: true under report: in bedrock.yaml and run bedrock-admin apply", r.Version, EmailsSince)
+	switch {
+	case r.IncludeEmails != nil && !*r.IncludeEmails:
+		return "Their admins opted out with include_emails: false under report: in bedrock.yaml. To list them, an admin removes that line and runs bedrock-admin apply"
+	case VersionBefore(r.Version, EmailsSince):
+		return fmt.Sprintf("bedrock-admin %s can't list users. To list them, upgrade bedrock-admin and run bedrock-admin apply: releases after %s list users by default", r.Version, EmailsOptInUntil)
 	}
-	return "include_emails is off. To list them, set include_emails: true under report: in bedrock.yaml and run bedrock-admin apply"
+	return fmt.Sprintf("bedrock-admin %s and earlier list users only with include_emails: true. To list them, upgrade bedrock-admin and run bedrock-admin apply: later releases list users by default (or set include_emails: true under report: and apply)", EmailsOptInUntil)
 }
 
 // Summary is one line on the setups: "18 setups (215 onboarded users) send counts only, so their

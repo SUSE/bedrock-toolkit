@@ -535,8 +535,9 @@ tables, marked **info** (for example how many removed setups are hidden), **warn
 daily usage, users a report doesn't list, objects the app can't read) or **error** (a bad filter).
 A notice is shown only when it applies, and there's one per cause rather than one per setup: it
 gives the count and what to do, with the setups under **Which setups** to expand. Setups that send
-user counts only (`report.include_emails` off, the default up to bedrock-admin 1.6.0) are one
-such notice on **Users**; setups without the day's usage file or whose cost export stopped
+user counts only are one notice per cause on **Users**: a setup on bedrock-admin 1.6.0 or earlier
+without `include_emails: true` (later releases list users by default, so its admin upgrades and
+runs `apply`), or one that opted out with `include_emails: false`; setups without the day's usage file or whose cost export stopped
 updating are others on the usage pages, the dashboard and the setup's own page. An export counts
 as stopped when it is more than 2 days behind the newest one in view or, for a setup on its own,
 behind its own latest report. Such a setup has no forecast, and its days after the export stopped

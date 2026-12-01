@@ -140,7 +140,7 @@ func TestWriteFleetByUser(t *testing.T) {
 		"222222222222  b   achen@example.com  longhorn  iam-user  no      yes     -                    0.00         -            -\n" +
 		"222222222222  b   zoe@example.com    rancher   sso       yes     no      -                    0.00         -            -\n" +
 		"\n3 users.\n" + userNotes +
-		"1 setup (3 onboarded users) sends counts only, so its users aren't listed. include_emails is off. To list them, set include_emails: true under report: in bedrock.yaml and run bedrock-admin apply.\n" +
+		"1 setup (3 onboarded users) sends counts only, so its users aren't listed. Their admins opted out with include_emails: false under report: in bedrock.yaml. To list them, an admin removes that line and runs bedrock-admin apply.\n" +
 		"  333333333333/c (3 onboarded)\n"
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)

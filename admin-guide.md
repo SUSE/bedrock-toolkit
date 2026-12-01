@@ -1338,7 +1338,9 @@ region, `bedrock-admin` version, `product:`, default limit and pause and alert p
 search on or off, counts of onboarded, set up and paused users, and this month's total spend from
 the users' budgets, with the counts and spend also split by each user's product. It also lists each
 onboarded user (email, kind, product, set up, paused), so your users' emails leave the account for the
-central bucket; set `include_emails: false` and apply to send counts only. Before this default, an
+central bucket; set `include_emails: false` and apply to send counts only. `apply` and `report`
+say which they sent: `Sent the central report to s3://… (with each user's email; set
+include_emails: false under report: to send counts only).` Before this default, an
 unset `include_emails` meant counts only: after upgrading `bedrock-admin`, `plan` shows `update the
 central report settings: now with users' emails`, and `apply` turns it on unless the file says
 `include_emails: false`. Your setup can write only its

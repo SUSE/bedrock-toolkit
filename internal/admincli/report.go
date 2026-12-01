@@ -33,11 +33,17 @@ func (a *App) sendReport(ctx context.Context, cfg *config.Config, c *awsx.Client
 		_, _ = fmt.Fprintf(a.Err, "warning: central report not sent: %v\n", shortAWSError(err.Error()))
 		return
 	}
-	what := "counts only"
-	if cfg.Report.Emails() {
-		what = "with emails"
+	a.Info("%s\n", reportSent(cfg.Report, fleet.Key(c.Account, cfg.ID)))
+}
+
+// reportSent is the line after a report is sent: where to, and whether it has the users' emails,
+// which leave the account, with how to opt out.
+func reportSent(r config.Report, key string) string {
+	what := "counts only, as include_emails is false"
+	if r.Emails() {
+		what = "with each user's email; set include_emails: false under report: to send counts only"
 	}
-	a.Info("Sent the central report to s3://%s/%s (%s).\n", cfg.Report.Bucket, fleet.Key(c.Account, cfg.ID), what)
+	return fmt.Sprintf("Sent the central report to s3://%s/%s (%s).", r.Bucket, key, what)
 }
 
 // applied reports whether apply changed or checked everything without a failure (pending items such

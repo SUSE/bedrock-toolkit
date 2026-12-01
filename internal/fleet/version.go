@@ -9,6 +9,9 @@ import (
 const (
 	// EmailsSince is the first version with report.include_emails, which lists each user.
 	EmailsSince = "1.1.0"
+	// EmailsOptInUntil is the last version where include_emails is off unless set to true; later
+	// versions list users unless it's false.
+	EmailsOptInUntil = "1.6.0"
 	// UsageSince is the first version that sends daily usage files.
 	UsageSince = "1.2.0"
 )
