@@ -233,6 +233,20 @@ func TestSignedOutRedirects(t *testing.T) {
 	}
 }
 
+func TestUnknownPathAndBadMonth(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	if code, body, _ := a.get(t, "/nope", c); code != 404 || !strings.Contains(body, "<h1>Not Found</h1>") || !strings.Contains(body, `href="/"`) {
+		t.Errorf("page: %d %s", code, body)
+	}
+	if code, body, h := a.get(t, "/api/nope", c); code != 404 || h.Get("Content-Type") != "application/json" || !strings.Contains(body, `"error"`) {
+		t.Errorf("api: %d %s", code, body)
+	}
+	if code, body, _ := a.get(t, "/setups?month=1999-01", c); code != 400 || !strings.Contains(body, "<h1>Setups</h1>") {
+		t.Errorf("bad month: %d %s", code, body)
+	}
+}
+
 func TestGlobalAdminSeesEverything(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")

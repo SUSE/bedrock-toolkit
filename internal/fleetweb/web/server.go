@@ -112,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /spend", s.report)
 	mux.HandleFunc("GET /days", spendRedirect("day"))
 	mux.HandleFunc("GET /months", spendRedirect("month"))
+	mux.HandleFunc("GET /", s.notFound)
 	return headers(mux)
 }
 
@@ -349,6 +350,9 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pg.Error = err.Error()
+		if pg.Result.Title == "" {
+			pg.Result.Title = pg.Title
+		}
 		s.render(w, http.StatusBadRequest, "report.html", pg)
 		return
 	}
@@ -361,6 +365,11 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, http.StatusOK, "report.html", pg)
+}
+
+// notFound is the page, or for the API the JSON, of an unknown path.
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	s.fail(w, strings.HasPrefix(r.URL.Path, "/api/"), http.StatusNotFound, "There's no page at this address. It may have moved, or the link may be mistyped.")
 }
 
 // spendRedirect sends /days and /months to Spend over time, with the same query.
