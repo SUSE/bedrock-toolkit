@@ -528,7 +528,10 @@ func byUser(reports []fleet.Report, q query) result {
 		res.CSVRows = append(res.CSVRows, row)
 	}
 	t.Empty = "No users."
-	if len(q.Status) > 0 {
+	switch {
+	case len(out.Users) == 0 && len(out.CountsOnly) > 0:
+		t.Empty = "No users listed: the setups here send counts only (see above)."
+	case len(q.Status) > 0:
 		t.Empty = "No users with this status."
 	}
 	res.Help = map[string]string{
@@ -553,6 +556,7 @@ func checkProduct(product string, known []string, when string) error {
 }
 
 func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, now time.Time) (result, error) {
+	var unsplitEmpty string
 	if err := checkProduct(q.Product, fleet.UsageProducts(us), q.Month); err != nil {
 		return result{}, err
 	}
@@ -626,7 +630,10 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		if q.By == "region" {
 			res.Help[name] = "The region users call Bedrock from, as AWS bills it: with cross-region inference that's the region called, not where the model runs."
 		}
-		if n := unsplitNote(us, q.Product, q.By); n != nil {
+		if onlyUnknown(rows, q.By) {
+			// One "(unknown)" row isn't a breakdown: the table says why it's empty instead.
+			res.Tables[0].Rows, res.CSVRows, unsplitEmpty = nil, nil, unsplitAll(q.By)
+		} else if n := unsplitNote(us, q.Product, q.By); n != nil {
 			res.Notices = append(res.Notices, *n)
 		}
 	default:
@@ -649,6 +656,9 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		}
 	}
 	empty := "No usage in " + start.Format("January 2006") + "."
+	if q.CallRegion != "" && onlyUnknown(fleet.UsageByRegion(us, q.Product), "region") {
+		empty = fmt.Sprintf("No usage called from %s: %s", q.CallRegion, lowerFirst(unsplitAll("region")))
+	}
 	if len(us) == 0 || !billed(us, reports) {
 		empty = "No usage in " + start.Format("January 2006") + " yet."
 		if q.Month == now.UTC().Format("2006-01") {
@@ -658,10 +668,23 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		res.Notices = append(res.Notices, usageNotices(reports, us, q.Month, now, q.names)...)
 	}
 	for i := range res.Tables {
-		res.Tables[i].Empty = empty
+		res.Tables[i].Empty = cmp.Or(unsplitEmpty, empty)
 	}
 	return res, nil
 }
+
+// onlyUnknown is whether a breakdown by model or region has rows, all of them not split.
+func onlyUnknown(rows []fleet.SliceUsage, by string) bool {
+	unknown := map[string]string{"model": fleet.UnknownModel, "region": usage.UnknownRegion}[by]
+	return len(rows) > 0 && !slices.ContainsFunc(rows, func(x fleet.SliceUsage) bool { return x.Key != unknown })
+}
+
+// unsplitAll says that no setup splits its spend by model or region (by), and why.
+func unsplitAll(by string) string {
+	return fmt.Sprintf("No setup splits its spend by %s. %s", map[string]string{"model": "model", "region": "region called from"}[by], unsplitWhy)
+}
+
+func lowerFirst(s string) string { return strings.ToLower(s[:1]) + s[1:] }
 
 func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage, q query, now time.Time) (result, error) {
 	months := fleet.LastMonths(q.Month, q.Months)

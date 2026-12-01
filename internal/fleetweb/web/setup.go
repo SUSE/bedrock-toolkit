@@ -183,7 +183,7 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		p.Notices = append(p.Notices, info(fmt.Sprintf("%d users with no calls this month%s have no region yet: Where users call from leaves them out.", p.NoRegion, apply)))
 	}
 	if p.Detail.NotListed != "" {
-		p.Notices = append(p.Notices, warn(p.Detail.NotListed))
+		p.Notices = append(p.Notices, warn("Its users aren't listed: "+p.Detail.NotListed+"."))
 	}
 	return p
 }

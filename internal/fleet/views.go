@@ -265,17 +265,17 @@ func ListUsers(reports []Report, product string, names map[string]string) UserLi
 // include_emails only when it's true, so a missing one means off, or a version before EmailsSince.
 func NoPeopleWhy(r Report) string {
 	if VersionBefore(r.Version, EmailsSince) {
-		return fmt.Sprintf("bedrock-admin %s can't list users: upgrade to %s or later, set include_emails: true under report: in bedrock.yaml and apply", r.Version, EmailsSince)
+		return fmt.Sprintf("bedrock-admin %s can't list users. To list them, upgrade to %s or later, set include_emails: true under report: in bedrock.yaml and run bedrock-admin apply", r.Version, EmailsSince)
 	}
-	return "include_emails is off: set include_emails: true under report: in its bedrock.yaml and run bedrock-admin apply"
+	return "include_emails is off. To list them, set include_emails: true under report: in bedrock.yaml and run bedrock-admin apply"
 }
 
 // Summary is one line on the setups: "18 setups (215 onboarded users) send counts only, so their
-// users aren't listed: <why>".
+// users aren't listed. <why>".
 func (c CountsOnly) Summary() string {
 	n, them := fmt.Sprintf("%d setups (%d onboarded users) send", len(c.Setups), c.Onboarded), "their"
 	if len(c.Setups) == 1 {
 		n, them = fmt.Sprintf("1 setup (%d onboarded users) sends", c.Onboarded), "its"
 	}
-	return fmt.Sprintf("%s counts only, so %s users aren't listed: %s", n, them, c.Why)
+	return fmt.Sprintf("%s counts only, so %s users aren't listed. %s", n, them, c.Why)
 }

@@ -8,7 +8,7 @@ import (
 func TestNoPeopleWhy(t *testing.T) {
 	for v, want := range map[string]string{
 		"1.0.3": "upgrade to 1.1.0 or later",
-		"1.6.0": "include_emails is off: set include_emails: true",
+		"1.6.0": "include_emails is off. To list them, set include_emails: true",
 		"dev":   "include_emails is off",
 	} {
 		if got := NoPeopleWhy(Report{Version: v}); !strings.Contains(got, want) || (v != "1.0.3" && strings.Contains(got, "upgrade")) {

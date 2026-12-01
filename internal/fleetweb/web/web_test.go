@@ -1133,6 +1133,29 @@ func TestDashboardSaysWhenNothingIsSplit(t *testing.T) {
 		strings.Contains(page, `data-metric`) || strings.Contains(page, "so their spend is under "+fleet.UnknownModel) {
 		t.Errorf("one (unknown) model is ranked as if it were real, with its toggles or a notice repeating the card")
 	}
+	for path, want := range map[string]string{"/models": "No setup splits its spend by model. " + why,
+		"/regions":                        "No setup splits its spend by region called from. " + why,
+		"/products?call_region=us-west-2": "No usage called from us-west-2: no setup splits its spend by region called from. " + why} {
+		code, page, _ := a.get(t, path, c)
+		if code != http.StatusOK || !strings.Contains(page, want) || strings.Contains(page, "<td>"+fleet.UnknownModel) ||
+			strings.Contains(page, "<td>"+usage.UnknownRegion) || strings.Contains(page, "so their spend is under") {
+			t.Errorf("%s: %d, want %q and no lone unknown row or notice repeating it", path, code, want)
+		}
+	}
+}
+
+func TestUsersSaysWhenEverySetupSendsCountsOnly(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	snap := snapshot()
+	for i := range snap.Reports {
+		snap.Reports[i].People = nil
+	}
+	a.data.snap = snap
+	_, page, _ := a.get(t, "/users?status=paused", c)
+	if !strings.Contains(page, "No users listed: the setups here send counts only (see above).") || strings.Contains(page, "No users with this status") {
+		t.Errorf("an empty Users page blames the filter rather than the counts-only setups")
+	}
 }
 
 func TestDashboardWithoutGroupsSaysHowToMakeOne(t *testing.T) {
@@ -1142,7 +1165,7 @@ func TestDashboardWithoutGroupsSaysHowToMakeOne(t *testing.T) {
 	snap.Groups = nil
 	a.data.snap = snap
 	_, page, _ := a.get(t, "/", c)
-	if strings.Contains(page, "(no group)") || !strings.Contains(page, "No groups yet: <code>bedrock-fleet group add</code>") {
+	if strings.Contains(page, "(no group)") || !strings.Contains(page, "No groups yet: <code>bedrock-fleet group add</code> makes one.") {
 		t.Errorf("a fleet without groups shows (no group) rather than how to make one")
 	}
 }
