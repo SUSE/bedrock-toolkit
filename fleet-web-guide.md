@@ -424,7 +424,7 @@ nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV an
 sidebar has **My usage** and **Your profile**, and the account area at its foot as for admins.
 
 My usage has the admin pages' **Month** picker, from their first month with usage to the current
-one, with the same `?month=` carry-over, **Back to current month**, invalid-month note and, on the
+one, with the same `?month=` carry-over, **↺ Current** (back to current month) button, invalid-month note and, on the
 1st, the previous month with a link to the current one. A past month's cards show its spend
 against the month before, its days with usage, and the limit and status **now**, labelled so:
 the app keeps only each setup's latest report, so it doesn't know a past month's limit or status,
@@ -626,8 +626,9 @@ The month you pick follows you: it stays in the URL (`?month=2026-10`), and ever
 page carries it, from the sidebar, the cards, the tables, the search and **Needs attention**, so
 Products, Spend over time and a setup's page open on the same month. Pages without a month (Setups,
 Users, Groups, Access, Sign-ins) pass it on to the next one. Only the month carries; compare
-months, Day or Month and the other filters stay with their page. Next to the Month list, **Back to
-current month** drops it. Nothing is stored: a new visit, or a link without `month`, shows the
+months, Day or Month and the other filters stay with their page. When you're on another month, a
+**↺ Current** button joined to the Month list (named "Back to current month" for screen readers)
+drops it. Nothing is stored: a new visit, or a link without `month`, shows the
 current month (or the month before on the 1st, as above). A month the app can't show (not
 `YYYY-MM`, in the future, or older than it keeps) is dropped with a note, not refused.
 The pages have no download button; `fleet report --format csv` is the main export. For scripts,

@@ -1324,7 +1324,7 @@ func TestMonthCarries(t *testing.T) {
 	c := signIn(t, "idp-admins")
 	_, body, _ := a.get(t, "/?month=2026-04", c)
 	for _, want := range []string{`href="/products?month=2026-04"`, `href="/setups?month=2026-04"`, `href="/users?month=2026-04"`,
-		`href="/setups/111122223333/a1?month=2026-04"`, `<a class="backcur" data-month="reset" href="/">Back to current month</a>`, `<meta name="fleet-month" content="2026-04">`} {
+		`href="/setups/111122223333/a1?month=2026-04"`, `<a class="btn ghost backcur" data-month="reset" href="/" aria-label="Back to current month" title="Back to current month">`, `<meta name="fleet-month" content="2026-04">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard: no %s", want)
 		}
@@ -1337,7 +1337,7 @@ func TestMonthCarries(t *testing.T) {
 		t.Errorf("setups: the month isn't passed on")
 	}
 	_, body, _ = a.get(t, "/products?month=2026-04", c)
-	if !strings.Contains(body, `<option value="2026-04" selected>`) || strings.Contains(body, `<input type="hidden" name="month"`) || !strings.Contains(body, `href="/products">Back to current month`) {
+	if !strings.Contains(body, `<option value="2026-04" selected>`) || strings.Contains(body, `<input type="hidden" name="month"`) || !strings.Contains(body, `class="btn ghost backcur" data-month="reset" href="/products"`) {
 		t.Errorf("products: not April")
 	}
 	_, body, _ = a.get(t, "/setups/111122223333/a1?month=2026-04", c)
@@ -1443,7 +1443,7 @@ func TestChartsMatchAcrossDashboards(t *testing.T) {
 }
 
 var (
-	pickerRE = regexp.MustCompile(`(?s)<form class="filters" method="get" action="[^"]*" data-autosubmit>\s*<label>Month<select name="month">.*?</select></label>(<a class="backcur" data-month="reset" href="[^"]*">Back to current month</a>)?`)
+	pickerRE = regexp.MustCompile(`(?s)<form class="filters" method="get" action="[^"]*" data-autosubmit>\s*<div class="field monthpick"><label for="f-month">Month</label><div class="joined"><select id="f-month" name="month">.*?</select>(<a class="btn ghost backcur" data-month="reset" href="[^"]*" aria-label="Back to current month" title="Back to current month">)?`)
 	optionRE = regexp.MustCompile(`<option value="[^"]*"( selected)?>[^<]*</option>`)
 )
 

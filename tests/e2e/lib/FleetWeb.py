@@ -693,7 +693,7 @@ class FleetWeb:
         bottom edge as the others in its row, within 1px. Returns the number of controls checked."""
         boxes = self.page.evaluate("""() => [...document.querySelectorAll('form.filters > *')]
           .filter(e => e.checkVisibility())
-          .map(e => { const c = e.matches('label:not(.check)') ? e.querySelector('input,select') : e;
+          .map(e => { const c = e.matches('label:not(.check), .field') ? e.querySelector('input,select') : e;
                       const r = c.getBoundingClientRect();
                       return {name: (e.textContent || c.name || '').trim().split('\\n')[0].slice(0, 20),
                               top: r.top, bottom: r.bottom, height: r.height}; })""")

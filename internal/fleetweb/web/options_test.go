@@ -80,7 +80,7 @@ func TestUsersPickTheOnlyAccount(t *testing.T) {
 		t.Errorf("several accounts: pick one:\n%s", body)
 	}
 	if _, body, _ := a.get(t, "/products", signIn(t, "idp-admins")); !strings.Contains(body, `<option value="">All</option>`) ||
-		!strings.Contains(body, `<select name="month">`) {
+		!strings.Contains(body, `<select id="f-month" name="month">`) {
 		t.Errorf("products page pickers:\n%s", body)
 	}
 }

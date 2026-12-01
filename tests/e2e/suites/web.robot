@@ -132,6 +132,8 @@ The Picked Month Follows To Every Page
     Click And Wait For Navigation    table#t0 tbody a[href^="/setups/"] >> nth=0
     ${shown}=    Run JavaScript    document.querySelector('select[name="month"]').value
     Should Be Equal    ${shown}    ${older}    a setup's page
+    ${joined}=    Run JavaScript    (() => { const s = document.querySelector('select[name="month"]').getBoundingClientRect(), b = document.querySelector('a.backcur').getBoundingClientRect(); return Math.abs(s.height - b.height) <= 1 && Math.abs(s.top - b.top) <= 1 && Math.abs(s.right - 1 - b.left) <= 1 })()
+    Should Be True    ${joined}    Back to current month is joined to the Month select, at its height
     Click And Wait For Navigation    a.backcur
     ${path}=    Current Path
     Should Not Contain    ${path}    month=
