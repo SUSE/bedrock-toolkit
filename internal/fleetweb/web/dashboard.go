@@ -277,13 +277,23 @@ type setupRow struct {
 	Href   string `json:"-"`
 }
 
+// stoppedCauses is each stopped setup's cause, keyed like Usage.
+func stoppedCauses(st []fleet.Stopped) map[string]string {
+	out := map[string]string{}
+	for _, x := range st {
+		out[fleet.Key(x.Account, x.ID)] = x.Cause
+	}
+	return out
+}
+
 // status is a setup's or user's status, as a badge.
 type status struct {
 	Text  string `json:"text"`
 	Class string `json:"class"`
 }
 
-func setupStatus(r fleet.Report, now time.Time) status {
+// setupStatus is r's badge; stopped is the cause when its daily usage stopped (fleet.Stopped).
+func setupStatus(r fleet.Report, now time.Time, stopped string) status {
 	switch {
 	case r.Status == fleet.StatusMoved && r.MovedTo != "":
 		return status{"moved to " + r.MovedTo, "muted"}
@@ -291,6 +301,10 @@ func setupStatus(r fleet.Report, now time.Time) status {
 		return status{r.Status, "muted"}
 	case fleet.Stale(r, now):
 		return status{fmt.Sprintf("stale %dh", int(now.Sub(r.ReportedAt).Hours())), "bad"}
+	case stopped == fleet.StoppedRun:
+		return status{"daily run stopped", "bad"}
+	case stopped == fleet.StoppedExport:
+		return status{"export stopped", "bad"}
 	case r.Users.Paused > 0:
 		return status{fmt.Sprintf("%d paused", r.Users.Paused), "warn"}
 	case r.Users.NearLimit > 0:
@@ -592,9 +606,10 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	ingroup := map[string]bool{}
 	byGroup := map[string]*[2]float64{}
 	var noGroup [2]float64
+	stopped := stoppedCauses(fleet.StoppedUsage(reports, cur, v.Own(), q.Month, now))
 	for _, r := range reports {
 		k := fleet.Key(r.Account, r.ID)
-		row := setupRow{Report: r, Groups: groupsOf(groups, r.Account, r.ID), Status: setupStatus(r, now),
+		row := setupRow{Report: r, Groups: groupsOf(groups, r.Account, r.ID), Status: setupStatus(r, now, stopped[k]),
 			Stats: fleet.StatsOf(r, cur[k], prev[k], q.Month, compare, pick, now),
 			Href:  "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)}
 		if n, of, ok := fleet.Active(cur[k], q.Month); ok {
@@ -651,7 +666,7 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		if n := unsplitNote(cur, q.Product, "model"); n != nil && !d.ModelsUnsplit {
 			d.Notices = append(d.Notices, *n)
 		}
-		d.Notices = append(d.Notices, usageNotices(reports, cur, q.Month, now, nil)...)
+		d.Notices = append(d.Notices, usageNotices(reports, cur, v.Own(), q.Month, now, nil)...)
 	}
 	var only []string
 	if q.CallRegion != "" {

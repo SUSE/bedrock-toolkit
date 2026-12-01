@@ -45,6 +45,8 @@ type query struct {
 	Reporting string
 	// names are the configured account names (not a filter).
 	names map[string]string
+	// own is each setup's usage file of its report's month (data.View.Own).
+	own map[string]*usage.FleetUsage
 	// url is the request's, for links to other months (nil in tests that don't need them).
 	url *url.URL
 }
@@ -422,6 +424,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		k := fleet.Key(r.Account, r.ID)
 		stats[k] = fleet.StatsOf(r, us[k], prev[k], month, compare, fleet.Pick{}, now)
 	}
+	stopped := stoppedCauses(fleet.StoppedUsage(reports, us, q.own, month, now))
 	reports = slices.Clone(reports)
 	if fleet.SortReports(reports, q.Sort, stats) != nil { // a column key: sortTable sorts
 		_ = fleet.SortReports(reports, "spend", stats)
@@ -444,7 +447,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		if c := change(st.ChangePercent, true); c != nil {
 			vs, csvVs = cell{Text: c["Text"], Numeric: true, Class: c["Class"]}, fmt.Sprintf("%.1f", *st.ChangePercent)
 		}
-		stat := setupStatus(r, now)
+		stat := setupStatus(r, now, stopped[k])
 		products := strings.Join(fleet.ProductNames(r), ", ")
 		t.Rows = append(t.Rows, []cell{{Key: true, Text: r.ID, Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
 			{Text: stat.Text, Badge: stat.Class}, key(r.Region), key(r.Version), txt(products), num(r.Users.Onboarded),
@@ -665,7 +668,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 			empty = fmt.Sprintf("No usage in %s yet: AWS bills each day about a day later, and setups send it at 07:00 UTC.", start.Format("January 2006"))
 		}
 	} else {
-		res.Notices = append(res.Notices, usageNotices(reports, us, q.Month, now, q.names)...)
+		res.Notices = append(res.Notices, usageNotices(reports, us, q.own, q.Month, now, q.names)...)
 	}
 	for i := range res.Tables {
 		res.Tables[i].Empty = cmp.Or(unsplitEmpty, empty)
@@ -787,14 +790,19 @@ func withParam(u *url.URL, name, value string) string {
 }
 
 // usageNotices are the notices about the usage files of reports in month: setups without one, and
-// setups whose cost export stopped. Each is one notice with the setups in its details, whatever
+// setups whose usage stopped. Each is one notice with the setups in its details, whatever
 // their number.
-func usageNotices(reports []fleet.Report, us map[string]*usage.FleetUsage, month string, now time.Time, names map[string]string) []notice {
+func usageNotices(reports []fleet.Report, us, own map[string]*usage.FleetUsage, month string, now time.Time, names map[string]string) []notice {
 	var out []notice
 	cur := now.UTC().Format("2006-01")
+	st := fleet.StoppedUsage(reports, us, own, month, now)
+	stopped := map[string]bool{}
+	for _, x := range st {
+		stopped[fleet.Key(x.Account, x.ID)] = true
+	}
 	var none []string
 	for _, r := range reports {
-		if r.Status != fleet.StatusActive || us[fleet.Key(r.Account, r.ID)] != nil || len(us) == 0 {
+		if r.Status != fleet.StatusActive || us[fleet.Key(r.Account, r.ID)] != nil || len(us) == 0 || stopped[fleet.Key(r.Account, r.ID)] {
 			continue
 		}
 		label := accountLabel(names, r.Account+"/"+r.ID)
@@ -813,14 +821,18 @@ func usageNotices(reports []fleet.Report, us map[string]*usage.FleetUsage, month
 		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("%s sent no daily usage for %s, so %s spend isn't counted here.",
 			plural(len(none), "setup"), longMonth(month), map[bool]string{true: "its", false: "their"}[len(none) == 1]), Details: none, More: "Which, and why"})
 	}
-	if st := fleet.StoppedExports(reports, us); len(st) > 0 {
+	if len(st) > 0 {
+		byKey := map[string]fleet.Report{}
+		for _, r := range reports {
+			byKey[fleet.Key(r.Account, r.ID)] = r
+		}
 		var d []string
 		for _, x := range st {
-			t, _ := time.Parse(time.RFC3339, x.AsOf)
-			d = append(d, fmt.Sprintf("%s: billing data stops on %s", accountLabel(names, x.Account+"/"+x.ID), t.UTC().Format("Jan 2 15:04 UTC")))
+			d = append(d, accountLabel(names, x.Account+"/"+x.ID)+": "+fleet.StoppedWhy(byKey[fleet.Key(x.Account, x.ID)], x.Cause, x.Since))
 		}
-		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("The cost export of %s stopped updating, so %s spend after that date is missing. Run bedrock-admin doctor in %s account to check the export.",
-			plural(len(st), "setup"), map[bool]string{true: "its", false: "their"}[len(st) == 1], map[bool]string{true: "its", false: "each"}[len(st) == 1]), Details: d, More: "Which"})
+		one := len(st) == 1
+		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("%s stopped sending daily usage, so %s spend after that is missing here.",
+			plural(len(st), "setup"), map[bool]string{true: "its", false: "their"}[one]), Details: d, More: "Which, and what to do"})
 	}
 	return out
 }

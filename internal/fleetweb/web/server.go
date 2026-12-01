@@ -336,7 +336,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	vals.Set("by", by)
 	q, err := parseQuery(vals, now)
-	q.names = s.names()
+	q.names, q.own = s.names(), v.Own()
 	if q.By == "user" && len(q.Accounts) == 0 {
 		// The users view lists one account; with only one to see, show it rather than ask.
 		if acc := accountsOf(v.Reports); len(acc) == 1 {

@@ -136,8 +136,16 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 	k := fleet.Key(r.Account, r.ID)
 	compare := q.CompareTo()
 	cur, prev := v.Usage[q.Month][k], v.Usage[compare][k]
+	var in map[string]*usage.FleetUsage
+	if cur != nil {
+		in = map[string]*usage.FleetUsage{k: cur}
+	}
+	var stopped fleet.Stopped
+	if st := fleet.StoppedUsage([]fleet.Report{r}, in, v.Own(), q.Month, now); len(st) > 0 {
+		stopped = st[0]
+	}
 	p := setupPage{Detail: fleet.Detail(r, cur, prev, q.Month, compare, now), Groups: groupsOf(v.Groups, r.Account, r.ID),
-		Status: setupStatus(r, now), Regions: []breakRow{}, Models: []breakRow{}, Products: []breakRow{}, Users: []userView{}}
+		Status: setupStatus(r, now, stopped.Cause), Regions: []breakRow{}, Models: []breakRow{}, Products: []breakRow{}, Users: []userView{}}
 	one := func(u *usage.FleetUsage) map[string]*usage.FleetUsage {
 		if u == nil {
 			return nil
@@ -201,10 +209,8 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		}
 		p.Notices = append(p.Notices, info(fmt.Sprintf("%d users with no calls this month%s have no region yet: Where users call from leaves them out.", p.NoRegion, apply)))
 	}
-	if at := p.Detail.Stats.StoppedAt; at != "" {
-		t, _ := time.Parse(time.RFC3339, at)
-		p.Notices = append(p.Notices, warn(fmt.Sprintf("Its cost export stopped updating on %s, so its spend after that date is missing. Run bedrock-admin doctor in account %s to check the export.",
-			t.UTC().Format("Jan 2 15:04 UTC"), r.Account)))
+	if why := fleet.StoppedWhy(r, stopped.Cause, stopped.Since); why != "" {
+		p.Notices = append(p.Notices, warn("Its daily usage stopped, so its spend after that is missing here: "+why+"."))
 	}
 	if p.Detail.NotListed != "" {
 		p.Notices = append(p.Notices, warn("Its users aren't listed: "+p.Detail.NotListed+"."))

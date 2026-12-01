@@ -41,6 +41,7 @@ func ReadUsage(ctx context.Context, r Reader, bucket, month string, reports []Re
 			errs[i] = fmt.Errorf("s3://%s/%s: not a usage file: %w", bucket, key, err)
 			return
 		}
+		u.Written = aws.ToTime(g.LastModified)
 		got[i] = &u
 	})
 	out := map[string]*usage.FleetUsage{}
@@ -84,15 +85,25 @@ func OwnUsage(ctx context.Context, r Reader, bucket, month string, reports []Rep
 // SpendFromUsage marks a report whose spend comes from its daily usage.
 const SpendFromUsage = "usage"
 
-// UsageFreshness is how far a usage file's cost export (as_of) may lag the report for
-// UseTrackedSpend to use it: AWS delivers the export up to a day late.
+// UsageFreshness is how far a usage file may lag: its daily run (Refreshed) behind the report or
+// the other setups' files, or its cost export (Exported) behind the run. The run is daily and AWS
+// delivers the export up to a day late.
 const UsageFreshness = 48 * time.Hour
+
+// exportBehind is whether u's cost export was last written more than UsageFreshness before the run
+// that read it: AWS stopped delivering it. False when the file doesn't say.
+func exportBehind(u *usage.FleetUsage) bool {
+	e := u.Exported()
+	return !e.IsZero() && u.Refreshed().Sub(e) > UsageFreshness
+}
 
 // UseTrackedSpend replaces each report's spend, and its products' spend, with the tracked spend of
 // the setup's usage file of the report's month. Budgets filter by the user's email only, so a person
 // in two setups of one account counts in both setups' budgets; the usage file counts only spend
-// through the setup's own roles. Reports without such a file, or whose file's cost export is more
-// than UsageFreshness older than the report (the export stopped), keep their budgets' spend.
+// through the setup's own roles. Reports without such a file, or whose file was last written more
+// than UsageFreshness before the report (the daily run stopped) or read an export that stopped,
+// keep their budgets' spend. A setup with little use has an old last charge (as_of), but a fresh
+// file.
 func UseTrackedSpend(reports []Report, us map[string]*usage.FleetUsage) {
 	for i := range reports {
 		r := &reports[i]
@@ -100,7 +111,7 @@ func UseTrackedSpend(reports []Report, us map[string]*usage.FleetUsage) {
 		if u == nil || u.Month != r.Month {
 			continue
 		}
-		if asOf, err := time.Parse(time.RFC3339, u.AsOf); err != nil || r.ReportedAt.Sub(asOf) > UsageFreshness {
+		if at := u.Refreshed(); at.IsZero() || r.ReportedAt.Sub(at) > UsageFreshness || exportBehind(u) {
 			continue
 		}
 		tracked := map[string]float64{}
@@ -233,70 +244,132 @@ func UsageProducts(us map[string]*usage.FleetUsage) []string {
 	return slices.Sorted(maps.Keys(set))
 }
 
-// UsageAsOf is the oldest export time of the setups whose export is current, or "": a file more
-// than UsageFreshness behind the newest one (an export that stopped, or a setup that moved) doesn't
-// hold the others back; StoppedExports names those.
+// UsageAsOf is how far the setups' billing data goes, or "": the newest last charge (as_of) of the
+// files whose daily run is current, held back by any of those files whose cost export was written
+// before it. A setup with little use has an old last charge but doesn't hold the others back, nor
+// does a file whose run stopped (StoppedExports names those).
 func UsageAsOf(us map[string]*usage.FleetUsage) string {
-	newest := ""
+	newest := newestRefresh(us)
+	var frontier, held time.Time
 	for _, u := range us {
-		if u != nil && u.AsOf > newest {
-			newest = u.AsOf
+		if u == nil || newest.Sub(u.Refreshed()) > UsageFreshness {
+			continue
+		}
+		if a, err := time.Parse(time.RFC3339, u.AsOf); err == nil && a.After(frontier) {
+			frontier = a
+		}
+		if e := u.Exported(); !e.IsZero() && (held.IsZero() || e.Before(held)) {
+			held = e
 		}
 	}
-	t, err := time.Parse(time.RFC3339, newest)
-	if err != nil {
+	if frontier.IsZero() {
 		return ""
 	}
-	oldest := newest
-	for _, u := range us {
-		if a, err := time.Parse(time.RFC3339, u.AsOf); err == nil && t.Sub(a) <= UsageFreshness && u.AsOf < oldest {
-			oldest = u.AsOf
-		}
+	if !held.IsZero() && held.Before(frontier) {
+		frontier = held
 	}
-	return oldest
+	return frontier.UTC().Format(time.RFC3339)
 }
 
-// Stopped is an installed setup whose cost export stopped: its usage file of the month was last
-// read at AsOf, more than UsageFreshness before the other setups' files.
+// newestRefresh is the newest Refreshed of us.
+func newestRefresh(us map[string]*usage.FleetUsage) time.Time {
+	var t time.Time
+	for _, u := range us {
+		if u != nil && u.Refreshed().After(t) {
+			t = u.Refreshed()
+		}
+	}
+	return t
+}
+
+// Why a setup's usage stopped.
+const (
+	// StoppedRun is a daily run that stopped writing the usage file.
+	StoppedRun = "run"
+	// StoppedExport is a run that goes on reading a cost export AWS stopped writing.
+	StoppedExport = "export"
+)
+
+// Stopped is an installed setup whose usage stopped at Since: its daily run last wrote the usage
+// file (Cause StoppedRun), or AWS last wrote the cost export it reads (StoppedExport).
 type Stopped struct {
 	Account string `json:"account"`
 	ID      string `json:"id"`
-	AsOf    string `json:"as_of"`
+	Cause   string `json:"cause"`
+	Since   string `json:"since"`
 }
 
-// StoppedExports is the installed setups among reports whose usage file in us lags by more than
-// UsageFreshness, oldest first: behind the newest file, or behind the setup's own last report (up
-// to the end of the file's month), so one setup alone in view is checked too.
+// StoppedExports is the installed setups among reports whose usage file in us stopped, oldest
+// first. The run stopped when the file was last written more than UsageFreshness before the newest
+// file, or before the setup's own last report (up to the end of the file's month), so one setup
+// alone in view is checked too. The export stopped when the run read an export written more than
+// UsageFreshness before it. The last charge (as_of) doesn't count: a setup with little use has an
+// old one.
 func StoppedExports(reports []Report, us map[string]*usage.FleetUsage) []Stopped {
-	newest := ""
-	for _, u := range us {
-		if u != nil && u.AsOf > newest {
-			newest = u.AsOf
-		}
-	}
-	t, _ := time.Parse(time.RFC3339, newest)
+	newest := newestRefresh(us)
 	var out []Stopped
 	for _, r := range reports {
 		u := us[Key(r.Account, r.ID)]
 		if r.Status != StatusActive || u == nil {
 			continue
 		}
-		a, err := time.Parse(time.RFC3339, u.AsOf)
-		if err != nil {
+		at := u.Refreshed()
+		if at.IsZero() {
 			continue
 		}
-		ref := t
+		ref := newest
 		if end, err := time.Parse("2006-01", u.Month); err == nil && !r.ReportedAt.IsZero() {
 			ref = maxTime(ref, minTime(r.ReportedAt, end.AddDate(0, 1, 0)))
 		}
-		if ref.Sub(a) > UsageFreshness {
-			out = append(out, Stopped{Account: r.Account, ID: r.ID, AsOf: u.AsOf})
+		switch {
+		case ref.Sub(at) > UsageFreshness:
+			out = append(out, Stopped{Account: r.Account, ID: r.ID, Cause: StoppedRun, Since: at.UTC().Format(time.RFC3339)})
+		case exportBehind(u):
+			out = append(out, Stopped{Account: r.Account, ID: r.ID, Cause: StoppedExport, Since: u.Exported().UTC().Format(time.RFC3339)})
 		}
 	}
 	slices.SortFunc(out, func(a, b Stopped) int {
-		return cmp.Or(cmp.Compare(a.AsOf, b.AsOf), cmp.Compare(a.Account, b.Account), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(cmp.Compare(a.Since, b.Since), cmp.Compare(a.Account, b.Account), cmp.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+// StoppedUsage is StoppedExports of the month's files us. In the current month (now's), a setup
+// without a file yet is judged by own (its file of its report's month, as OwnUsage), so a daily run
+// that stopped before the month began is named too, not taken for one that hasn't run yet.
+func StoppedUsage(reports []Report, us, own map[string]*usage.FleetUsage, month string, now time.Time) []Stopped {
+	if month != now.UTC().Format("2006-01") {
+		return StoppedExports(reports, us)
+	}
+	all := maps.Clone(us)
+	if all == nil {
+		all = map[string]*usage.FleetUsage{}
+	}
+	for k, u := range own {
+		if all[k] == nil {
+			all[k] = u
+		}
+	}
+	return StoppedExports(reports, all)
+}
+
+// StoppedWhy says what stopped for r (cause and since as in Stopped) and what to do, as "the daily
+// run hasn't reported since Nov 4; check …". A later report from apply doesn't mean the daily run
+// works: apply writes the report, not the usage.
+func StoppedWhy(r Report, cause, since string) string {
+	t, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		return ""
+	}
+	day := t.UTC().Format("Jan 2")
+	if cause == StoppedExport {
+		return "AWS hasn't written its cost export since " + day + "; check the export in that account (bedrock-admin doctor)"
+	}
+	s := "the daily run hasn't reported since " + day
+	if r.Source == SourceApply && r.ReportedAt.After(t) {
+		s += fmt.Sprintf(" (its last report, on %s, came from bedrock-admin apply %s)", r.ReportedAt.UTC().Format("Jan 2"), r.Version)
+	}
+	return s + "; check the bedrock-admin Lambda in that account (bedrock-admin doctor)"
 }
 
 // MonthUsage is one month across setups.

@@ -438,7 +438,10 @@ type FleetJSON struct {
 	Usage map[string]*usage.FleetUsage `json:"usage,omitempty"`
 	// AccountNames are the accounts' names in AWS Organizations, when the profile may list them.
 	AccountNames map[string]string `json:"account_names,omitempty"`
-	Problems     []string          `json:"problems,omitempty"`
+	// Stopped are the installed setups whose daily usage stopped: the daily run, or the cost
+	// export it reads.
+	Stopped  []fleet.Stopped `json:"stopped,omitempty"`
+	Problems []string        `json:"problems,omitempty"`
 }
 
 func (a *App) fleetReportCmd() *cobra.Command {
@@ -659,9 +662,10 @@ can make a group of their account (fleet group add <name> --member <account>) fo
 				if reports == nil {
 					reports = []fleet.Report{}
 				}
-				return a.writeJSON(FleetJSON{Summary: &summary, Stats: stats, Reports: reports, Usage: us, AccountNames: names, Problems: problems})
+				return a.writeJSON(FleetJSON{Summary: &summary, Stats: stats, Reports: reports, Usage: us, AccountNames: names,
+					Stopped: fleet.StoppedUsage(reports, us, own, now.UTC().Format("2006-01"), now), Problems: problems})
 			}
-			return writeFleetSetups(a, fleetSetups{Reports: reports, Usage: us, Names: names, Summary: summary, Stats: stats, Compare: q.Compare}, now)
+			return writeFleetSetups(a, fleetSetups{Reports: reports, Usage: us, Names: names, Summary: summary, Stats: stats, Compare: q.Compare, Own: own}, now)
 		},
 	}
 	fl := cmd.Flags()
@@ -714,7 +718,13 @@ type fleetSetups struct {
 	Summary fleet.Summary
 	Stats   map[string]fleet.SetupStats
 	Compare string
+	// Own is each setup's usage file of its report's month (fleet.OwnUsage), to tell a daily run
+	// that stopped before this month from one that hasn't run yet.
+	Own map[string]*usage.FleetUsage
 }
+
+// stoppedStatus is the status of a setup whose daily usage stopped, by fleet.Stopped's cause.
+var stoppedStatus = map[string]string{fleet.StoppedRun: "daily run stopped", fleet.StoppedExport: "export stopped"}
 
 // writeFleet prints the setups view without a comparison.
 func writeFleet(a *App, reports []fleet.Report, us map[string]*usage.FleetUsage, names map[string]string, now time.Time) error {
@@ -748,6 +758,10 @@ func writeFleetSetups(a *App, v fleetSetups, now time.Time) error {
 	if len(names) > 0 {
 		header = append([]string{"NAME"}, header...)
 	}
+	stopped := map[string]fleet.Stopped{}
+	for _, x := range fleet.StoppedUsage(reports, us, v.Own, month, now) {
+		stopped[fleet.Key(x.Account, x.ID)] = x
+	}
 	var rows, shareRows [][]string
 	for _, r := range reports {
 		st := v.Stats[fleet.Key(r.Account, r.ID)]
@@ -758,6 +772,8 @@ func writeFleetSetups(a *App, v fleetSetups, now time.Time) error {
 		status := reportStatus(r)
 		if st.Stale {
 			status = "stale"
+		} else if x, ok := stopped[fleet.Key(r.Account, r.ID)]; ok {
+			status = stoppedStatus[x.Cause]
 		}
 		row := []string{r.Account, r.ID, r.Region, r.Version, strings.Join(fleet.ProductNames(r), ", "), fmt.Sprint(r.Users.Onboarded), fmt.Sprint(r.Users.SetUp),
 			fmt.Sprint(r.Users.Paused), active, usd(r.SpendUSD), usdOr(st.ForecastUSD, "-")}
@@ -805,6 +821,11 @@ func writeFleetSetups(a *App, v fleetSetups, now time.Time) error {
 	}
 	if slices.ContainsFunc(reports, func(r fleet.Report) bool { return v.Stats[fleet.Key(r.Account, r.ID)].Stale }) {
 		notes = append(notes, "stale: installed, but no report for over a day.")
+	}
+	for _, r := range reports {
+		if x, ok := stopped[fleet.Key(r.Account, r.ID)]; ok && !v.Stats[fleet.Key(r.Account, r.ID)].Stale {
+			notes = append(notes, fmt.Sprintf("%s: %s/%s: %s; its spend after that is missing.", stoppedStatus[x.Cause], r.Account, r.ID, fleet.StoppedWhy(r, x.Cause, x.Since)))
+		}
 	}
 	if a.fleetHidden > 0 {
 		notes = append(notes, hiddenNote(a.fleetHidden))

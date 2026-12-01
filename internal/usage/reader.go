@@ -52,6 +52,8 @@ const (
 type Object struct {
 	Key  string
 	Size int64
+	// Modified is when the file was last written: AWS rewrites a month's files on each refresh.
+	Modified time.Time
 }
 
 // Source lists and opens a month's export files.
@@ -91,7 +93,7 @@ func (s *S3Source) List(ctx context.Context, month string) ([]Object, error) {
 		}
 		for _, o := range page.Contents {
 			if k := aws.ToString(o.Key); strings.HasSuffix(k, ".parquet") {
-				out = append(out, Object{Key: k, Size: aws.ToInt64(o.Size)})
+				out = append(out, Object{Key: k, Size: aws.ToInt64(o.Size), Modified: aws.ToTime(o.LastModified)})
 			}
 		}
 	}
@@ -150,7 +152,7 @@ func (d DirSource) List(_ context.Context, month string) ([]Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Object{Key: p, Size: st.Size()})
+		out = append(out, Object{Key: p, Size: st.Size(), Modified: st.ModTime()})
 	}
 	return out, nil
 }
@@ -166,20 +168,39 @@ func (d DirSource) Open(_ context.Context, o Object) (io.ReaderAt, error) {
 // ReadMonth calls fn for every row with a caller in the month's export files and returns the
 // number of files read.
 func ReadMonth(ctx context.Context, src Source, month string, fn func(Line)) (int, error) {
+	e, err := ReadExport(ctx, src, month, fn)
+	return e.Files, err
+}
+
+// Export is what ReadExport read of a month's cost export.
+type Export struct {
+	Files int
+	// Written is when AWS last wrote one of the files (zero without files): how fresh the export
+	// is, whatever the spend in it.
+	Written time.Time
+}
+
+// ReadExport is ReadMonth, also returning when the export was last written.
+func ReadExport(ctx context.Context, src Source, month string, fn func(Line)) (Export, error) {
 	objs, err := src.List(ctx, month)
 	if err != nil {
-		return 0, err
+		return Export{}, err
 	}
+	var e Export
 	for _, o := range objs {
 		r, err := src.Open(ctx, o)
 		if err != nil {
-			return 0, err
+			return Export{}, err
 		}
 		if err := ReadFile(r, o.Size, fn); err != nil {
-			return 0, fmt.Errorf("%s: %w", o.Key, err)
+			return Export{}, fmt.Errorf("%s: %w", o.Key, err)
+		}
+		if o.Modified.After(e.Written) {
+			e.Written = o.Modified
 		}
 	}
-	return len(objs), nil
+	e.Files = len(objs)
+	return e, nil
 }
 
 // ReadFile calls fn for every row of one Parquet file that has a caller (line_item_iam_principal).

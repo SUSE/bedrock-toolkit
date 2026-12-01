@@ -184,8 +184,8 @@ another month. A setup without a report for over a day shows `stale` as its `STA
 first, then the other products its users have (a user's own `product:` overrides the setup's). The
 `PRODUCT` table and the totals count `active` setups only, and spend only of reports from this
 month. `SPEND` is the tracked spend of the setup's own personal roles, from its daily usage. A
-setup without daily usage of the report's month, or whose cost export (`as_of`) is more than 2 days
-older than the report, shows its users' budgets' spend instead, and the
+setup without daily usage of the report's month, or whose daily run last wrote it (`updated_at`)
+more than 2 days before the report, shows its users' budgets' spend instead, and the
 note below the table names it. Budgets filter by the user's email only, so a person in two setups
 of one account (for example while moving to a new id) counts in both. A report from a version before v1.2.0 has no products and shows `-` until the team applies
 with a newer one. `--json` prints the full reports, with emails where sent.
@@ -201,6 +201,16 @@ tables (also with `--by`): ask that team to set `product:` to their team or prod
 
 A `REPORTED` older than a day (`stale`) means the setup's Lambda didn't run or couldn't write: ask
 the team to run `bedrock-admin doctor` and `apply`.
+
+`daily run stopped` as the `STATUS` means the setup's daily usage file hasn't been rewritten for
+over 2 days, while its report is newer. A manual `bedrock-admin apply` refreshes the report, not the
+usage, so a setup can look active while its Lambda has stopped. The note below the table says since
+when, and which report came from `apply`. Ask the team to check the bedrock-admin Lambda in that
+account with `bedrock-admin doctor`. `export stopped` means the Lambda runs, but the AWS cost export
+it reads hasn't been written for over 2 days: check the export in that account, also with
+`bedrock-admin doctor`. Either way the setup's spend after that date is missing, and `--json` lists
+it under `stopped`. A setup with little use isn't flagged: its last charge (`as_of`) can be weeks
+old while its daily run still rewrites the file each day.
 
 ### One setup
 
@@ -537,7 +547,8 @@ changes the default. You can't change a group: ask the central admin.
 | `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
 
 The daily usage, `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`, rewritten each day: `month`,
-`as_of` (the newest cost export hour), `days` (each day's `active_users`, `tracked_usd` and the same
+`as_of` (the hour of the newest charge), `updated_at` (when the daily run wrote the file),
+`export_at` (when AWS last wrote the cost export it read), `days` (each day's `active_users`, `tracked_usd` and the same
 per product) and `products` (each product's `active_users`, `onboarded` and `tracked_usd` in the
 month). Unless the setup sets `include_emails: false`, it also has `people`: each user's personal
 role name, which holds their name, with their spend per day and model, for the web app's

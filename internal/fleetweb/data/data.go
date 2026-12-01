@@ -73,6 +73,7 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 				bad(o, err)
 				continue
 			}
+			u.Written = o.LastModified
 			if s.Usage[u.Month] == nil {
 				s.Usage[u.Month] = map[string]*usage.FleetUsage{}
 			}
@@ -183,6 +184,18 @@ func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 
 // View is the part of a snapshot an admin may see. Every page is built from a View, never from
 // the Snapshot, so no page can show more than the admin's scope.
+// Own is each report's usage file of the report's month, keyed like Usage's months: what
+// fleet.OwnUsage reads.
+func (v *View) Own() map[string]*usage.FleetUsage {
+	out := map[string]*usage.FleetUsage{}
+	for _, r := range v.Reports {
+		if u := v.Usage[r.Month][fleet.Key(r.Account, r.ID)]; u != nil {
+			out[fleet.Key(r.Account, r.ID)] = u
+		}
+	}
+	return out
+}
+
 type View struct {
 	Access  Access
 	Reports []fleet.Report

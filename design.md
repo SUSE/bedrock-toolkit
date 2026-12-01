@@ -633,7 +633,8 @@ role to the account (`fleet account set`, below).
   carries `include_emails`, so `export` can tell an explicit `false` (kept) from an older Lambda's
   missing one (left unset, the new default). The field is additive: the schema stays 1.
 - **Fleet usage** (`internal/usage.FleetUsage`, schema 1): `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`,
-  rewritten by the daily run: `month`, `as_of`, per day the active users (at least $0.01 that day)
+  rewritten by the daily run: `month`, `as_of` (the newest charge's hour), `updated_at` (when the
+  run wrote it), `export_at` (when AWS last wrote the export it read), per day the active users (at least $0.01 that day)
   and tracked spend, overall and per product, and per product the month's active users, onboarded
   users and tracked spend. With `include_emails` (the default) also `people`: each user's
   personal role name (`bedrock-user-<id>-<name>`), month's tracked spend, days and models, for
@@ -659,8 +660,8 @@ role to the account (`fleet account set`, below).
   report of each setup; it skips `_groups/`, objects whose content doesn't match their key, and keys
   below `<account>/<id>/`. Its `ACTIVE`
   column is the active and onboarded users of the setup's usage file for this month. Its `SPEND`
-  (and each product's) is that file's tracked spend when its month is the report's and its `as_of` is at most 2 days
-  older than the report (`spend_from: usage` in `--json`), else the report's budget spend, which counts a person in two
+  (and each product's) is that file's tracked spend when its month is the report's and its `updated_at` is at most 2 days
+  older than the report (and its `export_at` at most 2 days older than its `updated_at`) (`spend_from: usage` in `--json`), else the report's budget spend, which counts a person in two
   setups of one account in both, since budgets filter by email only. It adds a
   `NAME` column when `organizations:ListAccounts` works, and notes setups with product `bedrock`, the
   old default of `configure`, which now requires `--product`. It shows counts, never users, so its
@@ -668,13 +669,19 @@ role to the account (`fleet account set`, below).
   month's tracked spend, forecast and the compare month to date; active, onboarded, near-limit and
   paused users; setups, accounts, regions called from, stale and silent setups. Each setup row adds
   `FORECAST` and `VS <month>` (`fleet.StatsOf`), and `stale` replaces the status after 25 hours
-  without a report. `--by user` lists users, one line each (account, id, email,
+  without a report. `daily run stopped` replaces it when the usage file's `updated_at` (or, for
+  older files, its S3 LastModified) is over 2 days behind the newest file or the setup's own report
+  (`fleet.StoppedUsage`; in the current month a setup without a file yet is checked with its
+  report's month's file), and `export stopped` when its `export_at` is over 2 days behind its
+  `updated_at`; a note says since when, and the JSON lists them under `stopped`. The last charge
+  (`as_of`) doesn't count: a setup with little use has an old one. `--by user` lists users, one line each (account, id, email,
   product, kind, set up, paused, regions called from, budget spend and limit, forecast), of the active setups in the `--account` accounts only (required; with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
   (`include_emails` false, or missing: an older version). It refuses `--format`, which holds no
   emails; `--json` without `--by` still has every report's `people`, for scripts.
   `--by product` and `--by day` (with `--product` and `--month`) read every setup's usage file for the
-  month, including uninstalled setups', and sum them per product or per day; days from the oldest
-  setup's `as_of` day on are partial. Active setups without a file are listed. `--by month` reads
+  month, including uninstalled setups', and sum them per product or per day; days from the billing time
+  (`fleet.UsageAsOf`: the newest `as_of` among files written within 2 days of the newest, held back
+  to the oldest `export_at`) on are partial. Active setups without a file are listed. `--by month` reads
   the usage files of the last `--months` months (6 by default, up to 24, ending at `--month`) and
   sums each month's products; the current month is partial. `--by region` and `--by model` sum the
   usage files' per-product region and model splits; `--by model --months N` ranks the models in each

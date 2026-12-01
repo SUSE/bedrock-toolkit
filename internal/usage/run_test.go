@@ -67,6 +67,14 @@ func TestDailyRun(t *testing.T) {
 	if f := fleets["2026-10"]; f.Account != acct || f.ID != "usage" || len(f.Days) != 2 || f.People != nil {
 		t.Errorf("fleet: %+v", f)
 	}
+	// The file says when the run wrote it and when AWS last wrote the export it read, so a quiet
+	// setup's old last charge isn't mistaken for a stopped run.
+	if f := fleets["2026-10"]; f.UpdatedAt != "2026-10-02T07:00:00Z" || f.ExportAt == "" {
+		t.Errorf("fleet times: updated %q, export %q", f.UpdatedAt, f.ExportAt)
+	}
+	if f := fleets["2026-09"]; f.ExportAt != "" {
+		t.Errorf("september has no export, but export_at %q", f.ExportAt)
+	}
 
 	// With include_emails, the fleet usage has each user's spend by role, as their own file.
 	run.FleetPeople = true

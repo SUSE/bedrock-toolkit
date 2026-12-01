@@ -236,6 +236,24 @@ func TestReadRegionCode(t *testing.T) {
 	}
 }
 
+func TestReadExportWritten(t *testing.T) {
+	src := exportDir(t, map[string]string{"2026-10": "cur-this-month.parquet"})
+	at := time.Date(2026, 10, 2, 4, 0, 0, 0, time.UTC)
+	err := filepath.WalkDir(src.Dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			err = os.Chtimes(p, at, at)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := ReadExport(context.Background(), src, "2026-10", func(Line) {})
+	if err != nil || e.Files != 1 || !e.Written.Equal(at) {
+		t.Fatalf("%+v %v", e, err)
+	}
+}
+
 func TestReadMissingMonth(t *testing.T) {
 	src := exportDir(t, nil)
 	n, err := ReadMonth(context.Background(), src, "2026-01", func(Line) {})

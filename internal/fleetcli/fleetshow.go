@@ -133,8 +133,8 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 		if d.Stats.ForecastUSD != nil {
 			spend += fmt.Sprintf(", forecast $%.2f by the end of the month", *d.Stats.ForecastUSD)
 		}
-		if t, err := time.Parse(time.RFC3339, d.Stats.StoppedAt); err == nil {
-			spend += fmt.Sprintf("; its cost export stopped on %s, so later spend is missing (run bedrock-admin doctor in its account)", t.UTC().Format("Jan 2 15:04 UTC"))
+		if why := fleet.StoppedWhy(d.Report, d.Stats.StoppedCause, d.Stats.StoppedAt); why != "" {
+			spend += "; later spend is missing: " + why
 		}
 		if d.Compare != "" && d.Stats.CompareUSD != nil {
 			through := fleet.CompareDay(d.Month, now)

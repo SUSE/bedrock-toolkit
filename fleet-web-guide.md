@@ -537,11 +537,16 @@ A notice is shown only when it applies, and there's one per cause rather than on
 gives the count and what to do, with the setups under **Which setups** to expand. Setups that send
 user counts only are one notice per cause on **Users**: a setup on bedrock-admin 1.6.0 or earlier
 without `include_emails: true` (later releases list users by default, so its admin upgrades and
-runs `apply`), or one that opted out with `include_emails: false`; setups without the day's usage file or whose cost export stopped
-updating are others on the usage pages, the dashboard and the setup's own page. An export counts
-as stopped when it is more than 2 days behind the newest one in view or, for a setup on its own,
-behind its own latest report. Such a setup has no forecast, and its days after the export stopped
-show **—** rather than $0, here and in `bedrock-fleet show`.
+runs `apply`), or one that opted out with `include_emails: false`; setups without the day's usage file or whose daily usage stopped
+are others on the usage pages, the dashboard and the setup's own page. Usage counts as stopped
+when the setup's daily run last wrote its file (`updated_at`) more than 2 days before the newest
+file in view or, for a setup on its own, before its own latest report: its status reads **daily
+run stopped**, and the notice says since when and to check the bedrock-admin Lambda in that account
+(`bedrock-admin doctor`). A report from a manual `apply` doesn't count as a run. When the run is
+fine but the AWS cost export it reads is over 2 days older than the run, the status reads
+**export stopped**. The last charge doesn't count, so a setup with little use isn't flagged. Such
+a setup has no forecast, and its days after its usage stopped show **—** rather than $0, here and
+in `bedrock-fleet show`.
 
 AWS bills each day about a day later, so on the 1st nothing of the new month is billed yet. Until
 it is, the dashboard, the usage pages (products, models, regions, spend) and `/me` show the

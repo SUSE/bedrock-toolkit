@@ -88,17 +88,45 @@ const FleetUsageSchema = 1
 // FleetUsage is a setup's tracked spend of one month per day and product, without emails, written
 // daily by the Lambda to the central report bucket.
 type FleetUsage struct {
-	Schema   int            `json:"schema"`
-	Account  string         `json:"account"`
-	ID       string         `json:"id"`
-	Month    string         `json:"month"`
-	AsOf     string         `json:"as_of,omitempty"`
+	Schema  int    `json:"schema"`
+	Account string `json:"account"`
+	ID      string `json:"id"`
+	Month   string `json:"month"`
+	// AsOf is the start of the newest Bedrock cost line read: the last charge, which is old for a
+	// setup with little use, so it says nothing about how fresh the file is.
+	AsOf string `json:"as_of,omitempty"`
+	// UpdatedAt is when the daily run wrote the file, and ExportAt when AWS last wrote the cost
+	// export it read; both missing in files from versions before they were added.
+	UpdatedAt string `json:"updated_at,omitempty"`
+	ExportAt  string `json:"export_at,omitempty"`
+	// Written is the object's S3 LastModified, set by readers: when the file was written, for files
+	// without UpdatedAt.
+	Written  time.Time      `json:"-"`
 	Days     []FleetDay     `json:"days"`
 	Products []FleetProduct `json:"products"`
 	// People are each user's spend, by personal role, for the web app's My usage page. Only when
 	// the setup reports emails (the role name holds the user's name); missing in files from
 	// versions before it was added.
 	People []FleetPerson `json:"people,omitempty"`
+}
+
+// Refreshed is when the daily run last wrote the file: UpdatedAt, else the S3 time, else (neither
+// known) the last charge. Zero if none is.
+func (u *FleetUsage) Refreshed() time.Time {
+	if t, err := time.Parse(time.RFC3339, u.UpdatedAt); err == nil {
+		return t
+	}
+	if !u.Written.IsZero() {
+		return u.Written.UTC()
+	}
+	t, _ := time.Parse(time.RFC3339, u.AsOf)
+	return t
+}
+
+// Exported is ExportAt, zero when unknown.
+func (u *FleetUsage) Exported() time.Time {
+	t, _ := time.Parse(time.RFC3339, u.ExportAt)
+	return t
 }
 
 // FleetPerson is one user's spend of the month, per day (days with spend) and model.
@@ -185,7 +213,8 @@ func fleetSlices(users map[string]map[string]float64) []FleetSlice {
 // that day (per day) or that month (per product).
 func BuildFleetUsage(account, id, month string, lines []Line, users []User, now time.Time) FleetUsage {
 	s := DailySpend(id, lines, users)
-	f := FleetUsage{Schema: FleetUsageSchema, Account: account, ID: id, Month: month, Days: []FleetDay{}, Products: []FleetProduct{}}
+	f := FleetUsage{Schema: FleetUsageSchema, Account: account, ID: id, Month: month, UpdatedAt: now.UTC().Format(time.RFC3339),
+		Days: []FleetDay{}, Products: []FleetProduct{}}
 	if !s.Latest.IsZero() {
 		f.AsOf = s.Latest.UTC().Format(time.RFC3339)
 	}

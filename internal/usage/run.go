@@ -39,7 +39,7 @@ func (d DailyRun) Run(ctx context.Context, log func(string, ...any)) error {
 	var errs []error
 	for _, month := range DailyMonths(d.Now) {
 		var lines []Line
-		files, err := ReadMonth(ctx, d.Source, month, func(l Line) { lines = append(lines, l) })
+		export, err := ReadExport(ctx, d.Source, month, func(l Line) { lines = append(lines, l) })
 		if err != nil {
 			errs = append(errs, fmt.Errorf("reading the cost export of %s: %w", month, err))
 			continue
@@ -56,12 +56,15 @@ func (d DailyRun) Run(ctx context.Context, log func(string, ...any)) error {
 			}
 			written++
 		}
-		log("%s: %d export files, %d lines, %d usage files", month, files, len(lines), written)
+		log("%s: %d export files, %d lines, %d usage files", month, export.Files, len(lines), written)
 		if d.Lines != nil {
 			d.Lines(month, lines)
 		}
 		if d.PutFleet != nil {
 			fu := BuildFleetUsage(d.Account, d.ID, month, lines, d.Users, d.Now)
+			if !export.Written.IsZero() {
+				fu.ExportAt = export.Written.UTC().Format(time.RFC3339)
+			}
 			if d.FleetPeople {
 				fu.People = FleetPeople(mine)
 			}

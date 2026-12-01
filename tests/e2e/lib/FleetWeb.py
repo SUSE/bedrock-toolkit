@@ -158,8 +158,13 @@ def fleet_objects(now=None):
                                      "tracked_usd": round(sum(x["usd"] for x in pdays), 2), "days": pdays,
                                      "models": [{"key": k, "usd": round(total * share * x / sum(ws), 2)} for k, x in zip(keys, ws)]})
             asof = now - dt.timedelta(hours=6) if month == cur else dt.datetime.fromisoformat(month + "-01T00:00:00+00:00") + dt.timedelta(days=_days_in(month) + 1)
+            # The daily run wrote the file an hour ago from an export AWS wrote two hours ago.
+            updated, export = (now - dt.timedelta(hours=1), now - dt.timedelta(hours=2)) if month == cur else (asof, asof)
+            if sid == "research" and month == cur:
+                asof = now - dt.timedelta(days=9)  # little use: its last charge is old, its file fresh
             objs[f"{acc}/{sid}/usage/{month}.json"] = {
-                "schema": 1, "account": acc, "id": sid, "month": month, "as_of": _iso(asof), "days": days,
+                "schema": 1, "account": acc, "id": sid, "month": month, "as_of": _iso(asof),
+                "updated_at": _iso(updated), "export_at": _iso(export), "days": days,
                 "products": [{"product": product, "active_users": active, "onboarded": onboarded, "tracked_usd": total,
                               "regions": _slices(rng, total, regions, rweights, active),
                               "models": _slices(rng, total, keys, ws, active)}],
@@ -459,6 +464,23 @@ class FleetWeb:
         r = subprocess.run([str(BIN / "bedrock-fleet"), "web", "login", "--no-browser", *args, self.fleet.apps[app][2]],
                            env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
+
+    def set_daily_run_of(self, setup, hours_ago):
+        """Rewrites `setup`'s usage file of this month as if its daily run last wrote it hours_ago,
+        and its report as if bedrock-admin apply (1.2.0) refreshed it an hour ago."""
+        import boto3
+        s3 = boto3.client("s3", region_name=REGION, endpoint_url=self.fleet.endpoint,
+                          aws_access_key_id="test", aws_secret_access_key="test")
+        now = dt.datetime.now(dt.timezone.utc)
+        acc = next(a for a, sid, *_ in SETUPS if sid == setup)
+        key = f"{acc}/{setup}/usage/{now:%Y-%m}.json"
+        u = json.loads(s3.get_object(Bucket=BUCKET, Key=key)["Body"].read())
+        u["updated_at"] = u["export_at"] = _iso(now - dt.timedelta(hours=float(hours_ago)))
+        s3.put_object(Bucket=BUCKET, Key=key, Body=json.dumps(u).encode(), ContentType="application/json")
+        rep = json.loads(s3.get_object(Bucket=BUCKET, Key=f"{acc}/{setup}.json")["Body"].read())
+        stale = float(hours_ago) > 48
+        rep["source"], rep["version"] = ("apply", "1.2.0") if stale else ("lambda", "1.4.0")
+        s3.put_object(Bucket=BUCKET, Key=f"{acc}/{setup}.json", Body=json.dumps(rep).encode(), ContentType="application/json")
 
     def fleet_report(self, *args):
         """Runs bedrock-fleet report against the seeded bucket with `args`. Returns the exit code and

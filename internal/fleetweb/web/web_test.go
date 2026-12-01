@@ -1004,8 +1004,15 @@ func TestUsageNotices(t *testing.T) {
 	old := snap.Reports[0]
 	old.ID, old.Version = "c1", "1.1.0"
 	snap.Reports = append(snap.Reports, old)
-	// b1's export stopped three days before a1's.
-	snap.Usage["2026-05"][fleet.Key("444455556666", "b1")].AsOf = now.Add(-74 * time.Hour).Format(time.RFC3339)
+	// b1's daily run stopped three days ago; a manual apply since refreshed its report, not its usage.
+	b1 := snap.Usage["2026-05"][fleet.Key("444455556666", "b1")]
+	b1.AsOf = now.Add(-74 * time.Hour).Format(time.RFC3339)
+	b1.UpdatedAt = b1.AsOf
+	for i := range snap.Reports {
+		if snap.Reports[i].ID == "b1" {
+			snap.Reports[i].Source, snap.Reports[i].Version = fleet.SourceApply, "1.2.0"
+		}
+	}
 	// a1 doesn't split by model.
 	snap.Usage["2026-05"][fleet.Key("111122223333", "a1")].Products[0].Models = nil
 	a := newApp(t)
@@ -1015,8 +1022,9 @@ func TestUsageNotices(t *testing.T) {
 	for _, want := range []string{
 		"1 setup sent no daily usage for May 2026, so its spend isn&#39;t counted here.",
 		"111122223333/c1: bedrock-admin 1.1.0 doesn&#39;t send daily usage; upgrade to 1.2.0 or later and apply",
-		"The cost export of 1 setup stopped updating",
-		"444455556666/b1: billing data stops on May 17 10:00 UTC",
+		"1 setup stopped sending daily usage, so its spend after that is missing here.",
+		"444455556666/b1: the daily run hasn&#39;t reported since May 17",
+		"check the bedrock-admin Lambda in that account (bedrock-admin doctor)",
 		"1 setup doesn&#39;t split its usage by model, so its spend is under (unknown).",
 		"2 setups sent usage; AWS billing data up to May 20 10:00 UTC.",
 	} {
@@ -1029,11 +1037,12 @@ func TestUsageNotices(t *testing.T) {
 	}
 	// Alone in view, b1 is checked against its own report.
 	_, body, _ = a.get(t, "/models?account=444455556666", c)
-	if !strings.Contains(body, "444455556666/b1: billing data stops on May 17 10:00 UTC") {
+	if !strings.Contains(body, "444455556666/b1: the daily run hasn&#39;t reported since May 17") {
 		t.Errorf("a stopped export alone in view isn't flagged")
 	}
 	_, body, _ = a.get(t, "/setups/444455556666/b1", c)
-	if !strings.Contains(body, "Its cost export stopped updating on May 17 10:00 UTC") {
+	if !strings.Contains(body, "Its daily usage stopped, so its spend after that is missing here: the daily run hasn&#39;t reported since May 17 (its last report, on ") ||
+		!strings.Contains(body, "came from bedrock-admin apply 1.2.0)") {
 		t.Errorf("the setup's page doesn't say its export stopped")
 	}
 	var sp setupPage
@@ -1044,12 +1053,30 @@ func TestUsageNotices(t *testing.T) {
 	if d := sp.Charts.Series[0].Daily; len(d) < 18 || d[16] == nil || d[17] != nil {
 		t.Errorf("days after b1's export stopped should be unknown, not $0: %v", d)
 	}
-	if sp.Detail.Stats.ForecastUSD != nil || !strings.Contains(body, "Not forecast: its cost export stopped") {
+	if sp.Detail.Stats.ForecastUSD != nil || !strings.Contains(body, "Not forecast: its daily usage stopped") {
 		t.Errorf("b1 is forecast from a stopped export")
 	}
 	_, body, _ = a.get(t, "/setups/111122223333/a1", c)
-	if strings.Contains(body, "cost export stopped") || !strings.Contains(body, "Not split by model: released bedrock-admin versions") {
-		t.Errorf("a1's page: an export flagged as stopped, or no word that it isn't split by model")
+	if strings.Contains(body, "daily usage stopped") || !strings.Contains(body, "Not split by model: released bedrock-admin versions") {
+		t.Errorf("a1's page: usage flagged as stopped, or no word that it isn't split by model")
+	}
+	if _, body, _ = a.get(t, "/setups", c); strings.Count(body, ">daily run stopped<") != 1 {
+		t.Errorf("the setups table doesn't mark b1's daily run as stopped")
+	}
+	// A setup with little use: its last charge is old, but its daily run refreshed the file today.
+	b1.UpdatedAt = now.Add(-2 * time.Hour).Format(time.RFC3339)
+	_, body, _ = a.get(t, "/models", c)
+	if _, sb, _ := a.get(t, "/setups", c); strings.Contains(sb, "daily run stopped") {
+		t.Errorf("a quiet setup is marked as stopped")
+	}
+	if strings.Contains(body, "stopped sending") || !strings.Contains(body, "AWS billing data up to May 20 10:00 UTC") {
+		t.Errorf("a fresh file with an old last charge is flagged, or holds back the as-of time")
+	}
+	// The run is fine but the cost export it reads stopped.
+	b1.ExportAt = now.Add(-80 * time.Hour).Format(time.RFC3339)
+	_, body, _ = a.get(t, "/models", c)
+	if !strings.Contains(body, "444455556666/b1: AWS hasn&#39;t written its cost export since May 17; check the export in that account") {
+		t.Errorf("a stale export isn't flagged")
 	}
 }
 

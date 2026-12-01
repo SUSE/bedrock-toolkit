@@ -193,6 +193,24 @@ The CLI Hides The Same Removed Setups
     Should Contain    ${out}    euold
     Should Contain    ${out}    apacold
 
+A Quiet Setup Isn't Flagged; A Stopped Daily Run Is
+    [Documentation]    Stopped usage is judged by when the daily run last wrote the file, not by the last
+    ...    charge: research's last charge is 9 days old but its run wrote the file an hour ago. Once its run
+    ...    stops (and a manual apply refreshes only the report), `bedrock-fleet report` says so.
+    Sign In As    global    /setups
+    ${page}=    Get Text    main
+    Should Not Contain    ${page}    stopped
+    ${rc}    ${out}=    Fleet Report
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    Should Not Contain    ${out}    stopped
+    Set Daily Run Of    research    96
+    ${rc}    ${out}=    Fleet Report
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    Should Match Regexp    ${out}    research +.* daily run stopped
+    Should Contain    ${out}    daily run stopped: 111122223333/research: the daily run hasn't reported since
+    Should Contain    ${out}    came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)
+    [Teardown]    Run Keywords    Set Daily Run Of    research    1    AND    No Browser Errors
+
 CSV Export Follows The Filters
     [Documentation]    No page has a download button; `format=csv` on a page's URL is for scripts.
     Sign In As    global    /setups?account=111122223333

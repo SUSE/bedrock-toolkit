@@ -333,9 +333,11 @@ type SetupStats struct {
 	Stale         bool     `json:"stale"`
 	// HasUsage is false without a usage file for the month.
 	HasUsage bool `json:"has_usage"`
-	// StoppedAt is when the setup's cost export stopped (see StoppedExports): its spend after it is
+	// StoppedAt is when the setup's usage stopped (see StoppedExports): its spend after it is
 	// unknown, so it has no forecast.
 	StoppedAt string `json:"export_stopped_at,omitempty"`
+	// StoppedCause is Stopped.Cause.
+	StoppedCause string `json:"export_stopped_cause,omitempty"`
 }
 
 // StatsOf is r's SetupStats: cur and prev are its usage files of month and of the compare month
@@ -345,7 +347,7 @@ func StatsOf(r Report, cur, prev *usage.FleetUsage, month, compare string, pick 
 	if s.HasUsage {
 		s.TrackedUSD = Tracked(cur, pick)
 		if st := StoppedExports([]Report{r}, map[string]*usage.FleetUsage{Key(r.Account, r.ID): cur}); len(st) > 0 {
-			s.StoppedAt = st[0].AsOf
+			s.StoppedAt, s.StoppedCause = st[0].Since, st[0].Cause
 		} else if r.Status == StatusActive {
 			s.ForecastUSD = Forecast(month, UsageByDay(map[string]*usage.FleetUsage{"": cur}, month, pick, now), now)
 		}

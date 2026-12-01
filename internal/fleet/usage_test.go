@@ -60,8 +60,8 @@ func TestUsageAggregates(t *testing.T) {
 	}
 	now := time.Date(2026, 5, 14, 9, 0, 0, 0, time.UTC)
 	d := UsageByDay(us, "2026-05", Pick{}, now)
-	if len(d) != 14 || d[0] != (DayUsage{"2026-05-01", 3, 9, false}) || d[10].Partial || !d[11].Partial || d[11].Date != "2026-05-12" {
-		t.Fatalf("partial from the oldest export's day: %+v", d)
+	if len(d) != 14 || d[0] != (DayUsage{"2026-05-01", 3, 9, false}) || d[11].Partial || !d[12].Partial || d[12].Date != "2026-05-13" {
+		t.Fatalf("partial from the newest charge's day: %+v", d)
 	}
 	if d = UsageByDay(us, "2026-05", Pick{Product: "rancher"}, now); d[0].TrackedUSD != 8 || d[0].ActiveUsers != 2 || d[12].TrackedUSD != 7 {
 		t.Fatalf("%+v", d)
@@ -69,7 +69,7 @@ func TestUsageAggregates(t *testing.T) {
 	if got := UsageProducts(us); len(got) != 2 || got[0] != "rancher" {
 		t.Fatal(got)
 	}
-	if UsageAsOf(us) != "2026-05-12T20:00:00Z" {
+	if UsageAsOf(us) != "2026-05-13T22:00:00Z" {
 		t.Fatal(UsageAsOf(us))
 	}
 }
@@ -138,9 +138,15 @@ func TestUsageAsOfSkipsStoppedExports(t *testing.T) {
 		Key("2", "c"): fleetUsage("2", "c", "2026-05-03T18:00:00Z", nil), // stopped
 		Key("2", "d"): fleetUsage("2", "d", "", nil),                     // not billed yet
 	}
-	if got := UsageAsOf(us); got != "2026-05-20T04:00:00Z" {
+	if got := UsageAsOf(us); got != "2026-05-20T10:00:00Z" {
 		t.Errorf("UsageAsOf = %q", got)
 	}
+	// An export one setup's run read hours ago holds the time back to it.
+	us[Key("1", "b")].ExportAt = "2026-05-20T06:00:00Z"
+	if got := UsageAsOf(us); got != "2026-05-20T06:00:00Z" {
+		t.Errorf("UsageAsOf with an older export = %q", got)
+	}
+	us[Key("1", "b")].ExportAt = ""
 	rs := []Report{{Account: "1", ID: "a", Status: StatusActive}, {Account: "1", ID: "b", Status: StatusActive},
 		{Account: "2", ID: "c", Status: StatusActive}, {Account: "2", ID: "d", Status: StatusActive}}
 	if got := StoppedExports(rs, us); len(got) != 1 || got[0].ID != "c" {
@@ -164,5 +170,59 @@ func TestUsageAsOfSkipsStoppedExports(t *testing.T) {
 	done := map[string]*usage.FleetUsage{Key("2", "c"): fleetUsage("2", "c", "2026-05-31T18:00:00Z", nil)}
 	if got := StoppedExports([]Report{r}, done); len(got) != 0 {
 		t.Errorf("a past month's file is stopped because the setup reported since: %+v", got)
+	}
+}
+
+func TestStoppedUsageByDailyRun(t *testing.T) {
+	now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	fresh := now.Add(-5 * time.Hour).Format(time.RFC3339)
+	at := func(u *usage.FleetUsage, updated, export string) *usage.FleetUsage {
+		u.UpdatedAt, u.ExportAt = updated, export
+		return u
+	}
+	us := map[string]*usage.FleetUsage{
+		Key("1", "busy"): at(fleetUsage("1", "busy", "2026-05-20T06:00:00Z", nil), fresh, fresh),
+		// Little use: its last charge is two weeks old, but its run refreshed the file today.
+		Key("1", "quiet"): at(fleetUsage("1", "quiet", "2026-05-06T06:00:00Z", nil), fresh, fresh),
+		// The run stopped on May 4; an apply since refreshed only the report.
+		Key("2", "run"): at(fleetUsage("2", "run", "2026-05-03T18:00:00Z", nil), "2026-05-04T15:00:00Z", "2026-05-04T14:00:00Z"),
+		// The run is fine, but the export it reads stopped on May 15.
+		Key("3", "exp"): at(fleetUsage("3", "exp", "2026-05-15T06:00:00Z", nil), fresh, "2026-05-15T08:00:00Z"),
+	}
+	rs := []Report{
+		{Account: "1", ID: "busy", Month: "2026-05", Status: StatusActive, Source: SourceLambda, ReportedAt: now},
+		{Account: "1", ID: "quiet", Month: "2026-05", Status: StatusActive, Source: SourceLambda, ReportedAt: now},
+		{Account: "2", ID: "run", Month: "2026-05", Status: StatusActive, Source: SourceApply, Version: "1.2.0", ReportedAt: now.Add(-20 * time.Hour)},
+		{Account: "3", ID: "exp", Month: "2026-05", Status: StatusActive, Source: SourceLambda, ReportedAt: now},
+	}
+	got := StoppedUsage(rs, us, nil, "2026-05", now)
+	if len(got) != 2 || got[0].ID != "run" || got[0].Cause != StoppedRun || got[0].Since != "2026-05-04T15:00:00Z" ||
+		got[1].ID != "exp" || got[1].Cause != StoppedExport || got[1].Since != "2026-05-15T08:00:00Z" {
+		t.Fatalf("want the stopped run and the stopped export, not the quiet setup: %+v", got)
+	}
+	if w := StoppedWhy(rs[2], got[0].Cause, got[0].Since); w != "the daily run hasn't reported since May 4 (its last report, on May 19, came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)" {
+		t.Errorf("run: %q", w)
+	}
+	if w := StoppedWhy(rs[3], got[1].Cause, got[1].Since); w != "AWS hasn't written its cost export since May 15; check the export in that account (bedrock-admin doctor)" {
+		t.Errorf("export: %q", w)
+	}
+	// The quiet setup's spend is tracked, and its old charge doesn't hold back the as-of time.
+	UseTrackedSpend(rs, us)
+	if rs[1].SpendFrom != SpendFromUsage || rs[2].SpendFrom == SpendFromUsage {
+		t.Errorf("tracked spend: quiet %q, stopped %q", rs[1].SpendFrom, rs[2].SpendFrom)
+	}
+	if a := UsageAsOf(map[string]*usage.FleetUsage{Key("1", "busy"): us[Key("1", "busy")], Key("1", "quiet"): us[Key("1", "quiet")]}); a != "2026-05-20T06:00:00Z" {
+		t.Errorf("UsageAsOf = %q", a)
+	}
+	// In June, before its first June file, the run that stopped in May shows from last month's file.
+	june := now.AddDate(0, 0, 12)
+	own := map[string]*usage.FleetUsage{Key("2", "run"): us[Key("2", "run")]}
+	cur := map[string]*usage.FleetUsage{Key("1", "busy"): at(&usage.FleetUsage{Account: "1", ID: "busy", Month: "2026-06"}, june.Format(time.RFC3339), "")}
+	if got := StoppedUsage(rs[:3:3], cur, own, "2026-06", june); len(got) != 1 || got[0].ID != "run" {
+		t.Errorf("a run stopped last month isn't flagged this month: %+v", got)
+	}
+	// Viewing a past month, last month's own files don't count.
+	if got := StoppedUsage(rs[:2:2], cur, own, "2026-04", june); len(got) != 0 {
+		t.Errorf("past month: %+v", got)
 	}
 }

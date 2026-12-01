@@ -252,7 +252,7 @@ func TestWriteFleetUsage(t *testing.T) {
 		want        []string
 		not         []string
 	}{
-		{"product", "", []string{"Fleet usage in May 2026 (2 setups, AWS billing data up to May 13 20:00 UTC)",
+		{"product", "", []string{"Fleet usage in May 2026 (2 setups, AWS billing data up to May 13 22:00 UTC)",
 			"PRODUCT  SETUPS  ACTIVE  SPEND (USD)\nrancher       2     3/4        15.00  ████████████████████████\nsuma          1     1/1         1.00  █▋\ntotal         2     4/5        16.00\n",
 			"No daily data from 2/b"}, []string{"3/gone"}},
 		{"product", "suma", []string{", product suma", "suma          1     1/1         1.00"}, []string{"rancher", "total"}},
@@ -482,8 +482,8 @@ func TestWriteFleetShow(t *testing.T) {
 	if err := writeFleetShow(&App{Base: &cliapp.Base{Out: &out}}, fleet.Detail(r, &cur, nil, "2026-05", "", now), "dev", now); err != nil {
 		t.Fatal(err)
 	}
-	if w := "May 2026: $11.00 tracked; its cost export stopped on May 10 18:00 UTC"; !strings.Contains(out.String(), w) || strings.Contains(out.String(), "forecast $") {
-		t.Errorf("a stopped export: no %q, or a forecast:\n%s", w, out.String())
+	if w := "May 2026: $11.00 tracked; later spend is missing: the daily run hasn't reported since May 10; check the bedrock-admin Lambda in that account (bedrock-admin doctor)"; !strings.Contains(out.String(), w) || strings.Contains(out.String(), "forecast $") {
+		t.Errorf("a stopped daily run: no %q, or a forecast:\n%s", w, out.String())
 	}
 }
 
@@ -496,5 +496,32 @@ func TestFleetShowArg(t *testing.T) {
 	code, _, errs = run(t, "show", "111122223333/team-a", "--month", "2999-01")
 	if code == 0 || !strings.Contains(errs, "--month 2999-01 is in the future") {
 		t.Errorf("%d %s", code, errs)
+	}
+}
+
+func TestWriteFleetStoppedDailyRun(t *testing.T) {
+	now := time.Date(2025, 12, 1, 9, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	reports := []fleet.Report{
+		{Account: "111111111111", ID: "ok", Status: fleet.StatusActive, Source: fleet.SourceLambda, ReportedAt: now.Add(-2 * time.Hour), Month: "2025-12"},
+		// The daily run stopped on Nov 4; a manual apply on Nov 30 refreshed only the report.
+		{Account: "222222222222", ID: "cpqa", Status: fleet.StatusActive, Source: fleet.SourceApply, Version: "1.2.0",
+			ReportedAt: time.Date(2025, 11, 30, 15, 13, 0, 0, time.UTC), Month: "2025-11"},
+	}
+	us := map[string]*usage.FleetUsage{"111111111111/ok.json": {Month: "2025-12", UpdatedAt: now.Add(-2 * time.Hour).Format(time.RFC3339)}}
+	own := map[string]*usage.FleetUsage{"222222222222/cpqa.json": {Month: "2025-11", AsOf: "2025-11-03T18:00:00Z", UpdatedAt: "2025-11-04T15:01:00Z"}}
+	summary, stats := fleetSetupStats(reports, us, nil, "", fleet.Pick{}, now)
+	if err := writeFleetSetups(&App{Base: &cliapp.Base{Out: &out}}, fleetSetups{Reports: reports, Usage: us, Summary: summary, Stats: stats, Own: own}, now); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	for _, want := range []string{"daily run stopped",
+		"daily run stopped: 222222222222/cpqa: the daily run hasn't reported since Nov 4 (its last report, on Nov 30, came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Count(s, "daily run stopped") != 2 {
+		t.Errorf("only cpqa is stopped:\n%s", s)
 	}
 }
