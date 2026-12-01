@@ -145,6 +145,15 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		return map[string]*usage.FleetUsage{k: u}
 	}
 	main := monthSeries(one(cur), q.Month, fleet.Pick{}, now)
+	if at := p.Detail.Stats.StoppedAt; len(at) >= len("2006-01-02") {
+		// After its export stopped, the setup's spend is unknown, not $0.
+		last := at[:len("2006-01-02")]
+		for i := range main.Daily {
+			if fmt.Sprintf("%s-%02d", q.Month, i+1) > last {
+				main.Daily[i], main.Cumul[i] = nil, nil
+			}
+		}
+	}
 	p.Charts.Series = append(p.Charts.Series, main)
 	if compare != "" {
 		p.Charts.Series = append(p.Charts.Series, monthSeries(one(prev), compare, fleet.Pick{}, now))
@@ -192,8 +201,8 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		}
 		p.Notices = append(p.Notices, info(fmt.Sprintf("%d users with no calls this month%s have no region yet: Where users call from leaves them out.", p.NoRegion, apply)))
 	}
-	if st := fleet.StoppedExports([]fleet.Report{r}, one(cur)); len(st) > 0 {
-		t, _ := time.Parse(time.RFC3339, st[0].AsOf)
+	if at := p.Detail.Stats.StoppedAt; at != "" {
+		t, _ := time.Parse(time.RFC3339, at)
 		p.Notices = append(p.Notices, warn(fmt.Sprintf("Its cost export stopped updating on %s, so its spend after that date is missing. Run bedrock-admin doctor in account %s to check the export.",
 			t.UTC().Format("Jan 2 15:04 UTC"), r.Account)))
 	}

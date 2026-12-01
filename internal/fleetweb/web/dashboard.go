@@ -215,7 +215,7 @@ func monthSeries(us map[string]*usage.FleetUsage, month string, pick fleet.Pick,
 // forecastOf is the forecast segment of month's series s; nil without a forecast or for a past
 // month.
 func forecastOf(s series, month string, forecast *float64, now time.Time) *forecastLine {
-	if forecast == nil || month != now.UTC().Format("2006-01") || len(s.Cumul) == 0 {
+	if forecast == nil || month != now.UTC().Format("2006-01") || len(s.Cumul) == 0 || s.Cumul[len(s.Cumul)-1] == nil {
 		return nil
 	}
 	n := fleet.DaysIn(month)

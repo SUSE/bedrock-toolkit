@@ -127,6 +127,12 @@ func TestSummarizeFleet(t *testing.T) {
 	if st := StatsOf(reports[0], cur[Key("111122223333", "p")], nil, "2026-05", "2026-04", Pick{}, now); st.CompareUSD == nil || *st.CompareUSD != 0 {
 		t.Fatalf("no compare file: %+v", st)
 	}
+	// p's export stopped on Apr 29, days behind its report: no forecast from the days it missed.
+	stopped := *cur[Key("111122223333", "p")]
+	stopped.AsOf = "2026-04-29T18:00:00Z"
+	if st := StatsOf(reports[0], &stopped, nil, "2026-05", "", Pick{}, now); st.ForecastUSD != nil || st.StoppedAt != stopped.AsOf {
+		t.Fatalf("stopped export: %+v", st)
+	}
 }
 
 func TestRankModels(t *testing.T) {

@@ -22,7 +22,7 @@
 {{if $r.Defaults.LimitUSD}}{{$cap := mulf $r.Defaults.LimitUSD $r.Users.Onboarded}}{{if gt $cap 0.0}}{{$share := pctOf (deref $st.ForecastUSD) $cap}}
 <svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (min100 $share)}}" height="6"/></svg>
 <div class="hint">{{pct $share}} of the sum of user limits (${{dollars $cap}})</div>{{end}}{{end}}
-{{else}}<div class="val">—</div><div class="hint">Needs a complete day of usage in the current month.</div>{{end}}</div>
+{{else if $st.StoppedAt}}<div class="val">—</div><div class="hint">Not forecast: its cost export stopped (see above).</div>{{else}}<div class="val">—</div><div class="hint">Needs a complete day of usage in the current month.</div>{{end}}</div>
 <div class="card kpi"><div class="lbl">Active / onboarded</div><div class="val">{{$p.Active}} <small>/ {{$r.Users.Onboarded}}</small></div>
 <div class="hint">{{add $r.Users.Onboarded (mul -1 $r.Users.SetUp)}} invited, not set up</div></div>
 <div class="card kpi"><div class="lbl">Near limit / paused</div><div class="val">{{$r.Users.NearLimit}} <small>/ {{$r.Users.Paused}}</small></div>

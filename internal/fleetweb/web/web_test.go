@@ -1029,6 +1029,17 @@ func TestUsageNotices(t *testing.T) {
 	if !strings.Contains(body, "Its cost export stopped updating on May 17 10:00 UTC") {
 		t.Errorf("the setup's page doesn't say its export stopped")
 	}
+	var sp setupPage
+	_, js, _ := a.get(t, "/api/setups/444455556666/b1", c)
+	if err := json.Unmarshal([]byte(js), &sp); err != nil || len(sp.Charts.Series) == 0 {
+		t.Fatalf("setup API: %v", err)
+	}
+	if d := sp.Charts.Series[0].Daily; len(d) < 18 || d[16] == nil || d[17] != nil {
+		t.Errorf("days after b1's export stopped should be unknown, not $0: %v", d)
+	}
+	if sp.Detail.Stats.ForecastUSD != nil || !strings.Contains(body, "Not forecast: its cost export stopped") {
+		t.Errorf("b1 is forecast from a stopped export")
+	}
 	_, body, _ = a.get(t, "/setups/111122223333/a1", c)
 	if strings.Contains(body, "cost export stopped") || !strings.Contains(body, "Not split by model: released bedrock-admin versions") {
 		t.Errorf("a1's page: an export flagged as stopped, or no word that it isn't split by model")

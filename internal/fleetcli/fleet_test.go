@@ -476,6 +476,15 @@ func TestWriteFleetShow(t *testing.T) {
 			t.Errorf("lacks %q:\n%s", w, out.String())
 		}
 	}
+	cur := *us["1/a.json"]
+	cur.AsOf = "2026-05-10T18:00:00Z"
+	out.Reset()
+	if err := writeFleetShow(&App{Base: &cliapp.Base{Out: &out}}, fleet.Detail(r, &cur, nil, "2026-05", "", now), "dev", now); err != nil {
+		t.Fatal(err)
+	}
+	if w := "May 2026: $11.00 tracked; its cost export stopped on May 10 18:00 UTC"; !strings.Contains(out.String(), w) || strings.Contains(out.String(), "forecast $") {
+		t.Errorf("a stopped export: no %q, or a forecast:\n%s", w, out.String())
+	}
 }
 
 func TestFleetShowArg(t *testing.T) {

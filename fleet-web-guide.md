@@ -538,7 +538,8 @@ user counts only (`report.include_emails` off, the default up to bedrock-admin 1
 such notice on **Users**; setups without the day's usage file or whose cost export stopped
 updating are others on the usage pages, the dashboard and the setup's own page. An export counts
 as stopped when it is more than 2 days behind the newest one in view or, for a setup on its own,
-behind its own latest report.
+behind its own latest report. Such a setup has no forecast, and its days after the export stopped
+show **—** rather than $0, here and in `bedrock-fleet show`.
 
 AWS bills each day about a day later, so on the 1st nothing of the new month is billed yet. Until
 it is, the dashboard, the usage pages (products, models, regions, spend) and `/me` show the
