@@ -116,7 +116,7 @@ kbd{font:11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid 
 .popover a{display:flex;gap:8px;align-items:flex-start;padding:8px;border-radius:6px;color:var(--text)}
 .popover a:hover{background:var(--panel2);text-decoration:none}
 .popover a .ico{color:var(--warn-ink);flex:none;margin-top:2px}
-.scope{display:inline-block;max-width:200px;height:24px;line-height:22px;padding:0 10px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scope{position:relative;display:inline-block;max-width:200px;height:24px;line-height:22px;padding:0 10px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 dialog.find{width:min(560px,calc(100vw - 32px));margin:12vh auto auto;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);box-shadow:0 24px 64px rgba(0,0,0,.35)}
 dialog.find::backdrop{background:rgba(16,24,40,.5)}
 .find-box{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);color:var(--muted)}
