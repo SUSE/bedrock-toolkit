@@ -326,7 +326,7 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 	switch q.By {
 	case "user":
 		if len(q.Accounts) == 0 && len(q.Status) == 0 {
-			return result{Title: "Users", Notices: []notice{info("Pick an account to list its users, or a status to list such users of every account: like fleet report --by user, the page lists one account's users at a time.")}}, nil
+			return result{Title: "Users", Notices: []notice{info("Pick an account to list its users, or pick a status (such as paused) to find those users across every account.")}}, nil
 		}
 		return byUser(reports, q), nil
 	case "product", "region", "model":
