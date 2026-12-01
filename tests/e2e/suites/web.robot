@@ -1,10 +1,12 @@
 *** Settings ***
 Documentation       The web app in a browser, with no AWS: bedrock-fleet-web serve reads a fake S3 bucket
-...                 (moto) seeded with a year of reports, usage and groups, and stores it in SQLite. The
-...                 dev sign-in stands in for the identity provider, so a global admin and a group admin
-...                 are two app instances with different IdP groups. Headless Chromium (Playwright)
-...                 loads the pages; every test fails on a console error, such as a CSP violation.
-...                 The numbers themselves are covered by the Go unit tests.
+...                 (moto) seeded with a year of reports, usage and groups, and stores it in SQLite. Most
+...                 instances use the dev sign-in, which signs everyone in as one IAM role, so a global
+...                 admin and a group admin are two instances. One instance uses the AWS sign-in: a fake
+...                 STS answers for a few access keys, and bedrock-fleet web login --no-browser prints
+...                 the link the browser opens. Headless Chromium (Playwright) loads the pages; every
+...                 test fails on a console error, such as a CSP violation. The numbers themselves are
+...                 covered by the Go unit tests.
 Library             ../lib/FleetWeb.py
 Library             String
 Library             Collections
@@ -12,13 +14,6 @@ Suite Setup         Start The Fleet
 Suite Teardown      Stop Everything
 Test Teardown       No Browser Errors
 Test Tags           web
-
-
-*** Variables ***
-${GLOBAL_GROUP}     fleet-admins
-${GROUP_IDP}        fleet-platform
-${ACCOUNT_IDP}      fleet-apac-admins
-${SETUP_IDP}        fleet-eu-dev
 
 
 *** Test Cases ***
@@ -585,7 +580,7 @@ A Group Admin Sees Only Their Group
     No Browser Errors Except Status Pages
 
 An Account Admin Sees Only Their Account
-    [Documentation]    An IdP group mapped to an account (_accounts/) sees that account's setups and
+    [Documentation]    A role mapped to an account (_accounts/) sees that account's setups and
     ...    their users, without the groups, access and sign-ins pages; other accounts are refused.
     Sign In As    account
     ${role}=    Get Text    .acct .role
@@ -623,7 +618,7 @@ An Account Admin Sees Only Their Account
     No Browser Errors Except Status Pages
 
 An Account Admin Of One Setup Sees Only That Setup
-    [Documentation]    An IdP group mapped to one setup of an account (setups in _accounts/) sees
+    [Documentation]    A role mapped to one setup of an account (setups in _accounts/) sees
     ...    that setup and its users, never the account's other setups.
     Sign In As    setup
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
@@ -704,7 +699,7 @@ Sign-Ins Filter And Page
     Set Viewport Size    1107    800
     Go To    /access
     ${wrapped}=    Run JavaScript    [...document.querySelectorAll('.chips code, #access-groups td.key a')].filter(c => c.getClientRects().length > 1 || c.getBoundingClientRect().height > 30).length
-    Should Be Equal As Integers    ${wrapped}    0    account IDs, IdP groups and group names stay on one line
+    Should Be Equal As Integers    ${wrapped}    0    account IDs, roles and group names stay on one line
     ${cut}=    Run JavaScript    [...document.querySelectorAll('.chips code')].filter(c => c.scrollWidth > c.clientWidth && c.title !== c.textContent).length
     Should Be Equal As Integers    ${cut}    0    a cut chip has its full value in the tooltip
     Set Viewport Size    1440    900
@@ -718,9 +713,71 @@ Sign-Ins Filter And Page
     Take Screenshot    audit
     No Browser Errors Except Status Pages
 
+AWS Sign-In Gives Each Level Its Scope
+    [Documentation]    bedrock-fleet web login signs a GetCallerIdentity request with the person's AWS
+    ...    credentials; the app checks it with STS (here a fake) and the browser opens the one-time
+    ...    link it prints. The role decides the access: a global admin role (glob), a group's reader,
+    ...    an account's or a setup's role, a Bedrock user's personal role (My usage) or none.
+    [Template]    Signing In With AWS Shows
+    AKIDGLOBAL     Global admin                       /
+    AKIDGROUP      Group admin: platform-team         /
+    AKIDACCOUNT    Account admin: apac (777788889999)    /
+    AKIDSETUP      Account admin: 444455556666/eu     /
+    AKIDUSER       My usage                           /me
+    AKIDNONE       No access                          /
+
+The AWS Sign-In Link Works Once
+    [Documentation]    The link holds a one-time code: a second use, or an unknown key, signs nobody in.
+    ${code}    ${out}=    Web Login    aws    AKIDGLOBAL
+    Should Be Equal As Integers    ${code}    0
+    Should Contain    ${out}    Signed in as arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_FleetAdmin_0a1b2c/achen@example.com
+    Should Contain    ${out}    Access: global
+    ${link}=    Get Regexp Matches    ${out}    https?://\\S+/login/aws\\?code=\\S+
+    Sign In With AWS    first    aws    AKIDGROUP
+    ${status}=    Open Link Again    ${link}[0]
+    Should Be Equal As Integers    ${status}    200
+    ${status}=    Open Link Again    ${link}[0]
+    Should Be Equal As Integers    ${status}    400    a used code signs nobody in
+    ${code}    ${out}=    Web Login    aws    AKIDUNKNOWN
+    Should Not Be Equal As Integers    ${code}    0
+    Should Contain    ${out}    STS
+    No Browser Errors Except Status Pages
+
+My Usage Shows Only The User's Own Spend
+    [Documentation]    A Bedrock user (their personal bedrock-user role) sees their own spend, limit,
+    ...    status and models, and nothing of other people, setups or totals.
+    Sign In With AWS    user    aws    AKIDUSER
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /me
+    ${h1}=    Get Text    h1
+    Should Be Equal    ${h1}    My usage
+    Page Should Contain    dev-user02@example.com
+    ${nav}=    Count Elements    aside nav a[href="/setups"], aside nav a[href="/users"], aside nav a[href="/groups"], aside nav a[href="/access"]
+    Should Be Equal As Integers    ${nav}    0
+    ${months}=    Count Elements    \#me-months .hb
+    Should Be Equal As Integers    ${months}    6
+    ${models}=    Count Elements    \#me-models .hb
+    Should Be True    ${models} > 0
+    ${status}=    Get Text    \#me-status
+    Should Be Equal    ${status}    active
+    ${body}=    Get Text    main
+    Should Not Contain    ${body}    dev-user01
+    Should Not Contain    ${body}    research
+    FOR    ${page}    IN    /setups    /users    /setups/111122223333/dev    /access
+        Go To    ${page}
+        ${path}=    Current Path
+        Should Be Equal    ${path}    /me    admin pages send a user to My usage
+    END
+    FOR    ${page}    IN    /api/dashboard    /api/search    /users?format=csv
+        ${status}=    Go To    ${page}
+        Should Be Equal As Integers    ${status}    403
+    END
+    Take Screenshot    me
+    No Browser Errors Except Status Pages
+
 Sign Out Ends The Session
     [Documentation]    Sign out (a CSRF-checked POST) drops the session cookie. With the dev sign-in,
-    ...    the next page signs in again at once; with an identity provider it would ask.
+    ...    the next page signs in again at once; with the AWS sign-in it would need web login.
     Sign In As    global
     @{cookies}=    Cookie Names
     Should Not Be Empty    ${cookies}
@@ -740,10 +797,30 @@ Sign Out Ends The Session
 Start The Fleet
     ${n}=    Start Fake Fleet
     Log    seeded ${n} objects
-    Start Web App    global    ${GLOBAL_GROUP}
-    Start Web App    group    ${GROUP_IDP}
-    Start Web App    account    ${ACCOUNT_IDP}
-    Start Web App    setup    ${SETUP_IDP}
+    Start Web App    global
+    Start Web App    group
+    Start Web App    account
+    Start Web App    setup
+    Start Web App With AWS Sign In    aws
+
+Signing In With AWS Shows
+    [Arguments]    ${key}    ${role}    ${home}
+    ${out}    ${status}=    Sign In With AWS    ${key}    aws    ${key}
+    ${path}=    Current Path
+    Should Be Equal    ${path}    ${home}
+    IF    "${role}" == "No access"
+        Should Be Equal As Integers    ${status}    403
+        Page Should Contain    arn:aws:iam::111122223333:role/ReadOnly
+    ELSE IF    "${role}" == "My usage"
+        Should Be Equal As Integers    ${status}    200
+        ${h1}=    Get Text    h1
+        Should Be Equal    ${h1}    ${role}
+    ELSE
+        Should Be Equal As Integers    ${status}    200
+        ${got}=    Get Text    .acct .role
+        Should Be Equal    ${got}    ${role}
+    END
+    No Browser Errors Except Status Pages
 
 No Browser Errors Except Status Pages
     [Documentation]    The 400, 403 and 404 pages log the failed load as a console error; nothing else may.

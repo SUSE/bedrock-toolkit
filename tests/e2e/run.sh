@@ -13,8 +13,8 @@
 #   Reports: results/<suite>-<UTC time>/report.html; results/latest points to the newest.
 #   Needs Docker (or E2E_RUNTIME=podman); Go on the host is optional (else a golang image builds).
 #   ~/.aws is mounted into the container. Every suite but cli and web uses a real AWS account; web
-#   runs in its own image (Dockerfile.web: Playwright's, with Chromium) against a fake S3, next to
-#   a Keycloak container as the identity provider, on a network of their own.
+#   runs in its own image (Dockerfile.web: Playwright's, with Chromium) against a fake S3 and a
+#   fake STS.
 #   Examples: ./run.sh cli    ./run.sh users --test "Pause*"    ./run.sh billing --include phase1
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -26,8 +26,6 @@ image=bedrock-e2e:$(cat Dockerfile requirements.txt | shasum | cut -c1-12)
 usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 die() { echo "error: $*" >&2; exit 1; }
 web_image=bedrock-e2e-web:$(cat Dockerfile.web requirements-web.txt | shasum | cut -c1-12)
-# The web suite's identity provider, pinned by digest (26.8.2, multi-arch).
-keycloak_image=quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
 build_image() { "$runtime" build -t "$image" .; }
 build_web_image() { "$runtime" build -t "$web_image" -f Dockerfile.web .; }
 
@@ -81,27 +79,10 @@ if [ "$suite" = web ] || [ "$suite" = web-preview ]; then
     exec "${run[@]}" ${tty[@]+"${tty[@]}"} -p 127.0.0.1:8088:8088 -p 127.0.0.1:8089:8089 -e PREVIEW_FORWARD=1 \
       "$web_image" python3 lib/FleetWeb.py preview
   fi
-  # Keycloak with the test realm, reachable as http://keycloak:8080 from the test container only.
-  # Its admin password is new each run; the realm is imported fresh, so every run starts the same.
   out=results/web-$(date -u +%Y%m%dT%H%M%SZ)
   mkdir -p "$out"
   ln -sfn "$(basename "$out")" results/latest
-  net=bedrock-e2e-web-$$ kc=bedrock-e2e-keycloak-$$
-  kc_password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-  # shellcheck disable=SC2329 # run by the trap
-  cleanup() {
-    "$runtime" logs "$kc" >"$out/keycloak.log" 2>&1 || true
-    "$runtime" rm -f "$kc" >/dev/null 2>&1 || true
-    "$runtime" network rm "$net" >/dev/null 2>&1 || true
-  }
-  trap cleanup EXIT
-  "$runtime" network create "$net" >/dev/null
-  "$runtime" run -d --rm --name "$kc" --network "$net" --network-alias keycloak \
-    -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD="$kc_password" \
-    -v "$here/resources/keycloak:/opt/keycloak/data/import:ro" "$keycloak_image" start-dev --import-realm >/dev/null
-  "${run[@]}" --network "$net" -e E2E_OIDC_ISSUER=http://keycloak:8080/realms/fleet -e E2E_OIDC_ADMIN_USER=admin \
-    -e E2E_OIDC_ADMIN_PASSWORD="$kc_password" "$web_image" \
-    robot --outputdir "$out" --console verbose --debugfile debug.log "$@" suites/web.robot suites/web-oidc.robot
+  "${run[@]}" "$web_image" robot --outputdir "$out" --console verbose --debugfile debug.log "$@" suites/web.robot
   exit
 fi
 "$runtime" image inspect "$image" >/dev/null 2>&1 || build_image

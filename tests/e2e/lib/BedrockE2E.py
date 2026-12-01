@@ -1172,8 +1172,8 @@ class BedrockE2E:
             "BEDROCK_FLEET_REGION": s["REGION"],
             "BEDROCK_FLEET_DATABASE_URL": "sqlite:" + str(self.work / "fleet-web.db"),
             "BEDROCK_FLEET_SESSION_SECRET": secrets.token_urlsafe(48),
-            "BEDROCK_FLEET_DEV_IDP_GROUPS": "e2e-global",
-            "BEDROCK_FLEET_GLOBAL_IDP_GROUPS": "e2e-global",
+            "BEDROCK_FLEET_DEV_ROLE": "arn:aws:iam::111122223333:role/e2e-global",
+            "BEDROCK_FLEET_GLOBAL_ROLES": "arn:aws:iam::111122223333:role/e2e-global",
             "BEDROCK_FLEET_PULL_INTERVAL": pull_interval,
         })
         self._fleet_log = open(self.work / "bedrock-fleet-web.log", "a")

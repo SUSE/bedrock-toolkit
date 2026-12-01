@@ -2,10 +2,10 @@
 
 It starts moto (a fake S3) in-process, seeds a fleet bucket with a year of reports, usage and
 groups, starts bedrock-fleet-web serve against it with SQLite, and drives the pages in headless Chromium
-with Playwright. With the dev sign-in, each app instance signs everyone in with fixed IdP groups, so
-a global admin and a group admin are two instances. With an identity provider (Keycloak, which
-run.sh web starts; E2E_OIDC_ISSUER), the browser signs in on its login page, and the IdP admin API
-changes users' groups.
+with Playwright. With the dev sign-in, each app instance signs everyone in as one fixed IAM role, so
+a global admin and a group admin are two instances. The AWS sign-in instance checks sign-in requests
+with a fake STS started here, which knows a few access keys: bedrock-fleet web login --no-browser
+signs one in and the browser opens the link it prints.
 
     python3 lib/FleetWeb.py preview    the same data and two instances, until Ctrl-C (run.sh web-preview)
 """
@@ -33,7 +33,29 @@ BIN = Path(os.environ.get("E2E_BIN", HERE / "bin"))
 
 BUCKET = "bedrock-fleet-reports-111122223333"
 REGION = "us-west-2"
-GLOBAL_GROUP = "fleet-admins"
+GLOBAL_ROLES = "arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*"
+
+
+def role(account, name):
+    return f"arn:aws:iam::{account}:role/{name}"
+
+
+# The dev sign-in's role of each kind of admin, and the AWS sign-in's identities: the fake STS's
+# access key ID, by level, signs in as this ARN.
+DEV_ROLES = {
+    "global": role("111122223333", "AWSReservedSSO_FleetAdmin_0a1b2c"),
+    "group": role("111122223333", "fleet-platform"),
+    "account": role("777788889999", "fleet-apac-admins"),
+    "setup": role("444455556666", "fleet-eu-dev"),
+}
+STS_KEYS = {
+    "AKIDGLOBAL": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_FleetAdmin_0a1b2c/achen@example.com",
+    "AKIDGROUP": "arn:aws:sts::111122223333:assumed-role/fleet-platform/pat@example.com",
+    "AKIDACCOUNT": "arn:aws:sts::777788889999:assumed-role/fleet-apac-admins/frank@example.com",
+    "AKIDSETUP": "arn:aws:sts::444455556666:assumed-role/fleet-eu-dev/erin@example.com",
+    "AKIDUSER": "arn:aws:sts::111122223333:assumed-role/bedrock-user-dev-dev-user02/dev-user02@example.com",
+    "AKIDNONE": "arn:aws:sts::111122223333:assumed-role/ReadOnly/dave@example.com",
+}
 MODELS = ["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5", "claude-sonnet-4", "claude-3-7-sonnet"]
 
 # account, id, home region, product, onboarded, monthly spend scale, how it ends (None: active).
@@ -45,15 +67,17 @@ SETUPS = [
     ("777788889999", "apac", "ap-northeast-1", "ide", 12, 400, None),
     ("777788889999", "apacold", "ap-southeast-2", "ide", 5, 150, ("moved", 3)),
 ]
+# (name, member accounts, reader role names in the first member's account)
 GROUPS = [
     ("platform-team", ["111122223333"], ["fleet-platform"]),
     ("eu-products", ["444455556666"], ["fleet-eu"]),
     ("apac", ["777788889999"], ["fleet-apac"]),
 ]
-# Account admins (web app only): account, name, IdP groups.
-# (account, name, account-wide IdP groups, {setup ID: IdP groups})
+# Account admins (web app only): (account, name, account-wide role names, {setup ID: role names})
 ACCOUNT_ADMINS = [("777788889999", "apac-ide", ["fleet-apac-admins"], {}),
                   ("444455556666", "", [], {"eu": ["fleet-eu-dev"]})]
+# How many of each setup's users have their own spend in the usage files (My usage).
+TRACKED_PEOPLE = 3
 ACCOUNT_NAMES = "111122223333=platform,444455556666=eu-products,777788889999=apac"
 CROSS = {"us-west-2": ["us-east-1", "us-east-2"], "us-east-1": ["us-west-2"], "eu-central-1": ["eu-west-1", "eu-west-3"],
          "eu-west-1": ["eu-central-1"], "ap-northeast-1": ["ap-northeast-3"], "ap-southeast-2": ["ap-southeast-4"]}
@@ -105,7 +129,7 @@ def fleet_objects(now=None):
         for mi, month in enumerate(months[: last + 1]):
             ndays = _days_in(month)
             if month == cur:
-                ndays = now.day - 1
+                ndays = max(now.day - 1, 1)  # on the 1st, today so far
             if ndays <= 0:
                 continue
             mw = _model_weights(mi)
@@ -126,19 +150,27 @@ def fleet_objects(now=None):
                 total += usd
             total = round(total, 2)
             active = min(onboarded, round(peak * 1.3))
+            people_usage = []
+            for i in range(TRACKED_PEOPLE):
+                share = rng.uniform(0.02, 0.08)
+                pdays = [{"date": d["date"], "usd": round(d["tracked_usd"] * share, 2)} for d in days]
+                people_usage.append({"role": f"bedrock-user-{sid}-{sid}-user{i + 1:02d}",
+                                     "tracked_usd": round(sum(x["usd"] for x in pdays), 2), "days": pdays,
+                                     "models": [{"key": k, "usd": round(total * share * x / sum(ws), 2)} for k, x in zip(keys, ws)]})
             asof = now - dt.timedelta(hours=6) if month == cur else dt.datetime.fromisoformat(month + "-01T00:00:00+00:00") + dt.timedelta(days=_days_in(month) + 1)
             objs[f"{acc}/{sid}/usage/{month}.json"] = {
                 "schema": 1, "account": acc, "id": sid, "month": month, "as_of": _iso(asof), "days": days,
                 "products": [{"product": product, "active_users": active, "onboarded": onboarded, "tracked_usd": total,
                               "regions": _slices(rng, total, regions, rweights, active),
-                              "models": _slices(rng, total, keys, ws, active)}]}
+                              "models": _slices(rng, total, keys, ws, active)}],
+                "people": people_usage}
             month_total = total
         month = months[last]
         set_up = onboarded - 2
         people = []
         for i in range(onboarded):
             spend = round(month_total / onboarded * rng.uniform(0.3, 1.7), 2)
-            people.append({"email": f"{sid}-user{i + 1:02d}@example.com", "kind": "sso" if i % 7 else "iam-user",
+            people.append({"email": f"{sid}-user{i + 1:02d}@example.com", "role": f"bedrock-user-{sid}-{sid}-user{i + 1:02d}", "kind": "sso" if i % 7 else "iam-user",
                            "product": product, "set_up": i < set_up, "paused": i == 0 and sid == "dev",
                            "spend_usd": spend if not end else 0, "limit_usd": 100.0, "regions": regions[: 1 + i % 2]})
         near = sum(1 for p in people if p["spend_usd"] >= 80)
@@ -160,18 +192,18 @@ def fleet_objects(now=None):
         if end and end[0] == "moved":
             report["moved_to"] = "apac"
         objs[f"{acc}/{sid}.json"] = report
-    for name, members, idp in GROUPS:
+    for name, members, readers in GROUPS:
         objs[f"_groups/{name}.json"] = {"schema": 1, "name": name, "members": members,
-                                        "readers": [f"arn:aws:iam::{members[0]}:role/fleet-reader"], "idp_groups": idp,
+                                        "readers": [role(members[0], r) for r in readers],
                                         "access_point": "bedrock-" + name, "updated_at": _iso(now - dt.timedelta(days=20))}
-    for acc, name, idp, setups in ACCOUNT_ADMINS:
+    for acc, name, roles, setups in ACCOUNT_ADMINS:
         m = {"schema": 1, "account": acc, "updated_at": _iso(now - dt.timedelta(days=10))}
         if name:
             m["name"] = name
-        if idp:
-            m["idp_groups"] = idp
+        if roles:
+            m["roles"] = [role(acc, r) for r in roles]
         if setups:
-            m["setups"] = {sid: {"idp_groups": g} for sid, g in setups.items()}
+            m["setups"] = {sid: {"roles": [role(acc, r) for r in rs]} for sid, rs in setups.items()}
         objs[f"_accounts/{acc}.json"] = m
     return objs
 
@@ -206,6 +238,8 @@ class Fleet:
         self.moto = None
         self.endpoint = ""
         self.apps = {}
+        self.sts = None
+        self.sts_url = ""
 
     def start_bucket(self, port=0):
         import boto3
@@ -224,12 +258,11 @@ class Fleet:
             s3.put_object(Bucket=BUCKET, Key=key, Body=json.dumps(body).encode(), ContentType="application/json")
         return len(objs)
 
-    def start_app(self, name, groups, port=0, base="", oidc=None):
-        """Starts bedrock-fleet-web serve on 127.0.0.1:port, signing everyone in with groups (comma-separated).
+    def start_app(self, name, dev_role, port=0, base="", sts=""):
+        """Starts bedrock-fleet-web serve on 127.0.0.1:port, signing everyone in as dev_role (an IAM role ARN).
 
-        With oidc (a dict of BEDROCK_FLEET_ settings without the prefix), it signs in with that IdP
-        instead, and groups is ignored. base is the URL the browser uses, http://127.0.0.1:<port> by
-        default. Returns it.
+        With sts (the fake STS's URL), it uses the AWS sign-in instead, and dev_role is ignored.
+        base is the URL the browser uses, http://127.0.0.1:<port> by default. Returns it.
         """
         port = port or _free_port()
         base = base or f"http://127.0.0.1:{port}"
@@ -241,12 +274,12 @@ class Fleet:
             "BEDROCK_FLEET_DATABASE_URL": f"sqlite:{self.work / (name + '.db')}",
             "BEDROCK_FLEET_BASE_URL": base, "BEDROCK_FLEET_LISTEN": f"127.0.0.1:{port}",
             "BEDROCK_FLEET_SESSION_SECRET": secrets.token_hex(16),
-            "BEDROCK_FLEET_GLOBAL_IDP_GROUPS": GLOBAL_GROUP, "BEDROCK_FLEET_DEV_IDP_GROUPS": groups,
+            "BEDROCK_FLEET_GLOBAL_ROLES": GLOBAL_ROLES, "BEDROCK_FLEET_DEV_ROLE": dev_role,
             "BEDROCK_FLEET_DISCOVER_QUEUE": "false", "BEDROCK_FLEET_ACCOUNT_NAMES": ACCOUNT_NAMES,
         })
-        if oidc:
-            del env["BEDROCK_FLEET_DEV_IDP_GROUPS"]
-            env.update({"BEDROCK_FLEET_" + k: v for k, v in oidc.items()})
+        if sts:
+            del env["BEDROCK_FLEET_DEV_ROLE"]
+            env["BEDROCK_FLEET_STS_ENDPOINT"] = sts
         log = open(self.work / f"{name}.log", "wb")
         proc = subprocess.Popen([str(BIN / "bedrock-fleet-web"), "serve"], env=env, stdout=log, stderr=subprocess.STDOUT)
         self.apps[name] = (proc, log, base)
@@ -274,6 +307,46 @@ class Fleet:
         if self.moto:
             self.moto.stop()
             self.moto = None
+        if self.sts:
+            self.sts.shutdown()
+            self.sts.server_close()
+            self.sts = None
+
+    def start_sts(self):
+        """Starts the fake STS; returns its URL. It answers GetCallerIdentity for the access key
+        that signed the request (STS_KEYS), without checking the signature (the Go unit tests do),
+        and refuses unknown keys like STS does."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
+                m = re.search(r"Credential=([A-Z0-9]+)/", self.headers.get("Authorization", ""))
+                arn = STS_KEYS.get(m.group(1)) if m else None
+                if body != "Action=GetCallerIdentity&Version=2011-06-15" or not self.headers.get("Host", "").startswith("sts."):
+                    arn = None
+                if not arn:
+                    out, code = ("<ErrorResponse><Error><Code>InvalidClientTokenId</Code>"
+                                 "<Message>The security token included in the request is invalid.</Message></Error></ErrorResponse>"), 403
+                else:
+                    acct = arn.split(":")[4]
+                    out, code = (f"<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>{arn}</Arn>"
+                                 f"<UserId>AROAEXAMPLE:{arn.rsplit('/', 1)[1]}</UserId><Account>{acct}</Account>"
+                                 "</GetCallerIdentityResult></GetCallerIdentityResponse>"), 200
+                data = out.encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "text/xml")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        self.sts = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.sts.serve_forever, daemon=True).start()
+        self.sts_url = f"http://127.0.0.1:{self.sts.server_address[1]}"
+        return self.sts_url
 
 
 class FleetWeb:
@@ -290,9 +363,6 @@ class FleetWeb:
         self.page = None
         self.base = ""
         self.errors = []
-        self.idp = IdP.from_env()
-        # (user, group) pairs removed at the IdP, put back at the end.
-        self.removed = []
 
     # --- the fleet and the app
 
@@ -303,9 +373,15 @@ class FleetWeb:
         self.fleet = Fleet(out)
         return self.fleet.start_bucket()
 
-    def start_web_app(self, name, groups):
-        """Starts bedrock-fleet-web serve as `name`, signing everyone in with IdP `groups`. Returns its base URL."""
-        return self.fleet.start_app(name, groups)
+    def start_web_app(self, name, level=None):
+        """Starts bedrock-fleet-web serve as `name`, signing everyone in as the dev role of `level`
+        (global, group, account or setup; default name). Returns its base URL."""
+        return self.fleet.start_app(name, DEV_ROLES[level or name])
+
+    def start_web_app_with_aws_sign_in(self, name):
+        """Starts the fake STS and bedrock-fleet-web serve as `name` with the AWS sign-in checked by
+        it. Returns its base URL."""
+        return self.fleet.start_app(name, "", sts=self.fleet.sts_url or self.fleet.start_sts())
 
     def add_sign_ins(self, name, count):
         """Adds count sign-in events to app `name`'s database, an hour apart going back from now:
@@ -324,44 +400,10 @@ class FleetWeb:
                            (now - (i + 1) * 3_600_000, event, "s-" + email, email, roles, ip, f"10.0.0.2:5555 (forwarded for {ip})"))
         db.close()
 
-    def start_web_app_with_the_idp(self, name, client_id, scopes="openid,email,profile", group_refresh="1m",
-                                   idp_logout=False):
-        """Starts bedrock-fleet-web serve as `name`, signing in with the IdP's client `client_id`. With
-        idp_logout, Sign out ends the IdP session too. Returns its base URL."""
-        self._need_idp()
-        return self.fleet.start_app(name, "", oidc={
-            "OIDC_ISSUER": self.idp.issuer, "OIDC_CLIENT_ID": client_id, "OIDC_CLIENT_SECRET": IdP.CLIENT_SECRET,
-            "OIDC_SCOPES": scopes, "GROUP_REFRESH": group_refresh,
-            "OIDC_IDP_LOGOUT": "true" if str(idp_logout).lower() == "true" else "false"})
-
-    def wait_for_the_idp(self, timeout=120):
-        """Waits until the IdP serves the realm's discovery document; skips the suite without an IdP."""
-        self._need_idp()
-        self.idp.wait(float(timeout))
-
-    def _need_idp(self):
-        if not self.idp:
-            from robot.libraries.BuiltIn import BuiltIn
-            BuiltIn().skip("no identity provider: set E2E_OIDC_ISSUER, or use run.sh web, which starts Keycloak")
-
-    def remove_from_idp_group(self, user, group):
-        self.idp.set_group(user, group, False)
-        self.removed.append((user, group))
-
-    def idp_offline_sessions(self, user, client_id):
-        """The number of the user's offline sessions (offline_access refresh tokens) for the client."""
-        return self.idp.offline_sessions(user, client_id)
-
     def stop_everything(self):
         for s in self.sessions.values():
             s["ctx"].close()
         self.sessions = {}
-        for user, group in self.removed:
-            try:
-                self.idp.set_group(user, group, True)
-            except Exception as e:  # the IdP may be gone; run.sh starts a fresh one each run
-                print(f"can't put {user} back in {group}: {e}", file=sys.stderr)
-        self.removed = []
         if self.browser:
             self.browser.close()
         if self.pw:
@@ -389,13 +431,10 @@ class FleetWeb:
                                        accept_downloads=True)
         ctx.set_default_timeout(15000)
         page = ctx.new_page()
-        navs = []
         page.on("console", lambda m: m.type == "error" and self.errors.append(f"console: {m.text}"))
         page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         page.on("requestfailed", lambda r: self.errors.append(f"request failed: {r.url} {r.failure}"))
-        # Every page request, redirects included (a redirect never commits a page).
-        page.on("request", lambda q: q.is_navigation_request() and q.frame == page.main_frame and navs.append(q.url))
-        self.sessions[name] = {"ctx": ctx, "page": page, "base": self.fleet.apps[app][2], "navs": navs}
+        self.sessions[name] = {"ctx": ctx, "page": page, "base": self.fleet.apps[app][2]}
         self.switch_to_session(name)
 
     def switch_to_session(self, name):
@@ -409,62 +448,48 @@ class FleetWeb:
         self.page.goto(f"{self.base}/login?next={urllib.request.quote(path, safe='')}")
         self.page.wait_for_load_state("load")
 
-    def sign_in_with_the_idp(self, session, app, path="/", user=None):
-        """Opens a browser session on instance `app` and signs in as `user` (default: the session's
-        name) on the IdP's login page.
+    def web_login(self, app, key, *args):
+        """Runs bedrock-fleet web login --no-browser against instance `app` with the fake STS's access
+        key `key` (STS_KEYS). Returns the exit code and the output (stdout and stderr)."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "BEDROCK_FLEET_"))}
+        env.update({"AWS_ACCESS_KEY_ID": key, "AWS_SECRET_ACCESS_KEY": "fake-secret", "AWS_REGION": REGION,
+                    "AWS_CONFIG_FILE": "/dev/null", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
+                    "AWS_EC2_METADATA_DISABLED": "true", "HOME": str(self.fleet.work)})
+        r = subprocess.run([str(BIN / "bedrock-fleet"), "web", "login", "--no-browser", *args, self.fleet.apps[app][2]],
+                           env=env, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
 
-        It opens path signed out, so the app sends the browser to /login and on to the IdP; it fills
-        the credentials there and waits until the IdP sends it back to the app. Returns the URL of
-        the IdP's login page and the status of the app's page it lands on.
-        """
-        self._need_idp()
-        user = user or session
+    def sign_in_with_aws(self, session, app, key, path=""):
+        """Signs in on instance `app` as the fake STS's access key `key` the way a person does:
+        bedrock-fleet web login --no-browser prints a link, which a new browser session (`session`)
+        opens. Then opens path, if given. Returns the CLI's output and the status of the page."""
+        code, out = self.web_login(app, key)
+        if code != 0:
+            raise AssertionError(f"web login failed ({code}): {out}")
+        m = re.search(r"https?://\S+/login/aws\?code=\S+", out)
+        if not m:
+            raise AssertionError("no sign-in link in: " + out)
+        self.errors = []
         self._open_session(session, app)
-        self.page.goto(self.base + path)
-        self.page.locator("#username").wait_for()
-        login = self.page.url
-        if not login.startswith(self.idp.issuer + "/"):
-            raise AssertionError(f"expected the IdP's login page, got {login}")
-        self.page.fill("#username", user)
-        self.page.fill("#password", IdP.PASSWORD)
-        with self.page.expect_navigation(url=lambda u: u.startswith(self.base + "/")) as nav:
-            self.page.click("#kc-login")
+        r = self.page.goto(m.group())
         self.page.wait_for_load_state("load")
-        return login, nav.value.status if nav.value else 0
+        status = r.status if r else 0
+        if path:
+            status = self.go_to(path)
+        return out, status
+
+    def open_link_again(self, link):
+        """Opens link in the current session; returns the status."""
+        r = self.page.goto(link)
+        self.page.wait_for_load_state("load")
+        return r.status if r else 0
 
     def sign_out(self):
-        """Clicks Sign out and waits until the browser is back on the app's /signed-out page, by
-        way of the IdP when the app signs out there too. Sign out is in the account menu."""
+        """Clicks Sign out (in the account menu) and waits for the app's /signed-out page."""
         self.page.locator(".acct summary").click()
         self.page.locator('form[action="/logout"] button').first.click()
         self.page.wait_for_url(lambda u: u.startswith(self.base + "/signed-out"))
         self.page.wait_for_load_state("load")
-
-    def the_idp_asks_for_a_password(self, path="/"):
-        """Opens path signed out: True when the IdP shows its login form, False when its single
-        sign-on sends the browser back to the app without one."""
-        self._need_idp()
-        self.page.goto(self.base + path)
-        deadline = time.time() + 15
-        while time.time() < deadline:
-            self.page.wait_for_load_state("load")
-            if self.page.url.startswith(self.base + "/"):
-                return False
-            if self.page.locator("#username").count():
-                return True
-            time.sleep(0.2)
-        raise AssertionError(f"neither the IdP's login form nor the app: {self.page.url}")
-
-    def forget_navigations(self):
-        """Forgets the current session's page loads so far (see Visited The IdP)."""
-        self._session()["navs"].clear()
-
-    def visited_the_idp(self):
-        """Whether the current session's browser loaded an IdP page since Forget Navigations."""
-        return any(u.startswith(self.idp.issuer + "/") for u in self._session()["navs"])
-
-    def _session(self):
-        return self.sessions[self.current_session()]
 
     def current_session(self):
         return next(n for n, s in self.sessions.items() if s["page"] is self.page)
@@ -472,25 +497,11 @@ class FleetWeb:
     def go_to(self, path):
         r = self.page.goto(self.base + path)
         self.page.wait_for_load_state("load")
-        return self._back_from_the_idp(r.status if r else 0)
+        return r.status if r else 0
 
     def reload_page(self):
         self.page.reload()
         self.page.wait_for_load_state("load")
-        self._back_from_the_idp(0)
-
-    def _back_from_the_idp(self, status):
-        """Waits out the IdP's single sign-on, whose page sends the browser back to the app by
-        itself, and returns the status of the app's page. A login form there is an error."""
-        if not (self.idp and self.page.url.startswith(self.idp.issuer + "/")):
-            return status
-        try:
-            self.page.wait_for_url(lambda u: u.startswith(self.base + "/") or not u.startswith(self.idp.issuer))
-        except Exception:
-            text = " ".join(self.page.inner_text("body").split())[:300]
-            raise AssertionError(f"the IdP kept the browser at {self.page.url}: {text}") from None
-        self.page.wait_for_load_state("load")
-        return self.page.evaluate("performance.getEntriesByType('navigation')[0].responseStatus")
 
     def current_path(self):
         """The current URL without the base: path and query."""
@@ -719,65 +730,6 @@ class FleetWeb:
         logger.info(f'<img src="{out.name}" width="720">', html=True)
 
 
-class IdP:
-    """The test identity provider: a Keycloak realm (resources/keycloak/fleet-realm.json) and its admin API."""
-
-    PASSWORD = "e2e-password"
-    CLIENT_SECRET = "e2e-client-secret"
-
-    def __init__(self, issuer, admin_user, admin_password):
-        self.issuer = issuer.rstrip("/")
-        self.server, _, self.realm = self.issuer.rpartition("/realms/")
-        self.admin = (admin_user, admin_password)
-
-    @classmethod
-    def from_env(cls):
-        issuer = os.environ.get("E2E_OIDC_ISSUER")
-        if not issuer:
-            return None
-        return cls(issuer, os.environ.get("E2E_OIDC_ADMIN_USER", "admin"), os.environ.get("E2E_OIDC_ADMIN_PASSWORD", "admin"))
-
-    def wait(self, timeout):
-        deadline = time.time() + timeout
-        while True:
-            try:
-                if _get(self.issuer + "/.well-known/openid-configuration", 5)[0] == 200:
-                    return
-            except OSError:
-                pass
-            if time.time() > deadline:
-                raise RuntimeError(f"the identity provider at {self.issuer} isn't ready after {timeout:.0f} s")
-            time.sleep(1)
-
-    def _call(self, method, path, body=None):
-        form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli",
-                                       "username": self.admin[0], "password": self.admin[1]}).encode()
-        with urllib.request.urlopen(f"{self.server}/realms/master/protocol/openid-connect/token", form, timeout=10) as r:
-            token = json.load(r)["access_token"]
-        req = urllib.request.Request(f"{self.server}/admin/realms/{self.realm}{path}", method=method,
-                                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-                                     data=None if body is None else json.dumps(body).encode())
-        with urllib.request.urlopen(req, timeout=10) as r:
-            data = r.read()
-        return json.loads(data) if data else None
-
-    def _one(self, path, what):
-        found = self._call("GET", path)
-        if len(found) != 1:
-            raise AssertionError(f"IdP: want one {what}, found {len(found)}")
-        return found[0]["id"]
-
-    def set_group(self, user, group, member):
-        uid = self._one(f"/users?username={urllib.parse.quote(user)}&exact=true", f"user {user}")
-        gid = self._one(f"/groups?search={urllib.parse.quote(group)}&exact=true", f"group {group}")
-        self._call("PUT" if member else "DELETE", f"/users/{uid}/groups/{gid}")
-
-    def offline_sessions(self, user, client_id):
-        uid = self._one(f"/users?username={urllib.parse.quote(user)}&exact=true", f"user {user}")
-        cid = self._one(f"/clients?clientId={urllib.parse.quote(client_id)}", f"client {client_id}")
-        return len(self._call("GET", f"/users/{uid}/offline-sessions/{cid}"))
-
-
 async def _forward(listen_port, target_port):
     async def pipe(r, w):
         try:
@@ -809,8 +761,8 @@ def preview():
     their session cookies don't overwrite each other in one browser.
     """
     forward = os.environ.get("PREVIEW_FORWARD") == "1"
-    apps = [("global", GLOBAL_GROUP, int(os.environ.get("PREVIEW_PORT", "8088")), "127.0.0.1"),
-            ("group", "fleet-platform", int(os.environ.get("PREVIEW_GROUP_PORT", "8089")), "localhost")]
+    apps = [("global", DEV_ROLES["global"], int(os.environ.get("PREVIEW_PORT", "8088")), "127.0.0.1"),
+            ("group", DEV_ROLES["group"], int(os.environ.get("PREVIEW_GROUP_PORT", "8089")), "localhost")]
     fleet = Fleet(tempfile.mkdtemp(prefix="fleet-preview-"))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
