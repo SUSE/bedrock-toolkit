@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/auth"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/ingest"
@@ -403,13 +404,20 @@ func viewPath(view string) string {
 	return "/" + view + "s"
 }
 
+// installed is how many setups the Setups page lists by default: not the uninstalled or moved
+// ones from earlier months.
+func installed(reports []fleet.Report, now time.Time) int {
+	shown, _ := fleet.HideRemoved(reports, now.UTC().Format("2006-01"))
+	return len(shown)
+}
+
 func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) page {
 	nav := q.By
 	if nav == "day" || nav == "month" {
 		nav = "spend"
 	}
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Origin: s.Auth.Origin(), Problems: v.Problems, Setups: len(v.Reports), NGroups: len(v.Groups),
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups),
 		Crumbs: []crumb{{"Fleet", "/"}, {viewTitles[q.By], ""}}}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)

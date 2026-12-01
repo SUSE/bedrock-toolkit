@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -529,6 +530,9 @@ func TestSetupsHideRemoved(t *testing.T) {
 		!strings.Contains(page, `<div class="notice info" role="status">`) ||
 		!strings.Contains(page, "2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups") {
 		t.Fatalf("hidden:\n%s", body)
+	}
+	if n := len(snap.Reports) - 2; !strings.Contains(page, fmt.Sprintf(`<span class="count">%d</span>`, n)) {
+		t.Errorf("nav count is not %d", n)
 	}
 	_, page, _ = a.get(t, "/setups?all=1", c)
 	body = mainTable(page)
