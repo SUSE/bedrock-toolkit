@@ -60,15 +60,9 @@ aside nav a .lbl{flex:1;margin-left:10px}
 .menu .item:hover{background:var(--panel2);text-decoration:none}.menu .item .ico{color:var(--muted)}
 .menu form{margin:0}
 .menu-theme{display:flex;flex-direction:column;gap:4px;padding:4px 8px 8px;color:var(--muted);font-size:12px}
-.menu .seg{display:flex}.menu .seg button{flex:1}
+.menu .seg{display:flex}.menu .seg button{flex:1;min-height:0}
 .menu-theme[hidden]{display:none}
-.menu .seg button{min-height:0;padding:4px 8px;color:var(--muted);border-radius:0;font-size:12px}
-.menu .seg button[aria-pressed=true]{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
-.seg a{padding:4px 12px;color:var(--muted);text-decoration:none;transition:background .15s,color .15s}
-.seg a+a{border-left:1px solid var(--line)}
-.seg a:hover{color:var(--text);background:var(--panel2);text-decoration:none}
-.seg a[aria-current=page]{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
-.seg.tabs{display:flex;width:max-content;margin-top:8px;font-size:13px;background:var(--panel)}
+nav.seg{display:flex;width:max-content;margin-top:8px;font-size:13px}
 .menu .ver{display:block;padding:4px 8px 8px;color:var(--muted);font-size:12px}
 .menu hr{border:0;border-top:1px solid var(--line);margin:0 0 8px}
 /* The rail: icons only. Labels stay in the page for screen readers. */
@@ -179,11 +173,22 @@ select{padding-right:28px}
 
 /* Segmented controls (JS) */
 .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12px}
-.seg button{background:var(--panel);border:0;padding:4px 10px;color:var(--muted);font:inherit;cursor:pointer;transition:background .15s,color .15s}
-.seg button+button{border-left:1px solid var(--line)}
-.seg button[aria-pressed=true]{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
-.nojs .seg,.nojs .search{display:none}
+/* Segmented control: a track with an inset pill on the chosen segment; no dividers, no underline.
+   Buttons (charts, theme) and links (Spend per day/month) look the same. */
+.seg{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:12px}
+.seg button,.seg a{border:0;border-radius:6px;padding:3px 10px;background:none;color:var(--muted);font:inherit;font-weight:500;line-height:18px;cursor:pointer;text-decoration:none;transition:background .15s,color .15s}
+.seg button:hover,.seg a:hover{color:var(--text);text-decoration:none}
+.seg button[aria-pressed=true],.seg a[aria-current]{background:var(--panel);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.18),inset 0 0 0 1px var(--line)}
+.seg button:focus-visible,.seg a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.nojs span.seg,.nojs .search{display:none}
+
+/* Chart tooltips: theme colours, a title, one row per series */
+.ctip-h{font-weight:600;margin-bottom:4px}
+.ctip-r{display:grid;grid-template-columns:10px auto auto;column-gap:8px;align-items:center;line-height:20px}
+.ctip-r i{display:block;width:10px;height:10px;border-radius:3px}
+.ctip-r span{color:var(--muted)}
+.ctip-r b{justify-self:end;padding-left:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.ctip-r small{grid-column:2/4;color:var(--faint);font-size:11px;line-height:14px;margin-top:-2px}
 
 /* Charts: the table is the fallback and the Table view */
 .chart .plot{height:280px;display:none}

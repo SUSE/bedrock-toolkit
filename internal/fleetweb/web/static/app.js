@@ -23,11 +23,26 @@
       animationDuration: 250, color: palette(),
       textStyle: { fontFamily: getComputedStyle(document.body).fontFamily, color: text },
       grid: { left: 8, right: 16, top: 16, bottom: 28, containLabel: true },
-      tooltip: { trigger: "axis", backgroundColor: css("--text"), borderWidth: 0, textStyle: { color: css("--panel"), fontSize: 12 } },
+      tooltip: { trigger: "axis", className: "ctip", backgroundColor: css("--panel"), borderColor: css("--line"), borderWidth: 1, padding: [8, 10],
+        textStyle: { color: css("--text"), fontSize: 12 }, extraCssText: "border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.24)",
+        axisPointer: { lineStyle: { color: css("--faint") } } },
       legend: { bottom: 0, icon: "roundRect", itemWidth: 12, itemHeight: 3, textStyle: { color: text } },
       xAxis: { axisLine: { lineStyle: { color: line } }, axisTick: { show: false }, axisLabel: { color: text } },
       yAxis: { splitLine: { lineStyle: { color: css("--line2") } }, axisLabel: { color: text } },
     };
+  }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  // A tooltip: a title, then a row per series with its colour, name and value (and a note).
+  function tipHTML(title, rows) {
+    return '<div class="ctip-h">' + esc(title) + "</div>" + rows.map(function (r) {
+      return '<div class="ctip-r"><i style="background:' + esc(r.color) + '"></i><span>' + esc(r.label) + "</span><b>" + esc(r.value) + "</b>" +
+        (r.note ? '<small>' + esc(r.note) + "</small>" : "") + "</div>";
+    }).join("");
+  }
+  function color(p) { return typeof p.color === "string" ? p.color : css("--c0"); }
+  function rowsOf(ps, fmt) {
+    return ps.filter(function (p) { var v = p.value && typeof p.value === "object" ? p.value.value : p.value; return v != null && v !== "-"; })
+      .map(function (p) { var v = p.value && typeof p.value === "object" ? p.value.value : p.value; return { color: color(p), label: p.seriesName, value: fmt(v) }; });
   }
   function merge(a, b) {
     for (var k in b) {
@@ -72,7 +87,7 @@
     return merge(base(), {
       xAxis: { type: "category", data: range(n), boundaryGap: !cum },
       yAxis: money({ type: "value" }),
-      tooltip: { valueFormatter: function (v) { return usd(v, 2); } },
+      tooltip: { formatter: function (ps) { return tipHTML("Day " + ps[0].axisValue, rowsOf(ps, function (v) { return usd(v, 2); })); } },
       series: series,
     });
   }
@@ -91,7 +106,7 @@
       // Month names alone, or with the year's last two digits when the bars span more than a year.
       xAxis: { type: "category", data: d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; }) },
       yAxis: money({ type: "value" }),
-      tooltip: { valueFormatter: function (v) { return usd(v); } },
+      tooltip: { formatter: function (ps) { return tipHTML(short(d.trend[ps[0].dataIndex].month), rowsOf(ps, function (v) { return usd(v); })); } },
       series: [
         { name: "Spend", type: "bar", stack: "m", data: actual, barMaxWidth: 26, itemStyle: { borderRadius: [4, 4, 0, 0] } },
         { name: "Forecast remainder", type: "bar", stack: "m", data: rest, barMaxWidth: 26,
@@ -127,12 +142,11 @@
         : metric === "share" ? { type: "value", max: 100, axisLabel: { formatter: "{value}%" } } : money({ type: "value" }),
       tooltip: {
         formatter: function (ps) {
-          var out = "<b>" + (ps[0] ? ps[0].axisValueLabel : "") + "</b>";
-          ps.filter(function (x) { return x.data; }).sort(function (a, b) { return a.data.p.rank - b.data.p.rank; }).forEach(function (x) {
+          var i = ps[0] ? ps[0].dataIndex : 0, per = r.periods[i] || "";
+          return tipHTML(short(per), ps.filter(function (x) { return x.data; }).sort(function (a, b) { return a.data.p.rank - b.data.p.rank; }).map(function (x) {
             var p = x.data.p;
-            out += "<br>" + x.marker + "#" + p.rank + " " + x.seriesName + " · " + usd(p.tracked_usd) + " · " + p.share_percent + "% · " + p.active_users + " users";
-          });
-          return out;
+            return { color: color(x), label: "#" + p.rank + " " + x.seriesName, value: usd(p.tracked_usd), note: p.share_percent + "% · " + p.active_users + (p.active_users === 1 ? " user" : " users") };
+          }));
         },
       },
       series: series,
