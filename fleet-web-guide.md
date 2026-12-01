@@ -537,11 +537,16 @@ Every page shows its notices the same way: in boxes right under the title and fi
 tables, marked **info** (for example how many removed setups are hidden), **warning** (missing
 daily usage, users a report doesn't list, objects the app can't read) or **error** (a bad filter).
 A notice is shown only when it applies, and there's one per cause rather than one per setup: it
-gives the count and what to do, with the setups under **Which setups** to expand. Setups that send
+gives the count and what to do, with the setups under a disclosure (such as **Which setups**),
+collapsed until you open it. Notices about missing numbers can't be dismissed, so a page never
+looks complete when it isn't. Setups that send
 user counts only are one notice per cause on **Users**: a setup on bedrock-admin 1.6.0 or earlier
 without `include_emails: true` (later releases list users by default, so its admin upgrades and
-runs `apply`), or one that opted out with `include_emails: false`; setups without the day's usage file or whose daily usage stopped
-are others on the usage pages, the dashboard and the setup's own page. Usage counts as stopped
+runs `apply`), or one that opted out with `include_emails: false`. Setups without the month's
+usage file and setups whose daily usage stopped share one warning on the usage pages and the
+dashboard, **Spend for <month> is incomplete for N setups**: under **Which, and what to do**
+each setup is listed once, the stopped ones first, with why and what to do, and when any has
+stopped, **Stopped setups** opens them on the Setups page. A setup's own page says it on its own. Usage counts as stopped
 when the setup's daily run last wrote its file (`updated_at`) more than 2 days before the newest
 file in view or, for a setup on its own, before its own latest report: its status reads **daily
 run stopped**, and the notice says since when and to check the bedrock-admin Lambda in that account
@@ -553,8 +558,9 @@ in `bedrock-fleet show`.
 
 AWS bills each day about a day later, so on the 1st nothing of the new month is billed yet. Until
 it is, the dashboard, the usage pages (products, models, regions, spend) and `/me` show the
-previous month, with a notice and a link to the new one; a month you pick is always kept, and
-its empty page says when its numbers come. Set `BEDROCK_FLEET_NOW` (local runs and tests only)
+previous month, with a muted line under the filters rather than a notice box, such as
+**Showing November 2026 · December 2026's first numbers arrive on the 2nd … Show December 2026**;
+a month you pick is always kept, and its empty page says when its numbers come. Set `BEDROCK_FLEET_NOW` (local runs and tests only)
 to see a month boundary on any date. For a past month the dashboard's cards read **Spend**
 rather than **Spend to date**, and **Setups reporting now** and **Users near limit now**, since
 those come from today's reports.

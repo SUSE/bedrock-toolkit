@@ -263,10 +263,11 @@ class Fleet:
             s3.put_object(Bucket=BUCKET, Key=key, Body=json.dumps(body).encode(), ContentType="application/json")
         return len(objs)
 
-    def start_app(self, name, dev_role, port=0, base="", sts=""):
+    def start_app(self, name, dev_role, port=0, base="", sts="", now=""):
         """Starts bedrock-fleet-web serve on 127.0.0.1:port, signing everyone in as dev_role (an IAM role ARN).
 
         With sts (the fake STS's URL), it uses the AWS sign-in instead, and dev_role is ignored.
+        now (RFC 3339) pins the app's clock (BEDROCK_FLEET_NOW).
         base is the URL the browser uses, http://127.0.0.1:<port> by default. Returns it.
         """
         port = port or _free_port()
@@ -282,6 +283,8 @@ class Fleet:
             "BEDROCK_FLEET_GLOBAL_ROLES": GLOBAL_ROLES, "BEDROCK_FLEET_DEV_ROLE": dev_role,
             "BEDROCK_FLEET_DISCOVER_QUEUE": "false", "BEDROCK_FLEET_ACCOUNT_NAMES": ACCOUNT_NAMES,
         })
+        if now:
+            env["BEDROCK_FLEET_NOW"] = now
         if sts:
             del env["BEDROCK_FLEET_DEV_ROLE"]
             env["BEDROCK_FLEET_STS_ENDPOINT"] = sts
@@ -293,7 +296,9 @@ class Fleet:
             if proc.poll() is not None:
                 raise RuntimeError(f"bedrock-fleet-web {name} exited {proc.returncode}:\n" + (self.work / f"{name}.log").read_text())
             try:
-                if _get(f"http://127.0.0.1:{port}/readyz", 2)[0] == 200:
+                # Ready, and synced once: a new database is ready before the bucket is read.
+                if _get(f"http://127.0.0.1:{port}/readyz", 2)[0] == 200 and \
+                        json.loads(_get(f"http://127.0.0.1:{port}/healthz", 2)[2]).get("ingest", {}).get("last_sync"):
                     return base
             except OSError:
                 pass
@@ -367,6 +372,8 @@ class FleetWeb:
         self.sessions = {}
         self.page = None
         self.base = ""
+        # Usage files hide_usage_of took out of the bucket, by key.
+        self.hidden = {}
         self.errors = []
 
     # --- the fleet and the app
@@ -378,10 +385,42 @@ class FleetWeb:
         self.fleet = Fleet(out)
         return self.fleet.start_bucket()
 
-    def start_web_app(self, name, level=None):
+    def start_web_app(self, name, level=None, now=""):
         """Starts bedrock-fleet-web serve as `name`, signing everyone in as the dev role of `level`
-        (global, group, account or setup; default name). Returns its base URL."""
-        return self.fleet.start_app(name, DEV_ROLES[level or name])
+        (global, group, account or setup; default name), its clock at `now` (RFC 3339) if given.
+        Returns its base URL."""
+        return self.fleet.start_app(name, DEV_ROLES[level or name], now=now)
+
+    def stop_web_app(self, name):
+        """Stops instance `name`."""
+        proc, log, _ = self.fleet.apps.pop(name)
+        proc.terminate()
+        proc.wait(10)
+        log.close()
+
+    def first_of_next_month(self):
+        """09:00 UTC on the 1st of next month (RFC 3339): nothing of that month is billed yet."""
+        now = dt.datetime.now(dt.timezone.utc)
+        y, m = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+        return f"{y:04d}-{m:02d}-01T09:00:00Z"
+
+    def hide_usage_of(self, setup):
+        """Moves `setup`'s usage file of this month aside, as if its daily run never sent it."""
+        s3, key = self._usage_key(setup)
+        self.hidden[key] = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+        s3.delete_object(Bucket=BUCKET, Key=key)
+
+    def restore_usage_of(self, setup):
+        """Puts back the usage file hide_usage_of moved aside."""
+        s3, key = self._usage_key(setup)
+        s3.put_object(Bucket=BUCKET, Key=key, Body=self.hidden.pop(key), ContentType="application/json")
+
+    def _usage_key(self, setup):
+        import boto3
+        s3 = boto3.client("s3", region_name=REGION, endpoint_url=self.fleet.endpoint,
+                          aws_access_key_id="test", aws_secret_access_key="test")
+        acc = next(a for a, sid, *_ in SETUPS if sid == setup)
+        return s3, f"{acc}/{setup}/usage/{dt.datetime.now(dt.timezone.utc):%Y-%m}.json"
 
     def start_web_app_with_aws_sign_in(self, name):
         """Starts the fake STS and bedrock-fleet-web serve as `name` with the AWS sign-in checked by

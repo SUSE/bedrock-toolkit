@@ -846,7 +846,10 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   readers, link titles as tooltips), kept in `localStorage` like the theme and applied before the
   first paint by `theme.js`; below 960 px it stays a top bar. Notes use one notice component
   (info, warning, error; `role="status"`, or `alert` for errors), right under the title bar and
-  filters on every page; views return them as `notices` alongside a one-line `summary` and
+  filters on every page, with any list under a collapsed disclosure and never dismissible; a
+  `hint` (which month is shown, and why) is a muted line above them instead of a box. Missing
+  and stopped daily usage is one warning listing each setup once. Views return them as
+  `notices` alongside a one-line `summary` and
   per-column help, which shows as an info button's tooltip in the header (`aria-describedby`,
   on hover and keyboard focus), so there are no footnotes under tables. Chart data is a JSON
   `<script type="application/json">` block, and every chart has a table with the same numbers

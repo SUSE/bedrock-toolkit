@@ -660,7 +660,7 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		d.Notices = append(d.Notices, info("The models aren't split by region in the usage files: the model ranking shows every region."))
 	}
 	if !billed(cur, reports) {
-		d.Notices = append(d.Notices, info(fmt.Sprintf("No billed usage for %s yet: AWS bills each day about a day later, and setups send it at 07:00 UTC.", longMonth(q.Month))))
+		d.Notices = append(d.Notices, hint(fmt.Sprintf("No billed usage for %s yet · AWS bills each day about a day later, and setups send it at 07:00 UTC", longMonth(q.Month))))
 	} else {
 		// When nothing is split, the model cards say so themselves.
 		if n := unsplitNote(cur, q.Product, "model"); n != nil && !d.ModelsUnsplit {

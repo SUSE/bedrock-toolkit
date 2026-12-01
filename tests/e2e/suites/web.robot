@@ -198,7 +198,7 @@ A Quiet Setup Isn't Flagged; A Stopped Daily Run Is
     ...    charge: research's last charge is 9 days old but its run wrote the file an hour ago. Once its run
     ...    stops (and a manual apply refreshes only the report), `bedrock-fleet report` says so.
     Sign In As    global    /setups
-    ${page}=    Get Text    main
+    ${page}=    Run JavaScript    [...document.querySelectorAll('main .notice, main table')].map(e => e.textContent).join(' ')
     Should Not Contain    ${page}    stopped
     ${rc}    ${out}=    Fleet Report
     Should Be Equal As Integers    ${rc}    0    ${out}
@@ -210,6 +210,37 @@ A Quiet Setup Isn't Flagged; A Stopped Daily Run Is
     Should Contain    ${out}    daily run stopped: 111122223333/research: the daily run hasn't reported since
     Should Contain    ${out}    came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)
     [Teardown]    Run Keywords    Set Daily Run Of    research    1    AND    No Browser Errors
+
+Data Gaps Are One Collapsed Notice And The Unbilled Month A Hint
+    [Documentation]    On the 1st, before anything of the new month is billed, pages show the month before
+    ...    with a muted hint and a link, not a notice box. Setups with missing or stopped daily usage
+    ...    are one collapsed warning that lists each setup once, the stopped first, with a link to them.
+    Set Daily Run Of    research    96
+    Hide Usage Of    eu
+    ${now}=    First Of Next Month
+    Start Web App    gaps    global    now=${now}
+    FOR    ${path}    IN    /    /spend    /products
+        Sign In As    gaps    ${path}
+        @{hints}=    Get Texts    p.monthhint
+        Length Should Be    ${hints}    1    ${path}: one hint
+        Should Match Regexp    ${hints}[0]    ^Showing \\w+ \\d{4} · \\w+ \\d{4}'s first numbers arrive on the 2nd.* Show \\w+ \\d{4}$
+        ${infos}=    Count Elements    .notice.info
+        Should Be Equal As Integers    ${infos}    0    ${path}: the month isn't a notice box
+        ${warns}=    Count Elements    .notice.warn
+        Should Be Equal As Integers    ${warns}    1    ${path}: one data-gap notice
+        ${text}=    Get Text    .notice.warn
+        Should Match Regexp    ${text}    Spend for \\w+ \\d{4} is incomplete for 2 setups
+        ${open}=    Count Elements    .notice.warn details[open]
+        Should Be Equal As Integers    ${open}    0    ${path}: collapsed by default
+        @{rows}=    Run JavaScript    [...document.querySelectorAll('.notice.warn li')].map(l => l.textContent)
+        Length Should Be    ${rows}    2    ${path}: each setup once
+        Should Match Regexp    ${rows}[0]    /research\\)?: the daily run hasn't reported since
+        Should Match Regexp    ${rows}[1]    /eu\\)?: sent no usage for this month
+        ${href}=    Get Attribute    .notice.warn a    href
+        Should Be Equal    ${href}    /setups?reporting=stopped
+    END
+    [Teardown]    Run Keywords    Stop Web App    gaps    AND    Restore Usage Of    eu
+    ...    AND    Set Daily Run Of    research    1    AND    No Browser Errors
 
 CSV Export Follows The Filters
     [Documentation]    No page has a download button; `format=csv` on a page's URL is for scripts.

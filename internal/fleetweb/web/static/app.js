@@ -475,6 +475,10 @@
   document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("mouseover", tip);
     document.addEventListener("focusin", tip);
+    // Which input moved focus last, for disclosures' focus ring (app.css).
+    var root = document.documentElement;
+    document.addEventListener("pointerdown", function () { root.dataset.input = "pointer"; }, true);
+    document.addEventListener("keydown", function () { delete root.dataset.input; }, true);
     document.querySelectorAll("details.menu-wrap, details.pop").forEach(menu);
     document.addEventListener("toggle", function (e) {
       if (e.target.open) document.querySelectorAll("details.menu-wrap[open], details.pop[open]").forEach(function (d) { if (d !== e.target) d.open = false; });

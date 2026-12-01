@@ -247,7 +247,8 @@ type result struct {
 
 // notice is a message above a page's tables, in the one notice component every page uses.
 type notice struct {
-	// Kind is "info", "warn" or "error".
+	// Kind is "info", "warn" or "error", or "hint": a muted line under the filters rather than a
+	// box, for what only explains the month shown.
 	Kind    string   `json:"kind"`
 	Text    string   `json:"text"`
 	Details []string `json:"details,omitempty"`
@@ -260,6 +261,7 @@ type notice struct {
 
 func info(s string) notice { return notice{Kind: "info", Text: s} }
 func warn(s string) notice { return notice{Kind: "warn", Text: s} }
+func hint(s string) notice { return notice{Kind: "hint", Text: s} }
 
 // Column explanations, shared by the views that have the column.
 const (
@@ -781,14 +783,14 @@ func billed(us map[string]*usage.FleetUsage, reports []fleet.Report) bool {
 
 // settleMonth is the month a page shows when none was chosen: the current one, or the month before
 // while the current one has no billed usage for reports yet and the month before has. Then the
-// notice says so, with a link (href of the month) to the current one.
+// hint says so, with a link (href of the month) to the current one.
 func settleMonth(all map[string]map[string]*usage.FleetUsage, reports []fleet.Report, cur string, href func(string) string) (string, *notice) {
 	prev := prevMonth(cur)
 	if billed(all[cur], reports) || !billed(all[prev], reports) {
 		return cur, nil
 	}
-	return prev, &notice{Kind: "info", Text: fmt.Sprintf("No billed usage for %s yet: AWS bills each day about a day later, so the month's first numbers come on the 2nd. Showing %s.",
-		longMonth(cur), longMonth(prev)), Href: href(cur), Link: "Show " + longMonth(cur)}
+	return prev, &notice{Kind: "hint", Text: fmt.Sprintf("Showing %s · %s's first numbers arrive on the 2nd, as AWS bills each day about a day later ·",
+		longMonth(prev), longMonth(cur)), Href: href(cur), Link: "Show " + longMonth(cur)}
 }
 
 // withParam is the request's URL with name set to value.
@@ -798,11 +800,10 @@ func withParam(u *url.URL, name, value string) string {
 	return u.Path + "?" + q.Encode()
 }
 
-// usageNotices are the notices about the usage files of reports in month: setups without one, and
-// setups whose usage stopped. Each is one notice with the setups in its details, whatever
-// their number.
+// usageNotices is the one notice about the usage files of reports in month, if any is missing:
+// setups without one and setups whose usage stopped, each listed once with why and what to do,
+// collapsed under one summary line whatever their number.
 func usageNotices(reports []fleet.Report, us, own map[string]*usage.FleetUsage, month string, now time.Time, names map[string]string) []notice {
-	var out []notice
 	cur := now.UTC().Format("2006-01")
 	st := fleet.StoppedUsage(reports, us, own, month, now)
 	stopped := map[string]bool{}
@@ -826,24 +827,25 @@ func usageNotices(reports []fleet.Report, us, own map[string]*usage.FleetUsage, 
 			none = append(none, label+": sent no usage for this month (not installed yet, or reporting was off)")
 		}
 	}
-	if len(none) > 0 {
-		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("%s sent no daily usage for %s, so %s spend isn't counted here.",
-			plural(len(none), "setup"), longMonth(month), map[bool]string{true: "its", false: "their"}[len(none) == 1]), Details: none, More: "Which, and why"})
+	byKey := map[string]fleet.Report{}
+	for _, r := range reports {
+		byKey[fleet.Key(r.Account, r.ID)] = r
 	}
+	// Stopped setups first: they need someone to act.
+	var d []string
+	for _, x := range st {
+		d = append(d, accountLabel(names, x.Account+"/"+x.ID)+": "+fleet.StoppedWhy(byKey[fleet.Key(x.Account, x.ID)], x.Cause, x.Since))
+	}
+	d = append(d, none...)
+	if len(d) == 0 {
+		return nil
+	}
+	n := notice{Kind: "warn", Text: fmt.Sprintf("Spend for %s is incomplete for %s: %s daily usage is missing or stopped.",
+		longMonth(month), plural(len(d), "setup"), map[bool]string{true: "its", false: "their"}[len(d) == 1]), Details: d, More: "Which, and what to do"}
 	if len(st) > 0 {
-		byKey := map[string]fleet.Report{}
-		for _, r := range reports {
-			byKey[fleet.Key(r.Account, r.ID)] = r
-		}
-		var d []string
-		for _, x := range st {
-			d = append(d, accountLabel(names, x.Account+"/"+x.ID)+": "+fleet.StoppedWhy(byKey[fleet.Key(x.Account, x.ID)], x.Cause, x.Since))
-		}
-		one := len(st) == 1
-		out = append(out, notice{Kind: "warn", Text: fmt.Sprintf("%s stopped sending daily usage, so %s spend after that is missing here.",
-			plural(len(st), "setup"), map[bool]string{true: "its", false: "their"}[one]), Details: d, More: "Which, and what to do"})
+		n.Href, n.Link = "/setups?reporting=stopped", "Stopped setups"
 	}
-	return out
+	return []notice{n}
 }
 
 // plural is "1 setup" or "3 setups".

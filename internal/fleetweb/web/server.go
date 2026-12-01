@@ -463,8 +463,29 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 }
 
 // Notices are the page's notices, shown in one place under the filters: errors first, then the
-// view's, then objects the app can't read.
+// view's, then objects the app can't read. Hints aren't among them (Hints).
 func (pg page) Notices() []notice {
+	var out []notice
+	for _, n := range pg.notices() {
+		if n.Kind != "hint" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Hints are the page's muted lines about the month shown, above its notices.
+func (pg page) Hints() []notice {
+	var out []notice
+	for _, n := range pg.notices() {
+		if n.Kind == "hint" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (pg page) notices() []notice {
 	var out []notice
 	if pg.Error != "" {
 		out = append(out, notice{Kind: "error", Text: pg.Error})

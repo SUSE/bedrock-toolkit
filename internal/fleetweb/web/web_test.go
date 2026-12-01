@@ -978,7 +978,8 @@ func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
 	c := signIn(t, "idp-admins")
 	for _, path := range []string{"/", "/products", "/regions", "/models", "/spend", "/spend?by=month"} {
 		code, body, _ := a.get(t, path, c)
-		if code != 200 || !strings.Contains(body, "No billed usage for June 2026 yet") || !strings.Contains(body, "Showing May 2026.") ||
+		if code != 200 || !strings.Contains(body, `<p class="monthhint" role="status">`) ||
+			!strings.Contains(body, "Showing May 2026 · June 2026&#39;s first numbers arrive on the 2nd") || strings.Contains(body, `class="notice info"`) ||
 			!strings.Contains(body, `<option value="2026-05" selected>`) || !strings.Contains(body, ">Show June 2026</a>") {
 			t.Errorf("%s: %d, doesn't fall back to May:\n%s", path, code, body)
 		}
@@ -991,6 +992,10 @@ func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
 	_, body, _ := a.get(t, "/products?month=2026-06", c)
 	if strings.Contains(body, "Showing May") || !strings.Contains(body, "No usage in June 2026 yet: AWS bills each day about a day later") {
 		t.Errorf("chosen June: %s", body)
+	}
+	if _, body, _ := a.get(t, "/?month=2026-06", c); !strings.Contains(body, `<p class="monthhint" role="status">`) ||
+		!strings.Contains(body, "<span>No billed usage for June 2026 yet · ") {
+		t.Errorf("dashboard, chosen June: no hint that it isn't billed yet")
 	}
 	// Once June is billed, it's shown.
 	a.data.snap.Usage["2026-06"][fleet.Key("111122223333", "a1")].AsOf = first.Format(time.RFC3339)
@@ -1020,9 +1025,9 @@ func TestUsageNotices(t *testing.T) {
 	c := signIn(t, "idp-admins")
 	_, body, _ := a.get(t, "/models", c)
 	for _, want := range []string{
-		"1 setup sent no daily usage for May 2026, so its spend isn&#39;t counted here.",
+		"Spend for May 2026 is incomplete for 2 setups: their daily usage is missing or stopped.",
+		`<a href="/setups?reporting=stopped">Stopped setups</a>`,
 		"111122223333/c1: bedrock-admin 1.1.0 doesn&#39;t send daily usage; upgrade to 1.2.0 or later and apply",
-		"1 setup stopped sending daily usage, so its spend after that is missing here.",
 		"444455556666/b1: the daily run hasn&#39;t reported since May 17",
 		"check the bedrock-admin Lambda in that account (bedrock-admin doctor)",
 		"1 setup doesn&#39;t split its usage by model, so its spend is under (unknown).",
@@ -1032,8 +1037,10 @@ func TestUsageNotices(t *testing.T) {
 			t.Errorf("no %q", want)
 		}
 	}
-	if strings.Count(body, "<summary>Which") != 2 {
-		t.Errorf("want one disclosure per cause")
+	// One notice, collapsed, listing each setup once: the stopped one first.
+	if strings.Count(body, `<div class="notice warn"`) != 2 || strings.Count(body, "<summary>Which") != 1 || strings.Count(body, "444455556666/b1:") != 1 ||
+		strings.Index(body, "444455556666/b1:") > strings.Index(body, "111122223333/c1:") {
+		t.Errorf("want one usage notice (and the unsplit one), b1 listed once before c1")
 	}
 	// Alone in view, b1 is checked against its own report.
 	_, body, _ = a.get(t, "/models?account=444455556666", c)
@@ -1069,7 +1076,7 @@ func TestUsageNotices(t *testing.T) {
 	if _, sb, _ := a.get(t, "/setups", c); strings.Contains(sb, "daily run stopped") {
 		t.Errorf("a quiet setup is marked as stopped")
 	}
-	if strings.Contains(body, "stopped sending") || !strings.Contains(body, "AWS billing data up to May 20 10:00 UTC") {
+	if strings.Contains(body, "the daily run hasn&#39;t reported") || strings.Contains(body, "reporting=stopped") || !strings.Contains(body, "AWS billing data up to May 20 10:00 UTC") {
 		t.Errorf("a fresh file with an old last charge is flagged, or holds back the as-of time")
 	}
 	// The run is fine but the cost export it reads stopped.
