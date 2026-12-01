@@ -563,6 +563,20 @@ Spend Over Time Has A Chart Over Its Table
     Should Start With    ${path}    /spend?by=month
     No Browser Errors
 
+Month Names Under The Trend Bars Never Overlap
+    [Documentation]    The dashboard's trend card is narrow: labels thin out to fit its width, at any
+    ...    device pixel ratio, and follow a resize. The month shown keeps its name.
+    Sign In As    global    scale=2
+    FOR    ${width}    IN    390    1440    1800    1107
+        Set Viewport Size    ${width}    900
+        Sleep    0.5s    the charts redraw 150 ms after a resize
+        @{labels}=    Axis Labels Should Not Overlap
+        ${shown}=    Run Javascript    JSON.parse(document.getElementById('dash-data').textContent).trend.at(-1).month
+        ${name}=    Evaluate    datetime.date.fromisoformat($shown + "-01").strftime("%b")
+        Should Be Equal    ${labels}[-1]    ${name}    the month shown is named at ${width} px
+    END
+    Set Viewport Size    1440    900
+
 Dashboard Cards Link To Their Rows
     [Documentation]    Each card opens the page and filter behind its number; a group admin stays in scope.
     Sign In As    global

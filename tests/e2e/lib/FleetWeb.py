@@ -419,7 +419,7 @@ class FleetWeb:
 
     # --- the browser
 
-    def _open_session(self, name, app, color_scheme="light"):
+    def _open_session(self, name, app, color_scheme="light", scale=1):
         """A new browser session `name` (its own cookies) on instance `app`, made current."""
         from playwright.sync_api import sync_playwright
         if not self.pw:
@@ -428,7 +428,7 @@ class FleetWeb:
         if name in self.sessions:
             self.sessions.pop(name)["ctx"].close()
         ctx = self.browser.new_context(viewport={"width": 1440, "height": 900}, color_scheme=color_scheme,
-                                       accept_downloads=True)
+                                       device_scale_factor=float(scale), accept_downloads=True)
         ctx.set_default_timeout(15000)
         page = ctx.new_page()
         page.on("console", lambda m: m.type == "error" and self.errors.append(f"console: {m.text}"))
@@ -441,10 +441,11 @@ class FleetWeb:
         s = self.sessions[name]
         self.page, self.base = s["page"], s["base"]
 
-    def sign_in_as(self, app, path="/", color_scheme="light"):
-        """Opens a browser session on instance `app` (its own cookies) through the dev sign-in, at path."""
+    def sign_in_as(self, app, path="/", color_scheme="light", scale=1):
+        """Opens a browser session on instance `app` (its own cookies) through the dev sign-in, at path.
+        scale is the device pixel ratio (2 for a Retina screen)."""
         self.errors = []
-        self._open_session(app, app, color_scheme)
+        self._open_session(app, app, color_scheme, scale)
         self.page.goto(f"{self.base}/login?next={urllib.request.quote(path, safe='')}")
         self.page.wait_for_load_state("load")
 
@@ -602,6 +603,26 @@ class FleetWeb:
             plot.first.wait_for(state="attached")
         self.page.wait_for_timeout(500)  # the charts animate for 250 ms
         return n
+
+    def axis_labels_should_not_overlap(self, chart="trend"):
+        """The month names under a chart's bars don't touch, and the last bar (the month shown) has
+        its name. Returns the labels drawn."""
+        got = self.page.evaluate("""(chart) => {
+          const plot = document.querySelector(`[data-chart=${chart}] .plot`), box = plot.getBoundingClientRect();
+          const ls = [...plot.querySelectorAll('svg text')].filter(t => /^[A-Z][a-z]{2}( \\d\\d)?$/.test(t.textContent))
+            .map(t => { const r = t.getBoundingClientRect(); return { text: t.textContent, left: r.left, right: r.right }; })
+            .sort((a, b) => a.left - b.left);
+          const bars = JSON.parse(document.getElementById(plot.parentNode.dataset.src).textContent).trend.length;
+          return { labels: ls, width: box.width, bars };
+        }""", chart)
+        ls = got["labels"]
+        if not ls:
+            raise AssertionError(f"no month labels on the {chart} chart")
+        for a, b in zip(ls, ls[1:]):
+            if a["right"] + 2 > b["left"]:
+                raise AssertionError(f"{a['text']} and {b['text']} overlap on the {chart} chart "
+                                     f"({got['width']:.0f} px wide, {got['bars']} bars)")
+        return [l["text"] for l in ls]
 
     def filter_controls_should_line_up(self):
         """Every visible filter control (input, select, checkbox row, button) has the same height and

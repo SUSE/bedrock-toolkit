@@ -17,6 +17,19 @@
   function range(n) { var a = []; for (var i = 1; i <= n; i++) a.push(i); return a; }
   function daysIn(m) { var p = m.split("-"); return new Date(Date.UTC(+p[0], +p[1], 0)).getUTCDate(); }
 
+  // How many bars apart axis labels must be so they don't touch: the widest label (measured in CSS
+  // pixels, so the same at any device pixel ratio) plus a gap, over each bar's share of the plot,
+  // less the y-axis labels and grid padding. It reads the plot's width now, so it follows resizes.
+  var meter;
+  function labelStep(plot, labels, size) {
+    meter = meter || document.createElement("canvas").getContext("2d");
+    meter.font = size + "px " + getComputedStyle(document.body).fontFamily;
+    var widest = 0;
+    labels.forEach(function (l) { widest = Math.max(widest, meter.measureText(l).width); });
+    var slot = Math.max(1, plot.clientWidth - 72) / Math.max(1, labels.length);
+    return Math.max(1, Math.ceil((widest + 10) / slot));
+  }
+
   function base() {
     var text = css("--muted"), line = css("--line");
     return {
@@ -93,8 +106,9 @@
   }
 
   // Monthly trend, with the current month's forecast remainder stacked on top.
-  function trend(d) {
+  function trend(d, st, plot) {
     var c = palette(), last = d.trend.length - 1;
+    var names = d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; });
     var actual = d.trend.map(function (m, i) {
       return { value: m.tracked_usd, itemStyle: { color: i === last ? c[0] : css("--brand2") + (i >= last - 1 ? "" : "99") } };
     });
@@ -104,9 +118,9 @@
     return merge(base(), {
       legend: { show: false },
       // Month names alone, or with the year's last two digits when the bars span more than a year.
-      // Every month is labelled, so the month shown (the last bar) always has its name.
-      xAxis: { type: "category", axisLabel: { interval: d.trend.length > 12 ? "auto" : 0, fontSize: 11 },
-        data: d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; }) },
+      // Every step-th month is labelled, counted back from the month shown so the last bar always has its name.
+      xAxis: { type: "category", axisLabel: { fontSize: 11, interval: function (i) { return (last - i) % labelStep(plot, names, 11) === 0; } },
+        data: names },
       yAxis: money({ type: "value" }),
       tooltip: { formatter: function (ps) { return tipHTML(short(d.trend[ps[0].dataIndex].month), rowsOf(ps, function (v) { return usd(v); })); } },
       // A past month has no forecast: an all-empty stacked series lays its labels out at NaN.
@@ -188,7 +202,7 @@
     var plot = card.querySelector(".plot");
     card.classList.add("drawn");
     var chart = echarts.init(plot, null, { renderer: "svg" });
-    function draw() { chart.setOption(builders[kind](data, st), true); }
+    function draw() { chart.setOption(builders[kind](data, st, plot), true); }
     draw();
     charts.push({ chart: chart, draw: draw });
     card.querySelectorAll(".seg").forEach(function (seg) {
@@ -200,7 +214,7 @@
         st[key] = b.getAttribute("data-v");
         if (key === "view") {
           card.classList.toggle("as-table", st.view === "table");
-          if (st.view === "chart") chart.resize();
+          if (st.view === "chart") { chart.resize(); draw(); }
         } else draw();
         // The rank chart's table follows its period and metric.
         card.querySelectorAll("table[data-for]").forEach(function (t) {
@@ -441,7 +455,7 @@
       var on = root.classList.toggle("rail");
       try { localStorage.setItem("sidebar", on ? "rail" : "full"); } catch (e) {}
       sync();
-      charts.forEach(function (c) { c.chart.resize(); });
+      charts.forEach(function (c) { c.chart.resize(); c.draw(); });
     });
   }
 
@@ -524,7 +538,7 @@
     var t;
     window.addEventListener("resize", function () {
       clearTimeout(t);
-      t = setTimeout(function () { charts.forEach(function (c) { c.chart.resize(); }); }, 150);
+      t = setTimeout(function () { charts.forEach(function (c) { c.chart.resize(); c.draw(); }); }, 150);
     });
   });
 })();
