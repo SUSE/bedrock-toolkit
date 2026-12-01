@@ -119,24 +119,22 @@ The Regions And Models Pages
     ${current}=    Get Attribute    aside nav a[aria-current="page"]    href
     Should Be Equal    ${current}    /models
 
-Show Removed Setups Shows The Removed Ones
-    [Documentation]    The checkbox has its own name, unlike the filters' "All" choices, and the note names it.
+Removed Setups Stay Hidden
+    [Documentation]    Setups uninstalled or moved in earlier months are a one-off change: the Setups page
+    ...    leaves them out with no notice and no option to show them.
     Sign In As    global    /setups
-    ${notes}=    Get Text    .notice.info
-    Should Contain    ${notes}    2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups
+    ${notes}=    Count Elements    .notice.info
+    Should Be Equal As Integers    ${notes}    0
+    ${boxes}=    Count Elements    input[name="all"]
+    Should Be Equal As Integers    ${boxes}    0
     @{defaults}=    Get Texts    form.filters select option[value=""]
     Lists Should Be Equal    ${defaults}    ${{['All', 'All', 'All', 'All']}}    group, account, setup and reporting
     ${table}=    Get Text    table#t0
     Should Not Contain    ${table}    euold
-    Click And Wait For Navigation    label:has-text("Show removed setups")
-    ${path}=    Current Path
-    Should Contain    ${path}    all=1
-    ${table}=    Get Text    table#t0
-    Should Contain    ${table}    euold
-    Should Contain    ${table}    apacold
+    Should Not Contain    ${table}    apacold
 
 The CLI Hides The Same Removed Setups
-    [Documentation]    `bedrock-fleet report` lists what the Setups page lists, and --all what the checkbox adds.
+    [Documentation]    `bedrock-fleet report` lists what the Setups page lists; only the CLI's --all adds the removed ones.
     ${rc}    ${out}=    Fleet Report
     Should Be Equal As Integers    ${rc}    0    ${out}
     Should Not Contain    ${out}    euold
@@ -249,7 +247,7 @@ The Theme Toggle Remembers Dark
 
 Filter Controls Line Up And Buttons Are Readable In Both Themes
     Sign In As    global
-    @{pages}=    Create List    /    /setups?all=1    /setups/111122223333/dev    /users    /products
+    @{pages}=    Create List    /    /setups    /setups/111122223333/dev    /users    /products
     ...    /spend    /spend?by=month    /regions    /models    /groups    /access    /audit
     FOR    ${theme}    IN    light    dark
         FOR    ${path}    IN    @{pages}
@@ -603,11 +601,11 @@ An Account Admin Sees Only Their Account
     ${cards}=    Count Elements    h3:text-is("By group")
     Should Be Equal As Integers    ${cards}    0
     Charts Should Render
-    Go To    /setups?all=1
+    Go To    /setups
     ${picker}=    Count Elements    select[name="account"], select[name="group"]
     Should Be Equal As Integers    ${picker}    0    one account: nothing to pick
     @{setups}=    Table Column    Setup
-    Length Should Be    ${setups}    2    apac and the setup moved out of it
+    Length Should Be    ${setups}    1    apac; the setup moved out of it is hidden
     FOR    ${sid}    IN    @{setups}
         Should Match Regexp    ${sid}    ^apac
     END
@@ -634,7 +632,7 @@ An Account Admin Of One Setup Sees Only That Setup
     Sign In As    setup
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
     Should Be Equal    ${chip}    Account admin: 444455556666/eu
-    Go To    /setups?all=1
+    Go To    /setups
     @{setups}=    Table Column    Setup
     Length Should Be    ${setups}    1
     Should Start With    ${setups}[0]    eu\n

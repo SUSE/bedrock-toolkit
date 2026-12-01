@@ -388,7 +388,7 @@ func TestSetupAdminSeesOnlyTheirSetup(t *testing.T) {
 		t.Fatalf("the account admin sees every setup of the account")
 	}
 	c := signIn(t, "idp-setup-b1")
-	for _, path := range []string{"/", "/api/dashboard", "/setups", "/setups?all=1&format=csv", "/setups/444455556666/b1", "/products", "/regions",
+	for _, path := range []string{"/", "/api/dashboard", "/setups", "/setups?format=csv", "/setups/444455556666/b1", "/products", "/regions",
 		"/models?format=csv", "/spend", "/spend?by=month&format=csv", "/users", "/users?account=444455556666", "/api/search"} {
 		code, body, _ := a.get(t, path, c)
 		if code != 200 {
@@ -527,8 +527,7 @@ func TestSetupsHideRemoved(t *testing.T) {
 	_, page, _ := a.get(t, "/setups", c)
 	body := mainTable(page)
 	if strings.Contains(body, ">old<") || strings.Contains(body, ">gone<") || !strings.Contains(body, ">recent<") ||
-		!strings.Contains(page, `<div class="notice info" role="status">`) ||
-		!strings.Contains(page, "2 uninstalled or moved setups from earlier months are hidden. Tick Show removed setups") {
+		strings.Contains(page, `<div class="notice info" role="status">`) || strings.Contains(page, `name="all"`) {
 		t.Fatalf("hidden:\n%s", body)
 	}
 	if s, r := strings.Index(body, ">Status<"), strings.Index(body, ">Region<"); s < 0 || s > r {
@@ -537,10 +536,8 @@ func TestSetupsHideRemoved(t *testing.T) {
 	if n := len(snap.Reports) - 2; !strings.Contains(page, fmt.Sprintf(`<span class="count">%d</span>`, n)) {
 		t.Errorf("nav count is not %d", n)
 	}
-	_, page, _ = a.get(t, "/setups?all=1", c)
-	body = mainTable(page)
-	if !strings.Contains(body, ">old<") || !strings.Contains(body, "moved to 111122223333/a1") || strings.Contains(page, "are hidden") {
-		t.Fatalf("all:\n%s", body)
+	if _, page, _ = a.get(t, "/setups?all=1", c); strings.Contains(mainTable(page), ">old<") {
+		t.Fatalf("all=1 still shows removed setups")
 	}
 	if _, body, _ = a.get(t, "/", c); strings.Contains(body, "/444455556666/old") || !strings.Contains(body, "/444455556666/recent") {
 		t.Fatalf("dashboard:\n%s", body)
@@ -1056,4 +1053,3 @@ func TestDashboardPastMonth(t *testing.T) {
 		t.Errorf("a past month's spend isn't to date")
 	}
 }
-

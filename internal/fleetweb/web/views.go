@@ -36,8 +36,6 @@ type query struct {
 	Sort      string
 	// Dir is asc or desc; empty is the column's default.
 	Dir string
-	// All shows the uninstalled and moved setups that the setups view hides, as --all does.
-	All bool
 	// Status keeps the users view's users with any of these statuses (userStatuses); with one, the
 	// view lists the users of every account in scope rather than one account's.
 	Status []string
@@ -76,8 +74,7 @@ func list(q url.Values, name string) []string {
 // parseQuery reads and checks the filters, as fleet report checks its flags.
 func parseQuery(q url.Values, now time.Time) (query, error) {
 	r := query{By: cmp.Or(q.Get("by"), "setup"), Accounts: list(q, "account"), IDs: list(q, "id"), Group: q.Get("group"),
-		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: q.Get("sort"), Dir: q.Get("dir"), Months: 6,
-		All: q.Get("all") == "1"}
+		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: q.Get("sort"), Dir: q.Get("dir"), Months: 6}
 	if !slices.Contains(Views, r.By) {
 		return r, fmt.Errorf("unknown view %q", r.By)
 	}
@@ -182,9 +179,6 @@ func (q query) values() url.Values {
 	}
 	set("sort", q.Sort, map[bool]string{true: "spend"}[q.By == "setup"])
 	set("dir", q.Dir, "")
-	if q.All && q.By == "setup" {
-		v.Set("all", "1")
-	}
 	if len(q.Status) > 0 {
 		v.Set("status", strings.Join(q.Status, ","))
 	}
@@ -409,10 +403,7 @@ func build(v *data.View, q query, now time.Time) (result, error) {
 func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q query, now time.Time) result {
 	month := now.UTC().Format("2006-01")
 	compare := prevMonth(month)
-	hidden := 0
-	if !q.All {
-		reports, hidden = fleet.HideRemoved(reports, month)
-	}
+	reports, hidden := fleet.HideRemoved(reports, month)
 	if q.Reporting == "stale" {
 		reports = slices.DeleteFunc(slices.Clone(reports), func(r fleet.Report) bool { return !fleet.Stale(r, now) })
 	}
@@ -469,9 +460,6 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		}
 		res.Tables = append(res.Tables, pt)
 	}
-	if hidden > 0 {
-		res.Notices = append(res.Notices, hiddenNote(hidden))
-	}
 	if len(reports) == 0 {
 		switch {
 		case q.Reporting == "stale":
@@ -491,11 +479,6 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		"vs " + shortMonth(compare): "This month's tracked spend against last month's through the same day.",
 	}
 	return res
-}
-
-// hiddenNote says how many removed setups the setups view left out.
-func hiddenNote(n int) notice {
-	return info(fmt.Sprintf("%d uninstalled or moved setups from earlier months are hidden. Tick Show removed setups to include them.", n))
 }
 
 func byUser(reports []fleet.Report, q query) result {

@@ -849,7 +849,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   `internal/fleet`, shared with the CLI. As in `fleet report`, a report's spend is its setup's tracked
   spend when the usage file of its month is fresh (`UseTrackedSpend`, applied when the snapshot is
   built), and `/setups` and the dashboard's setups table hide uninstalled and moved setups of
-  earlier months (`HideRemoved`; **Show removed setups**, `all=1`, shows them), while the sums still count
+  earlier months (`HideRemoved`; only the CLI's `--all` shows them: they are a one-off change), while the sums still count
   them. `bedrock-admin` doesn't link `internal/fleetweb` (a test
   checks it). Pages render into a buffer, so a template error is a clean 500. The access page
   (`/access`) and the audit log are for global admins. A separate data freshness page was left

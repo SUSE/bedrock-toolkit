@@ -91,9 +91,7 @@ func parseDash(q url.Values, now time.Time) (d dashQuery, notes []string, err er
 		d.Month = cur
 	}
 	c := list(q, "compare")
-	if slices.Contains(c, "none") {
-		c = nil
-	} else {
+	if !slices.Contains(c, "none") { // "none" is Compare to: Nothing
 		var keep []string
 		for _, m := range c {
 			switch err := checkMonth("compare", m, cur); {
@@ -454,7 +452,7 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 			}
 		}
 	}
-	compare, pick := q.CompareTo(), q.pick()
+	compare := q.CompareTo()
 	cur, prev := usageOf(v.Usage[q.Month], reports), usageOf(v.Usage[compare], reports)
 	d := dashboard{Query: q, Regions: []breakRow{}, Products: []breakRow{}, Groups: []breakRow{}, TopModels: []topModel{}, Setups: []setupRow{}}
 	months := fleet.LastMonths(q.Month, 12)
@@ -484,7 +482,7 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		d.Notices = append(d.Notices, notice{Kind: "info", Text: fmt.Sprintf("No usage called from %s in these months, so every region is shown.", q.CallRegion)})
 		q.CallRegion, d.Query.CallRegion = "", ""
 	}
-	pick = q.pick()
+	pick := q.pick()
 	cm := now.UTC().Format("2006-01")
 	d.MonthOptions = monthOptions(cm, append([]string{q.Month}, q.Compare...)...)
 

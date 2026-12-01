@@ -560,8 +560,9 @@ The pages have no download button; `fleet report --format csv` is the main expor
 adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
 same filters and order, for the signed-in user.
 Only the tables' search boxes take free text. Like `fleet report`, `/setups` hides setups
-uninstalled or moved before this month (a notice says how many); tick **Show removed setups** (`all=1`, like
-`--all`) to show them, with a `moved to <account>/<id>` status for moved ones. Spend is the setup's
+uninstalled or moved before this month: that is a one-off change, so there is no option to show
+them (`bedrock-fleet report --all` lists them). A setup removed this month stays, with an
+`uninstalled` or `moved to <account>/<id>` status. Spend is the setup's
 tracked spend from its daily usage when that is fresh, else its budgets' spend, as in the CLI. A group admin's `group` filter offers only
 their own groups, and doesn't show for an admin of one group (a `group=` link still works).
 Amounts show as dollars (`$1,234.56`); setup IDs, accounts, emails, regions and models stay on one

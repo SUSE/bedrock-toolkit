@@ -213,7 +213,9 @@ func TestThrough(t *testing.T) {
 func TestSummarizeFleetMatchesReport(t *testing.T) {
 	now := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
 	reports := []Report{{Account: "111122223333", ID: "p", Status: StatusActive, ReportedAt: now, Users: Counts{Onboarded: 4}}}
-	day := func(d string, usd float64) usage.FleetDay { return usage.FleetDay{Date: d, TrackedUSD: usd, ActiveUsers: 1} }
+	day := func(d string, usd float64) usage.FleetDay {
+		return usage.FleetDay{Date: d, TrackedUSD: usd, ActiveUsers: 1}
+	}
 	cur := map[string]*usage.FleetUsage{
 		Key("111122223333", "p"): {Month: "2026-05", Days: []usage.FleetDay{day("2026-05-01", 0.33), day("2026-05-02", 0.33)},
 			Products: []usage.FleetProduct{{Product: "web", Onboarded: 4, ActiveUsers: 1, TrackedUSD: 0.67}}},
