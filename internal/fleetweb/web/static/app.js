@@ -74,6 +74,13 @@
   }
   function money(axis) { axis.axisLabel = merge(axis.axisLabel || {}, { formatter: function (v) { return v >= 1000 ? "$" + (v / 1000) + "k" : "$" + v; } }); return axis; }
 
+  // The largest value of the series, ignoring the gaps.
+  function top(ss) {
+    var m = 0;
+    ss.forEach(function (x) { (x.data || []).forEach(function (v) { if (v != null && +v > m) m = +v; }); });
+    return m;
+  }
+
   // Spend by day of month: the month, its forecast, and the compare months.
   function spend(d, st) {
     var cum = st.mode !== "daily", c = palette(), n = 0;
@@ -105,9 +112,14 @@
             formatter: function () { return "forecast " + usd(f.to); } } } : undefined,
       });
     }
+    // My usage: the person's monthly limit, a reference for the running total, kept on the scale.
+    var lim = cum && d.limit ? d.limit : null;
+    if (lim) series[0].markLine = { silent: true, symbol: "none", animation: false, data: [{ yAxis: lim }],
+      lineStyle: { color: css("--bad"), type: "solid", width: 1.5 },
+      label: { position: "insideEndTop", color: css("--bad-ink"), fontWeight: 600, formatter: function () { return "limit " + usd(lim); } } };
     return merge(base(), {
       xAxis: { type: "category", data: range(n), boundaryGap: !cum },
-      yAxis: money({ type: "value" }),
+      yAxis: money(lim && lim > top(series) ? { type: "value", max: lim } : { type: "value" }),
       tooltip: { formatter: function (ps) { return tipHTML("Day " + ps[0].axisValue, rowsOf(ps, function (v) { return usd(v, 2); })); } },
       series: series,
     });
@@ -117,8 +129,12 @@
   function trend(d, st, plot) {
     var c = palette(), last = d.trend.length - 1;
     var names = d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; });
+    // The current month is partial: without a forecast on top, its bar is outlined, not solid.
+    var open = d.trend_forecast == null;
     var actual = d.trend.map(function (m, i) {
-      return { value: m.tracked_usd, itemStyle: { color: i === last ? c[0] : css("--brand2") + (i >= last - 1 ? "" : "99") } };
+      var st = { color: i === last ? c[0] : css("--brand2") + (i >= last - 1 ? "" : "99") };
+      if (m.partial && open) st = { color: c[0] + "55", borderColor: c[0], borderType: "dashed", borderWidth: 1.5 };
+      return { value: m.tracked_usd, itemStyle: st };
     });
     var rest = d.trend.map(function (m, i) {
       return i === last && d.trend_forecast != null ? Math.max(0, +(d.trend_forecast - m.tracked_usd).toFixed(2)) : null;
@@ -130,7 +146,7 @@
       xAxis: { type: "category", axisLabel: { fontSize: 11, interval: function (i) { return (last - i) % labelStep(plot, names, 11) === 0; } },
         data: names },
       yAxis: money({ type: "value" }),
-      tooltip: { formatter: function (ps) { return tipHTML(short(d.trend[ps[0].dataIndex].month), rowsOf(ps, function (v) { return usd(v); })); } },
+      tooltip: { formatter: function (ps) { var m = d.trend[ps[0].dataIndex]; return tipHTML(short(m.month) + (m.partial ? " (so far)" : ""), rowsOf(ps, function (v) { return usd(v); })); } },
       // A past month has no forecast: an all-empty stacked series lays its labels out at NaN.
       series: [
         { name: "Spend", type: "bar", stack: "m", data: actual, barMaxWidth: 26, itemStyle: { borderRadius: [4, 4, 0, 0] } },
@@ -204,7 +220,9 @@
     var data = JSON.parse(src.textContent), kind = card.getAttribute("data-chart"), st = {};
     var empty = kind === "trend" ? !(data.trend || []).some(function (m) { return m.tracked_usd > 0; })
       : kind === "rank" ? !(data.monthly.models || []).length
-      : !data.series.some(function (s) { return (s.daily || []).length; });
+      // A line needs two days: one point alone draws nothing useful, so a card with a table
+      // fallback shows the table instead.
+      : !data.series.some(function (s) { return (s.daily || []).length > (card.classList.contains("nofallback") ? 0 : 1); });
     if (empty) return;
     card.querySelectorAll(".seg button[aria-pressed=true]").forEach(function (b) { st[b.parentNode.getAttributeNames().filter(function (a) { return a.indexOf("data-") === 0; })[0].slice(5)] = b.getAttribute("data-v"); });
     var plot = card.querySelector(".plot");

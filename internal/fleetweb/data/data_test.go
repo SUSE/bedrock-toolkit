@@ -260,6 +260,22 @@ func TestMe(t *testing.T) {
 	if !slices.Equal(m.Months, want) {
 		t.Errorf("months = %v", m.Months)
 	}
+	if m.PrevMonth != "2026-04" || m.PrevDays != nil {
+		t.Errorf("no April usage: %s %v", m.PrevMonth, m.PrevDays)
+	}
+	// A longer history shows up to 12 months, from the user's first; last month's days are kept
+	// for the month-over-month chart.
+	long := Build([]store.Object{
+		o("111122223333/b/usage/2025-07.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2025-07","people":[{"role":"bedrock-user-b-alice","tracked_usd":1}]}`),
+		o("111122223333/b/usage/2026-04.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-04","as_of":"2026-05-01T00:00:00Z","people":[{"role":"bedrock-user-b-alice","tracked_usd":6,"days":[{"date":"2026-04-02","usd":6}]}]}`),
+		o("111122223333/b/usage/2026-05.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-05","as_of":"2026-05-10T00:00:00Z","people":[{"role":"bedrock-user-b-alice","tracked_usd":9}]}`),
+	}, 1, t0).Me(a, now)
+	if len(long.Months) != 11 || long.Months[0] != (MonthUSD{"2025-07", 1}) || long.Months[9] != (MonthUSD{"2026-04", 6}) {
+		t.Errorf("long months = %v", long.Months)
+	}
+	if len(long.PrevDays) != 30 || long.PrevDays[1].TrackedUSD != 6 {
+		t.Errorf("prev days = %v", long.PrevDays)
+	}
 	// Admins and people without a personal role have no My usage; a personal role not in the report
 	// has no row, and nothing of anyone else.
 	if s.Me(Access{Global: true}, now) != nil {

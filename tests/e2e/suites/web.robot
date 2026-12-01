@@ -351,7 +351,9 @@ The Theme Toggle Remembers Dark
     Click    .acct summary
     ${pressed}=    Get Attribute    [data-theme-pick="system"]    aria-pressed
     Should Be Equal    ${pressed}    true
-    ${docs}=    Get Attribute    .acct .menu a.item    href
+    ${docs}=    Get Attribute    .acct .menu a.item[href$="fleet-web-guide.md"]    href
+    ${profile}=    Count Elements    .acct .menu a.item[href="/profile"]
+    Should Be Equal As Integers    ${profile}    1
     Should End With    ${docs}    /fleet-web-guide.md
     Click    [data-theme-pick="dark"]
     ${theme}=    Run JavaScript    document.documentElement.getAttribute('data-theme')
@@ -905,8 +907,8 @@ My Usage Shows Only The User's Own Spend
     Page Should Contain    dev-user02@example.com
     ${nav}=    Count Elements    aside nav a[href="/setups"], aside nav a[href="/users"], aside nav a[href="/groups"], aside nav a[href="/access"]
     Should Be Equal As Integers    ${nav}    0
-    ${months}=    Count Elements    \#me-months .hb
-    Should Be Equal As Integers    ${months}    6
+    ${months}=    Count Elements    \#me-data-trend tbody tr
+    Should Be True    6 <= ${months} <= 12
     ${models}=    Count Elements    \#me-models .hb
     Should Be True    ${models} > 0
     ${status}=    Get Text    \#me-status
@@ -924,6 +926,28 @@ My Usage Shows Only The User's Own Spend
         Should Be Equal As Integers    ${status}    403
     END
     Take Screenshot    me
+    No Browser Errors Except Status Pages
+
+My Usage Draws The Dashboard's Charts
+    [Documentation]    My usage has the admin dashboard's spend and trend charts, of the user's own
+    ...    spend: this month against last with the user's limit as a line, and the months with the
+    ...    current one marked as so far. Both toggle to their tables.
+    Sign In With AWS    user-charts    aws    AKIDUSER
+    ${drawn}=    Count Elements    .chart.drawn[data-chart=spend], .chart.drawn[data-chart=trend]
+    Should Be Equal As Integers    ${drawn}    2
+    ${hint}=    Get Text    \#me-data-spend .hint
+    Should Contain    ${hint}    limit
+    ${svg}=    Get Text    \#me-data-spend .plot
+    Should Contain    ${svg}    limit $
+    ${series}=    Count Elements    \#me-data-spend .fallback thead th.num:has-text("cumulative")
+    Should Be Equal As Integers    ${series}    2    this month and last
+    ${trend}=    Get Text    \#me-data-trend .hint
+    Should Contain    ${trend}    so far
+    Click    \#me-data-spend .seg[data-mode] button[data-v=daily]
+    Click    \#me-data-trend .seg[data-view] button[data-v=table]
+    ${first}=    Get Text    \#me-data-trend tbody tr >> nth=0
+    Should Contain    ${first}    (so far)
+    Take Screenshot    me-charts
     No Browser Errors Except Status Pages
 
 Your Profile Explains The AWS Identity And Its Access

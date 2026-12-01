@@ -210,8 +210,12 @@ type forecastLine struct {
 
 // monthSeries is month's spend by day, pick kept; days is the chart's length.
 func monthSeries(us map[string]*usage.FleetUsage, month string, pick fleet.Pick, now time.Time) series {
+	return daySeries(month, fleet.UsageByDay(us, month, pick, now))
+}
+
+// daySeries is month's spend by day, daily and cumulative, as the charts draw it.
+func daySeries(month string, days []fleet.DayUsage) series {
 	s := series{Name: shortMonth(month), Month: month}
-	days := fleet.UsageByDay(us, month, pick, now)
 	run := 0.0
 	for _, d := range days {
 		v := d.TrackedUSD
@@ -259,6 +263,8 @@ type chartData struct {
 	// Trend is the spend of the last 12 months; TrendForecast the current month's forecast.
 	Trend         []fleet.MonthUsage `json:"trend"`
 	TrendForecast *float64           `json:"trend_forecast,omitempty"`
+	// Limit is the person's monthly limit on My usage, a reference line on the cumulative chart.
+	Limit *float64 `json:"limit,omitempty"`
 	// Monthly ranks the models in the last 6 months; Daily in the days of the month.
 	Monthly fleet.Ranking `json:"monthly"`
 	Daily   fleet.Ranking `json:"daily"`

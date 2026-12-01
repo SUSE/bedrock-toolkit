@@ -520,8 +520,8 @@ yet; it appears the morning after `apply`.
 
 If your organization runs the fleet web app (`bedrock-fleet-web`), you can see the same on its **My
 usage** page: this month's spend, your limit and what's left, the forecast, whether you are active
-or paused, your models this month, the last 6 months and this month by day. Ask your admin for its
-address, then:
+or paused, your models this month, and charts of this month against last (with your limit) and of your
+last months. Ask your admin for its address, then:
 
 ```text
 $ bedrock web login https://fleet.example.com

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -1400,5 +1401,75 @@ func TestProfileOf(t *testing.T) {
 		if got := left(d); got != want {
 			t.Errorf("%v: %q", d, got)
 		}
+	}
+}
+
+// TestChartsMatchAcrossDashboards guards against drift: My usage's charts are the admin
+// dashboard's, so both cards have the same structure, toggles and fallback table.
+func TestChartsMatchAcrossDashboards(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	snap.Reports[1].People[0].Role = "bedrock-user-b1-bsmith"
+	snap.Reports[1].People[0].LimitUSD = 50
+	snap.Usage["2026-05"][fleet.Key(testAccount, "b1")].People = []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 12.5,
+		Days: []usage.DayUSD{{Date: "2026-05-01", USD: 5}, {Date: "2026-05-02", USD: 7.5}}}}
+	a.data.snap = snap
+	_, admin, _ := a.get(t, "/", signIn(t, "idp-admins"))
+	_, me, _ := a.get(t, "/me", signIn(t, "bedrock-user-b1-bsmith"))
+	for _, kind := range []string{"spend", "trend"} {
+		x, y := chartSkeleton(t, admin, kind), chartSkeleton(t, me, kind)
+		if x != y {
+			t.Errorf("%s chart differs:\n/   %s\n/me %s", kind, x, y)
+		}
+	}
+	if !strings.Contains(me, `id="me-data"`) || !strings.Contains(me, `&#34;limit&#34;:50`) && !strings.Contains(me, `"limit":50`) {
+		t.Errorf("/me has no chart data with the limit")
+	}
+}
+
+var (
+	cardRE  = regexp.MustCompile(`(?s)<div class="card chart[^"]*" data-chart="(\w+)".*?<div class="plot"`)
+	classRE = regexp.MustCompile(`<(\w+)[^>]*?\sclass="([^"]*)"|data-(mode|view|v)="?(\w*)`)
+)
+
+// chartSkeleton is the kind chart's header and toggles as tags and classes: what makes it look and
+// behave the same, without its links, text or ids.
+func chartSkeleton(t *testing.T, body, kind string) string {
+	t.Helper()
+	for _, m := range cardRE.FindAllStringSubmatch(body, -1) {
+		if m[1] != kind {
+			continue
+		}
+		var out []string
+		for _, x := range classRE.FindAllStringSubmatch(m[0], -1) {
+			out = append(out, strings.Join(x[1:], ":"))
+		}
+		return strings.Join(out, " ")
+	}
+	t.Fatalf("no %s chart", kind)
+	return ""
+}
+
+func TestMeCharts(t *testing.T) {
+	now := time.Date(2026, 5, 3, 12, 0, 0, 0, time.UTC)
+	f := 40.0
+	m := &data.Me{Month: "2026-05", Tracked: true, LimitUSD: 50, ForecastUSD: &f, PrevMonth: "2026-04",
+		Days:     []fleet.DayUsage{{Date: "2026-05-01", TrackedUSD: 2}, {Date: "2026-05-02", TrackedUSD: 3}},
+		PrevDays: []fleet.DayUsage{{Date: "2026-04-01", TrackedUSD: 1}},
+		Months:   []data.MonthUSD{{Month: "2026-04", USD: 1}, {Month: "2026-05", USD: 5}}}
+	c := meCharts(m, now)
+	if len(c.Series) != 2 || c.Series[0].Name != "May 2026" || *c.Series[0].Cumul[1] != 5 || c.Series[1].Month != "2026-04" {
+		t.Errorf("series = %+v", c.Series)
+	}
+	if c.Limit == nil || *c.Limit != 50 || c.Forecast == nil || c.Forecast.To != 40 || c.TrendForecast != &f {
+		t.Errorf("limit %v, forecast %+v", c.Limit, c.Forecast)
+	}
+	if len(c.Trend) != 2 || c.Trend[0].Partial || !c.Trend[1].Partial {
+		t.Errorf("trend = %+v", c.Trend)
+	}
+	// Not billed yet: the month is named, without days or a forecast; no limit, no line.
+	c = meCharts(&data.Me{Month: "2026-05", PrevMonth: "2026-04", PrevDays: m.PrevDays}, now)
+	if len(c.Series) != 2 || c.Series[0].Daily != nil || c.Forecast != nil || c.Limit != nil {
+		t.Errorf("pending = %+v", c)
 	}
 }

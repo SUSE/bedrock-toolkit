@@ -3,7 +3,9 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"time"
 
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
 )
 
@@ -16,9 +18,9 @@ type mePage struct {
 	UsedPercent float64
 	// LeftUSD is what's left of the limit, at least 0.
 	LeftUSD float64
-	Months  []breakRow
 	Models  []breakRow
-	Days    []breakRow
+	// Charts are the admin dashboard's spend and trend charts, of the user's own spend only.
+	Charts chartData
 	// Account is the setup's account, with its name.
 	Account string
 }
@@ -55,14 +57,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		mp.UsedPercent = mp.SpendUSD / m.LimitUSD * 100
 		mp.LeftUSD = max(0, m.LimitUSD-mp.SpendUSD)
 	}
-	mp.Months = bars(len(m.Months), func(i int) (string, float64) {
-		return shortMonth(m.Months[len(m.Months)-1-i].Month), m.Months[len(m.Months)-1-i].USD
-	})
 	mp.Models = bars(len(m.Models), func(i int) (string, float64) { return m.Models[i].Key, m.Models[i].USD })
-	mp.Days = bars(len(m.Days), func(i int) (string, float64) {
-		d := m.Days[len(m.Days)-1-i]
-		return d.Date, d.TrackedUSD
-	})
+	mp.Charts = meCharts(m, now)
 	switch {
 	case !m.Found:
 		pg.Info = "Your role isn't in your setup's latest report yet, so your limit and status are unknown."
@@ -73,6 +69,34 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	pg.MyUsage = mp
 	s.render(w, r, http.StatusOK, "me.html", pg)
+}
+
+// meCharts are My usage's charts: this month and last by day, with the forecast and the limit, and
+// the months, the current one partial with its forecast remainder.
+func meCharts(m *data.Me, now time.Time) chartData {
+	var c chartData
+	if m.Tracked {
+		c.Series = append(c.Series, daySeries(m.Month, m.Days))
+	} else {
+		// Not billed yet, or not tracked: the month has no days, but the chart still names it.
+		c.Series = append(c.Series, series{Name: shortMonth(m.Month), Month: m.Month})
+	}
+	if m.PrevDays != nil {
+		c.Series = append(c.Series, daySeries(m.PrevMonth, m.PrevDays))
+	}
+	c.Forecast = forecastOf(c.Series[0], m.Month, m.ForecastUSD, now)
+	if m.LimitUSD > 0 {
+		l := m.LimitUSD
+		c.Limit = &l
+	}
+	cm := now.UTC().Format("2006-01")
+	for _, x := range m.Months {
+		c.Trend = append(c.Trend, fleet.MonthUsage{Month: x.Month, TrackedUSD: x.USD, Partial: x.Month == cm})
+	}
+	if m.Month == cm {
+		c.TrendForecast = m.ForecastUSD
+	}
+	return c
 }
 
 // bars are n rows of key and spend, with bars sized to the largest and shares of the total.

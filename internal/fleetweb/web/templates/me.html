@@ -9,14 +9,11 @@
 <div class="card kpi"><div class="lbl">Status</div><div class="val"><span class="tag {{if eq $m.Status "active"}}good{{else if eq $m.Status "paused"}}bad{{else}}warn{{end}}" id="me-status">{{$m.Status}}</span></div>
 <div class="hint">{{if eq $m.Status "paused"}}Bedrock is paused until next month or until your admin raises your limit{{else if eq $m.Status "active"}}You can use Bedrock{{else}}Run <code>bedrock setup</code> from your admin's instructions{{end}}</div></div>
 </div>
-<div class="grid c2 even">
-<div class="card" id="me-months"><div class="chead"><div><h3>Last {{len $m.Months}} months</h3><div class="hint">Your tracked spend, newest first</div></div></div>
-{{range $m.Months}}{{template "hb" (dict "Row" . "Class" "" "Right" "none" "Cents" true)}}{{else}}<p class="empty">No monthly usage yet.</p>{{end}}</div>
+<script type="application/json" id="me-data">{{json $m.Charts}}</script>
+<div class="grid c2">
+{{template "spendchart" (dict "C" $m.Charts "Src" "me-data" "Label" "Your spend by day of month, this month and last")}}
+{{template "trendchart" (dict "C" $m.Charts "Src" "me-data" "Month" $m.Month)}}
+</div>
 <div class="card" id="me-models"><div class="chead"><div><h3>Models this month</h3><div class="hint">Your spend per model, and its share</div></div></div>
 {{range $i, $r := $m.Models}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" "share" "Cents" true)}}{{else}}<p class="empty">No model usage this month yet.</p>{{end}}</div>
-</div>
-{{if $m.Days}}<div class="card" id="me-days"><div class="chead"><div><h3>This month by day</h3><div class="hint">Newest first{{if $m.AsOf}} · days after the data's date may be incomplete{{end}}</div></div></div>
-<div class="scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Day</th><th class="sortable num">Spend</th></tr></thead><tbody>
-{{range $m.Days}}<tr><td data-v="{{.Key}}">{{.Key}}</td><td class="num">${{money .USD}}</td></tr>{{end}}
-</tbody></table></div></div>{{end}}
 {{template "foot" .}}{{end}}

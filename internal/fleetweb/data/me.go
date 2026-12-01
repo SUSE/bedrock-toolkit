@@ -29,9 +29,13 @@ type Me struct {
 	// Pending is true when the month isn't billed yet (its first day) but the month before has the
 	// user's usage: Tracked is false for that, not because the setup sends counts only.
 	Pending bool
-	// Months are the last six months' tracked spend, oldest first; nil without tracked spend.
+	// Months are up to the last MeMonths months' tracked spend, oldest first: months before the
+	// user's first are left out down to MeMinMonths. Nil without tracked spend.
 	Months []MonthUSD
-	AsOf   string
+	// PrevMonth is the month before Month; PrevDays the user's days in it, nil without them.
+	PrevMonth string
+	PrevDays  []fleet.DayUsage
+	AsOf      string
 }
 
 // MonthUSD is one month's spend.
@@ -40,8 +44,11 @@ type MonthUSD struct {
 	USD   float64
 }
 
-// MeMonths is how many months My usage shows.
-const MeMonths = 6
+// MeMonths is how many months My usage shows at most, and MeMinMonths at least.
+const (
+	MeMonths    = 12
+	MeMinMonths = 6
+)
 
 // Me is the caller's own usage; nil when they aren't a Bedrock user of a reporting setup.
 func (s *Snapshot) Me(a Access, now time.Time) *Me {
@@ -75,7 +82,8 @@ func (s *Snapshot) Me(a Access, now time.Time) *Me {
 	if err != nil {
 		return m
 	}
-	seen := false
+	first := -1
+	m.PrevMonth = month.AddDate(0, -1, 0).Format("2006-01")
 	for i := MeMonths - 1; i >= 0; i-- {
 		mo := month.AddDate(0, -i, 0).Format("2006-01")
 		p, u := s.person(mo, key, self.Role)
@@ -83,7 +91,12 @@ func (s *Snapshot) Me(a Access, now time.Time) *Me {
 			m.Months = append(m.Months, MonthUSD{Month: mo})
 			continue
 		}
-		seen = true
+		if first < 0 {
+			first = len(m.Months)
+		}
+		if mo == m.PrevMonth {
+			m.PrevDays = personDays(mo, p, u, now)
+		}
 		m.Months = append(m.Months, MonthUSD{Month: mo, USD: p.TrackedUSD})
 		if mo == m.Month {
 			m.Tracked, m.TrackedUSD, m.Models, m.AsOf = true, p.TrackedUSD, slices.Clone(p.Models), u.AsOf
@@ -92,8 +105,10 @@ func (s *Snapshot) Me(a Access, now time.Time) *Me {
 			m.ForecastUSD = fleet.Forecast(mo, m.Days, now)
 		}
 	}
-	if !seen {
+	if first < 0 {
 		m.Months = nil
+	} else {
+		m.Months = m.Months[min(first, MeMonths-MeMinMonths):]
 	}
 	if !m.Tracked {
 		if p, _ := s.person(month.AddDate(0, -1, 0).Format("2006-01"), key, self.Role); p != nil {
