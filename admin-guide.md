@@ -1331,7 +1331,8 @@ report:
 The setup then sends a short report on every `apply`, daily at 07:00 UTC from the monthly Lambda
 (schedule `bedrock-daily-<id>`), and once more on `uninstall`, marked `uninstalled`. The daily run
 also sends the setup's daily usage, `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`: per day and per
-product, active users and tracked spend, with no emails.
+product, active users and tracked spend, and, unless `include_emails: false`, each user's spend by
+personal role, for the fleet web app's My usage page.
 A failed report is only a warning. The report is `s3://<bucket>/<account>/<id>.json`: the id,
 region, `bedrock-admin` version, `product:`, default limit and pause and alert percentages, `models:`, web
 search on or off, counts of onboarded, set up and paused users, and this month's total spend from
@@ -1357,8 +1358,11 @@ whole account (`bedrock-fleet group add <name> --member <your account>`). See
 [For a group's admin](central-admin-guide.md#for-a-groups-admin).
 
 For the [fleet web app](fleet-web-guide.md)'s view of your account alone, its setups and their
-users, ask the central admin to make your IdP group the account's admins (`bedrock-fleet account set`, see
-[Account admins](central-admin-guide.md#account-admins)).
+users, ask the central admin to make your IAM role (for example your Identity Center permission set's
+role) the account's admins (`bedrock-fleet account set`, see
+[Account admins](central-admin-guide.md#account-admins)). You then sign in with
+`bedrock-fleet web login <url>` using that role's credentials. Your Bedrock users can see their own
+spend there too, with `bedrock web login <url>`.
 
 The central admin's side (`bedrock-fleet`) is in the
 [central admin guide](central-admin-guide.md).

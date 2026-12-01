@@ -165,7 +165,8 @@ bedrock models                       # the models you may use
 | `report` | Every setup's latest report, or users, spend per product, day, month, region, model or group, also as CSV or Markdown to share |
 | `show` | One setup: its configuration, usage and users |
 | `group` | Groups of setups whose admins may read them, read-only, through an S3 access point (`add`, `remove`, `list`, `show`, `use`) |
-| `account` | Account admins: the IdP groups that see an account, or one of its setups, in the web app (`set`, `remove`, `list`) |
+| `account` | Account admins: the IAM roles that see an account, or one of its setups, in the web app (`set`, `remove`, `list`) |
+| `web` | `web login` signs in to the fleet web app with your AWS identity and opens it in the browser |
 
 `bedrock`, for users:
 
@@ -178,6 +179,7 @@ bedrock models                       # the models you may use
 | `doctor` | Checks your sign-in (SSO or IAM user access key), the `bedrock` profile, your personal role and test calls to the built-in models |
 | `claude` | Tests Claude Code with the `bedrock` profile and prints the settings to use. Changes no Claude settings |
 | `usage` | Shows this month's spend against your budget, whether you are paused, and spend per day and per model |
+| `web` | `web login` signs in to your organization's fleet web app with your personal role, and opens My usage |
 | `models` | Lists the models you may use in your profile's region |
 
 The CLIs exit with 0 when everything is fine, 1 on an error, and 2 when they ran but found a
@@ -191,7 +193,7 @@ problem. Run `<command> --help` for the flags.
 | The admin of an AWS account: you set up the account and manage users | [Admin guide](admin-guide.md) |
 | A central admin following many teams' setups through one report bucket | [Central admin guide](central-admin-guide.md) |
 | The admin of a team of setups, reading their reports through a fleet group | [For a group's admin](central-admin-guide.md#for-a-groups-admin) |
-| Running the fleet web app: a dashboard of spend, trends, forecasts and models, and the fleet report, for admins who sign in with your identity provider | [Fleet web app guide](fleet-web-guide.md) |
+| Running the fleet web app: a dashboard of spend, trends, forecasts and models, and the fleet report, for admins and Bedrock users, who sign in with their AWS credentials | [Fleet web app guide](fleet-web-guide.md) |
 | Reviewing how and why this solution works | [Design](design.md) |
 | Building, testing, or releasing the CLIs | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Running the end-to-end tests | [tests/e2e/README.md](tests/e2e/README.md) |

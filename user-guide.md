@@ -23,6 +23,7 @@ minutes.
   - [Running an agent for hours or days](#running-an-agent-for-hours-or-days)
   - [Web search](#web-search)
 - [Check your spend](#check-your-spend)
+  - [On the web](#on-the-web)
 - [Which models you may use](#which-models-you-may-use)
 - [If something goes wrong](#if-something-goes-wrong)
 - [When you're paused](#when-youre-paused)
@@ -88,6 +89,7 @@ way in.
 | `bedrock doctor` | Checks your sign-in (SSO or IAM user access key), the `bedrock` profile, your personal role and test calls to the built-in models | [Step 3](#step-3-check-it), [If something goes wrong](#if-something-goes-wrong) |
 | `bedrock claude` | Tests Claude Code with the `bedrock` profile and prints the settings to use. Changes no Claude settings | [Step 4](#step-4-set-up-claude-code) |
 | `bedrock usage` | Shows this month's spend against your budget, where you get paused, whether you are paused, and your spend per day and per model | [Check your spend](#check-your-spend) |
+| `bedrock web` | `web login` signs you in to your organization's fleet web app with your personal role, and opens My usage in the browser | [On the web](#on-the-web) |
 | `bedrock models` | Lists the models you may use in your profile's region | [Which models you may use](#which-models-you-may-use) |
 
 Exit codes: 0 ok, 1 error, 2 a check failed. Run `bedrock <command> --help` for the flags.
@@ -513,6 +515,25 @@ If it says your role cannot read its budget, or may not read its daily usage, yo
 them: ask your admin to run `bedrock-admin apply`. If it says daily usage needs bedrock-admin 1.2 or
 later, your admin must first upgrade `bedrock-admin`, then run `apply`. `No daily usage yet` means the account hasn't written your file
 yet; it appears the morning after `apply`.
+
+### On the web
+
+If your organization runs the fleet web app (`bedrock-fleet-web`), you can see the same on its **My
+usage** page: this month's spend, your limit and what's left, the forecast, whether you are active
+or paused, your models this month, the last 6 months and this month by day. Ask your admin for its
+address, then:
+
+```text
+$ bedrock web login https://fleet.example.com
+Signed in as arn:aws:sts::111122223333:assumed-role/bedrock-user-dev-achen/achen
+```
+
+It opens the page in your browser; `--no-browser` prints a link to open within 60 seconds instead.
+`BEDROCK_FLEET_URL` saves typing the address. It signs in with the `bedrock` profile (or
+`AWS_PROFILE`, or `--profile`), so your personal role decides what you see: your own usage, nobody
+else's. Your AWS credentials aren't sent to the app: the CLI signs a request that only lets the app
+ask AWS who you are, once, for a few minutes. The app shows your setup's data only once your
+admin's setup reports to the fleet; until then it says so. The sign-in lasts 8 hours by default.
 
 ## Which models you may use
 

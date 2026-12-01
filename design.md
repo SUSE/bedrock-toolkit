@@ -39,8 +39,8 @@ There are three CLIs:
 | CLI | For | Commands |
 | --- | --- | --- |
 | `bedrock-admin` | The account admin | `login`, `whoami`, `configure`, `doctor`, `models`, `plan`, `apply`, `export`, `uninstall`, `move`, `setups`, `users`, `pause`, `unpause`, `usage`, `block` |
-| `bedrock-fleet` | The central admin, group readers | `init`, `report`, `show`, `group`, `account` |
-| `bedrock` | Users | `configure`, `login`, `whoami`, `setup`, `doctor`, `claude`, `models`, `usage` |
+| `bedrock-fleet` | The central admin, group readers | `init`, `report`, `show`, `group`, `account`, `web` |
+| `bedrock` | Users | `configure`, `login`, `whoami`, `setup`, `doctor`, `claude`, `models`, `usage`, `web` |
 
 ## 2. Key concepts
 
@@ -573,8 +573,8 @@ admins.
 Two tiers read the bucket, each with least privilege. A setup's admin is not one of them: their
 setup writes its own reports but can't read the bucket. They see their own setup with `bedrock-admin
 usage` (its own cost export), and the central admin can make a group of their account (`fleet group
-add <name> --member <account>`) for a combined fleet view, or, in the web app only, map their IdP
-group to the account (`fleet account set`, below).
+add <name> --member <account>`) for a combined fleet view, or, in the web app only, map their IAM
+role to the account (`fleet account set`, below).
 
 | Tier | Reads | Through | Writes |
 | --- | --- | --- | --- |
@@ -600,7 +600,7 @@ group to the account (`fleet account set`, below).
 - **Fleet groups** (`internal/fleet.Group`, schema 1, `bedrock-fleet group`): the single
   source of truth is `s3://<bucket>/_groups/<group>.json`: name, members (an account, for all its
   setups, or `account/id`), readers (IAM role or user ARNs, checked: 12-digit account, no
-  wildcard), `idp_groups` (for the [web app](#fleet-web-app)) and the access point ARN. Each group has one
+  wildcard; also the group's admins in the [web app](#fleet-web-app)) and the access point ARN. Each group has one
   access point, `bedrock-<group>`, in the bucket's account and region, public access blocked, no
   tags. Its policy allows the readers `s3:GetObject` on `<account>/*` (account members) or
   `<account>/<id>.json` and `<account>/<id>/usage/*` (setup members) and on `_groups/<group>.json`,
@@ -635,8 +635,10 @@ group to the account (`fleet account set`, below).
 - **Fleet usage** (`internal/usage.FleetUsage`, schema 1): `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`,
   rewritten by the daily run: `month`, `as_of`, per day the active users (at least $0.01 that day)
   and tracked spend, overall and per product, and per product the month's active users, onboarded
-  users and tracked spend. No emails, whatever `include_emails` says. The product is the role's
-  `product` tag, else the setup's.
+  users and tracked spend. With `include_emails` (the default) also `people`: each user's
+  personal role name (`bedrock-user-<id>-<name>`), month's tracked spend, days and models, for
+  the web app's My usage; without it, nothing per person. The product is the role's `product` tag,
+  else the setup's.
 - **Senders**: `apply` after a run with no failures, `uninstall` (status `uninstalled`) and `move` (status `moved`, on the old id), with
   the admin's credentials; a failure is a warning. The Lambda, in its daily run (`bedrock-daily-<id>`,
   input `{"action":"daily"}`; `{"action":"report"}` sends only the report). `apply` passes it
@@ -710,13 +712,13 @@ group to the account (`fleet account set`, below).
 
 ### Fleet web app
 
-`cmd/bedrock-fleet-web` serves the views of `fleet report` on the web, with OIDC sign-in, for people
-without AWS credentials ([fleet-web-guide.md](fleet-web-guide.md)). It has three roles: global
-admins, group admins and account admins. A setup's admin uses `bedrock-admin usage`; for a web view
+`cmd/bedrock-fleet-web` serves the views of `fleet report` on the web, with AWS sign-in
+([fleet-web-guide.md](fleet-web-guide.md)). It has four roles: global admins, group admins,
+account admins and Bedrock users (My usage, `/me`). A setup's admin uses `bedrock-admin usage`; for a web view
 of their account, or of one setup in it (an account can host several), the central admin maps
-their IdP group to it with `bedrock-fleet account set <account>[/<id>] --idp-group <g>
+their IAM role to it with `bedrock-fleet account set <account>[/<id>] --role <arn>
 [--name <n>]`, stored as one file per account, `_accounts/<account>.json`, in the report bucket
-(schema, account, name, the account-wide idp_groups, a `setups` map of `<id>` → `{idp_groups}`,
+(schema, account, name, the account-wide roles, a `setups` map of `<id>` → `{roles}`,
 updated_at; written only by the bucket's account, like `_groups/`, so one writer per file keeps an
 update a simple read-modify-write). A mapping needs no access point and no AWS reader: only the
 app, which reads the whole bucket, enforces it, so it grants web access only and the CLI has no
@@ -727,46 +729,48 @@ report page, the dashboard, the setup pages, search and the attention list, but 
 (403), `/access` or `/audit`; another account or setup in a filter is a 400 and another setup's
 page a 404 (also a sibling setup of the same account, for a per-setup admin), in HTML, JSON and CSV
 alike. Non-global admins get only the name of the mappings that grant them something, never other
-setups' IdP groups. A mapping's name
+setups' roles. A mapping's name
 names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
 
 - **Binary**: Go, reusing `internal/fleet` (reports, groups, scopes, and the views' sums, so the CLI
   and the app show the same numbers) and `internal/usage`; one static, distroless, non-root image.
   `bedrock-fleet-web policy` prints the app's IAM policy. Packages under `internal/fleetweb/`: `store`,
   `ingest`, `data`, `auth`, `web`, `config`.
-- **Authentication** (`auth`): generic OIDC in the app on every platform, so it doesn't depend on
-  a load balancer or platform feature: authorization code with PKCE, state and nonce, the ID
-  token verified against the issuer's keys (discovered lazily, so the app starts while the IdP is
-  down). The session is an AES-GCM sealed cookie (`__Host-`, `HttpOnly`, `SameSite=Lax`, `Secure`
-  over https) with the subject, email and only the IdP groups that matter (global groups and
-  groups in some `idp_groups`), so it stays small. The IdP groups are checked again every
-  `BEDROCK_FLEET_GROUP_REFRESH` (15 minutes), so adding someone to or removing them from an IdP
-  group takes effect without a new sign-in: with the refresh token, kept in the sealed cookie, when
-  the IdP issues one (usually with the `offline_access` scope); otherwise the next request signs in
-  again, which is silent while the IdP session lasts. A rotated refresh token is used once per
-  session and replica (concurrent requests share one check). If the IdP is unreachable the session
-  keeps its groups for up to two intervals. A session lost from every group is ended and audited
-  (`denied`); a change is audited as `access-changed`. If the refresh token would push the cookie
-  past 3800 bytes it is dropped and the check falls back to a new sign-in. Sign-out is a POST with
-  a CSRF token and an Origin check. With `BEDROCK_FLEET_OIDC_IDP_LOGOUT` (off by default, as it
-  ends every app's IdP session) it then redirects to the IdP's `end_session_endpoint` with
-  `id_token_hint`, `client_id` and `post_logout_redirect_uri`. The ID token stays out of the
-  cookie, whose size doesn't change: `fleet_logout_hints` holds it, sealed with the session key,
-  keyed by a hash of the session's CSRF token (random per session, kept across group checks), with
-  the session's expiry. It's renewed at each group check, deleted at sign-out (`DELETE ...
-  RETURNING`, so concurrent sign-outs on two replicas use it once) and when the session ends;
-  every replica deletes expired rows hourly. Without an endpoint the app logs an error and signs
-  out of the app only, rather than refusing to start while the IdP is down. A local sign-in with fixed groups (`BEDROCK_FLEET_DEV_IDP_GROUPS`) replaces OIDC for
-  development and refuses a non-loopback listen address.
-- **Authorization** (`data.Resolve`, `Snapshot.For`): roles come from the session's IdP groups: a
-  group in `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` makes a global admin, a group in a fleet group's
-  `idp_groups` makes an admin of that group; several give the union. They are resolved again on
-  each request against the current `_groups` files, so a removal from `idp_groups` takes effect at
-  the next sync, while an addition needs a new sign-in (the cookie holds only groups that mattered
-  then). Every view, filter, CSV and error message works on the caller's view only: the snapshot
-  cut to the union of their groups' scopes (`fleet.Scope.Allows`), with only those groups. A
-  `group` filter outside them is a 400; an unknown account lists only accounts in scope. No access
-  is a 403 page and an audit `denied`.
+- **Authentication** (`auth`): AWS sign-in, the way Vault and EKS check AWS identities, so it
+  works on every platform without an identity provider or load balancer feature, and people use
+  the AWS identity they already have. `bedrock-fleet web login` and `bedrock web login`
+  (`internal/weblogin`) sign an `sts:GetCallerIdentity` request with the caller's credentials
+  without sending it; the signature covers an `X-Bedrock-Fleet-Server` header with the app's base
+  URL and a random nonce. They POST it to `/api/login/aws`. The app accepts only official STS
+  hosts (`sts.amazonaws.com`, or `sts.<region>.amazonaws.com` for a region in
+  `BEDROCK_FLEET_STS_REGIONS`), a header equal to its base URL, a date within 5 minutes and an
+  unused nonce (`fleet_login_nonces`, `INSERT ... ON CONFLICT DO NOTHING`, so a replay on another
+  replica fails too). It replays the request to STS, which checks the signature and answers with
+  the account, ARN and user ID, and returns a one-time code (60 seconds; `fleet_login_codes`, taken
+  with `DELETE ... RETURNING`, so it works once across replicas); the browser exchanges it at
+  `/login/aws` for the session. The caller's credentials never reach the app, the request can only
+  identify them, and the app's own role needs no STS rights. The principal is the account, the
+  role ARN (`arn:aws:iam::<account>:role/<name>`, from the assumed-role ARN, path dropped) or IAM
+  user ARN, and the session name. The session is an AES-GCM sealed cookie (`__Host-`, `HttpOnly`,
+  `SameSite=Lax`, `Secure` over https) holding only that, for `BEDROCK_FLEET_SESSION_TTL` (8h).
+  Sign-out is a POST with a CSRF token and an Origin check. Removing someone's AWS access doesn't
+  end a session they have (accepted: sessions are short, and the mappings apply on each request).
+  Sign-ins, denials and sign-outs are audited with the role ARN and session name. A local sign-in
+  as a fixed role (`BEDROCK_FLEET_DEV_ROLE`) replaces AWS sign-in for development and refuses a
+  non-loopback listen address; `BEDROCK_FLEET_STS_ENDPOINT` (tests only, logged as a warning)
+  points the check at a fake STS.
+- **Authorization** (`data.Resolve`, `Snapshot.For`): roles come from the session's role ARN,
+  matched exactly or by a glob (`*`, in the role name only) by `fleet.MatchRole`: a role in
+  `BEDROCK_FLEET_GLOBAL_ROLES` makes a global admin, a group's `readers` a group admin, an account
+  mapping's `roles` an account or setup admin (the role must be in that account); several give the
+  union. A personal role `bedrock-user-<id>-<name>` whose account has a setup `<id>` in the fleet
+  makes a Bedrock user, who sees only their own row (`/me`; other pages redirect there, and the API
+  and CSV answer 403). They are resolved again on each request against the current `_groups` and
+  `_accounts` files, so a change takes effect at the next sync, for people already signed in too.
+  Every view, filter, CSV and error message works on the caller's view only: the snapshot cut to
+  the union of their scopes (`fleet.Scope.Allows`), with only those groups. A `group` filter outside
+  them is a 400; an unknown account lists only accounts in scope. No access is a 403 page, showing
+  the ARN and how to get access, and an audit `denied`.
 - **Storage** (`store`): PostgreSQL (pgx), or SQLite (modernc, no cgo) for one node and
   development. `fleet_objects` is the read model: one row per report, usage or group key with its
   ETag, version ID, time and body; an upsert changes a row only when the ETag or version differs,
@@ -776,8 +780,8 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   time and by email, event and roles with time for the Sign-ins page's filters and pages (100 a
   page, by offset). Every replica deletes events older than `BEDROCK_FLEET_AUDIT_RETENTION` (a
   year) at start and hourly, 1000 rows a statement, so a big prune never holds the table; deletes
-  from two replicas don't conflict. `fleet_logout_hints` the sealed ID tokens
-  for signing out at the IdP. Migrations are idempotent, under an advisory
+  from two replicas don't conflict. `fleet_login_nonces` and `fleet_login_codes` hold the sign-in
+  nonces and one-time codes until they expire, and every replica deletes expired rows. Migrations are idempotent, under an advisory
   lock on PostgreSQL.
 - **Ingestion** (`ingest`): `Sync` lists the bucket and fetches only keys whose ETag changed (8
   workers), deleting rows of keys gone; `Fetch` reads one key. Only report, usage and group keys
@@ -1103,7 +1107,7 @@ and a real AWS account (except `cli` and `web`):
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
-| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin, a group admin, an account admin and the admin of one setup: sign-in redirect, dashboard cards and charts with no console or CSP errors, the cards linking to their rows, month compare, filters in the URL, a setup's page, regions and models, Show removed setups, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages and the account area's role, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, the account admin's scope (no groups, access or sign-ins pages; another account a 400, its setups a 404) and the per-setup admin's (the account's other setup a 404 and absent from search), sign out. The `oidc` tests sign in through a local Keycloak instead (no dev sign-in): the redirect and return with PKCE, the groups claim deciding global, group, account or no access, IdP group removals taking effect at the next group check (with and without a refresh token, audited), and sign out, of the app only by default or of the IdP too (the next sign-in asks for the password). `./run.sh web-preview` serves the same data to click through |
+| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin, a group admin, an account admin and the admin of one setup: sign-in redirect, dashboard cards and charts with no console or CSP errors, the cards linking to their rows, month compare, filters in the URL, a setup's page, regions and models, Show removed setups, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages and the account area's role, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, the account admin's scope (no groups, access or sign-ins pages; another account a 400, its setups a 404) and the per-setup admin's (the account's other setup a 404 and absent from search), sign out. The AWS sign-in tests run `bedrock-fleet web login --no-browser` against a fake STS (no dev sign-in) as a global, group, account and setup admin, a Bedrock user and someone with no access: the access each gets, the link working once, a key STS doesn't know refused, and My usage showing only the user's own spend, with other pages and the API refused. `./run.sh web-preview` serves the same data to click through |
 | `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
 
 The e2e suites are run by hand with `tests/e2e/run.sh`, not in CI. Each run applies its own setup
@@ -1125,7 +1129,7 @@ Differences from the original design spec:
   `cmd/bedrock-fleet-web` (the fleet web app), `cmd/monthly-unpause` and `internal/`. One static binary per CLI, nothing else to
   install.
 - Libraries: the AWS SDK for Go v2, `parquet-go` for the cost export, `go.yaml.in/yaml/v3`, `cobra`,
-  and `text/tabwriter` for tables; for `bedrock-fleet-web`, `go-oidc`, `pgx` and the cgo-free
+  and `text/tabwriter` for tables; for `bedrock-fleet-web`, `pgx` and the cgo-free
   `modernc.org/sqlite`.
 - CI (`.github/workflows/ci.yml`): `go generate`, `go vet`, `golangci-lint`, `go test -race` on amd64
   and arm64 Linux runners, a build of the CLIs and `bedrock-fleet-web` for every release target, and a `deploy` job (the

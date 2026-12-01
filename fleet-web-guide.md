@@ -1,25 +1,33 @@
 # Fleet web app guide
 
 `bedrock-fleet-web` serves a dashboard of the fleet and the views of `bedrock-fleet report` on
-the web, for people who shouldn't need AWS credentials to read them. Admins sign in with your identity provider (OIDC), and
-each sees what the CLI would show them:
+the web. People sign in with the AWS identity they already have (an IAM Identity Center
+permission set, a role or an IAM user): `bedrock-fleet web login <url>` for admins, `bedrock web
+login <url>` for Bedrock users. Each sees what the CLI would show them:
 
-- **Global admins**, members of an IdP group you name, see the whole fleet.
-- **Group admins** see the setups of the [fleet groups](central-admin-guide.md#fleet-groups) whose
-  `idp_groups` list one of their IdP groups, and nothing else. Someone in several groups sees all
-  of them.
+- **Global admins**, whose IAM role matches `BEDROCK_FLEET_GLOBAL_ROLES`, see the whole fleet.
+- **Group admins** are the IAM readers of a [fleet group](central-admin-guide.md#fleet-groups)
+  (`bedrock-fleet group add --reader`), and see its setups and nothing else. Someone who reads
+  several groups sees all of them.
 - **Account admins** see the setups of one AWS account, or just one setup of it, and those
   setups' users, where the [mapping](central-admin-guide.md#account-admins)
-  (`bedrock-fleet account set`) lists one of their IdP groups. An admin of one setup never
-  sees the account's other setups. They don't see the groups page. Someone who is both a group
-  admin and an account admin sees the union of both scopes.
+  (`bedrock-fleet account set --role`) lists their role. An admin of one setup never sees the
+  account's other setups. They don't see the groups page. Someone who is both a group admin and
+  an account admin sees the union of both scopes.
+- **Bedrock users**, signed in with their personal `bedrock-user-<id>-<name>` role (what
+  `bedrock setup` gave them), see [My usage](#my-usage): their own spend, limit, forecast, status
+  and models, and nobody else's.
+
+Anyone else gets a "No access" page that shows the role they signed in as and how to get access.
+Access is worked out again on every request from the current settings and mappings, so a change
+applies without signing in again.
 
 A setup's own admin can still use `bedrock-admin usage`; for a web view of their account, or of
-one setup in it (an account can host several), map their IdP group to it:
+one setup in it (an account can host several), map their role to it:
 
 ```bash
-bedrock-fleet account set 111122223333 --idp-group platform-admins --name platform
-bedrock-fleet account set 111122223333/dev --idp-group dev-team
+bedrock-fleet account set 111122223333 --role 'arn:aws:iam::111122223333:role/AWSReservedSSO_AdministratorAccess_*' --name platform
+bedrock-fleet account set 111122223333/dev --role arn:aws:iam::111122223333:role/dev-team
 ```
 
 An account mapping grants access to this web app only, not to the CLI or to S3: setup admins keep
@@ -32,17 +40,19 @@ groups and account admins are still managed with `bedrock-fleet group` and `bedr
 
 ## What you need
 
-- The report bucket (`bedrock-fleet init`) and, for group admins, groups with `idp_groups`:
+- The report bucket (`bedrock-fleet init`) and, for group admins, groups with readers:
 
   ```bash
-  bedrock-fleet group add team-a --member 111122223333 --idp-group fleet-team-a
+  bedrock-fleet group add team-a --member 111122223333 --reader arn:aws:iam::444455556666:role/team-a-lead
   ```
 
-- An OIDC client at your identity provider (Okta, Entra ID, Keycloak, Google Workspace, IAM
-  Identity Center through an OIDC app, ...): authorization code flow, redirect URI
-  `<base URL>/callback`, and the user's groups in the ID token's `groups` claim (or another claim:
-  `BEDROCK_FLEET_OIDC_GROUPS_CLAIM`). The app uses PKCE, so a public client without a secret works
-  too.
+- The IAM roles of your global admins, such as an Identity Center permission set's role
+  (`arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*`; the `*` matches the suffix
+  Identity Center adds).
+- A URL for the app, over https, that people can reach. Sign-in requests are signed for exactly
+  this URL (`BEDROCK_FLEET_BASE_URL`).
+- Outbound https from the app to AWS STS (`sts.amazonaws.com` and `sts.<region>.amazonaws.com`),
+  to check sign-ins. The app's own identity needs no STS rights for that.
 - A database: PostgreSQL for anything shared, or SQLite for one instance.
 - AWS credentials for the app that may only read the bucket (and receive its events), short-lived
   where it runs (see [AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs)). Print
@@ -77,8 +87,8 @@ again with a growing delay, from 30 seconds up to 15 minutes. Nothing to do on y
 ## Run it
 
 It's one container image, for `linux/amd64` and `linux/arm64`, that runs wherever containers run:
-on AWS, on any Kubernetes, or on a Docker host. Besides AWS (only to read the bucket and its queue,
-and optionally to sign in to RDS), it needs only the database and your identity provider.
+on AWS, on any Kubernetes, or on a Docker host. Besides AWS (to read the bucket and its queue, to
+check sign-ins with STS, and optionally to sign in to RDS), it needs only the database.
 
 ### The image
 
@@ -103,8 +113,8 @@ the platform can pull from works too, if you copy the image there. To build it y
 
 ### On your machine, to try it
 
-With SQLite and the local sign-in, which signs you in without an identity provider. It works only
-on a loopback address:
+With SQLite and the local sign-in, which signs everyone in as one role without AWS sign-in. It
+works only on a loopback address:
 
 ```bash
 export AWS_PROFILE=central-admin
@@ -114,13 +124,13 @@ BEDROCK_FLEET_BUCKET=bedrock-reports-111122223333 \
 BEDROCK_FLEET_REGION=us-west-2 \
 BEDROCK_FLEET_DATABASE_URL=sqlite:fleet.db \
 BEDROCK_FLEET_SESSION_SECRET="$(openssl rand -base64 48)" \
-BEDROCK_FLEET_DEV_IDP_GROUPS=fleet-admins \
-BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
+BEDROCK_FLEET_GLOBAL_ROLES='arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*' \
+BEDROCK_FLEET_DEV_ROLE=arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_0a1b2c \
 go run ./cmd/bedrock-fleet-web
 ```
 
-Open <http://localhost:8080>. With `BEDROCK_FLEET_DEV_IDP_GROUPS=fleet-team-a` instead you see what
-`team-a`'s admins see.
+Open <http://localhost:8080>. With `BEDROCK_FLEET_DEV_ROLE` set to one of `team-a`'s readers instead
+you see what `team-a`'s admins see, and with a `bedrock-user-<id>-<name>` role, a user's My usage.
 
 To look around without AWS, `tests/e2e/run.sh web-preview` serves a year of sample data from a fake
 bucket: a global admin on <http://127.0.0.1:8088> and a group admin on <http://localhost:8089>.
@@ -133,10 +143,8 @@ docker run -p 8080:8080 \
   -e BEDROCK_FLEET_BUCKET=bedrock-reports-111122223333 -e BEDROCK_FLEET_REGION=us-west-2 \
   -e BEDROCK_FLEET_DATABASE_URL='postgres://fleet@db.example.com:5432/fleet?sslmode=require' \
   -e BEDROCK_FLEET_DATABASE_PASSWORD_FILE=/run/secrets/db-password \
-  -e BEDROCK_FLEET_OIDC_ISSUER=https://login.example.com -e BEDROCK_FLEET_OIDC_CLIENT_ID=bedrock-fleet-web \
-  -e BEDROCK_FLEET_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc-client-secret \
   -e BEDROCK_FLEET_SESSION_SECRET_FILE=/run/secrets/session-secret \
-  -e BEDROCK_FLEET_GLOBAL_IDP_GROUPS=fleet-admins \
+  -e BEDROCK_FLEET_GLOBAL_ROLES='arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*' \
   -v "$PWD/secrets:/run/secrets:ro" \
   ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest>
 ```
@@ -151,15 +159,16 @@ behind an HTTPS load balancer with ECS Express Mode, with RDS PostgreSQL in priv
 database password and the session key are generated into Secrets Manager. The task role may only
 read the bucket and receive its events. The tasks pull the image from `ghcr.io`, which has no VPC
 endpoint: give the stack public `ServiceSubnetIds` (the tasks, and the one-off `db setup-iam` task,
-then get a public IP) or private subnets with a NAT gateway. They need that egress for your
-identity provider too, unless it's inside the VPC. In the bucket's account and region:
+then get a public IP) or private subnets with a NAT gateway. They need that egress for STS too,
+unless you add `StsVpcEndpoint=true` (an STS interface endpoint in the VPC, for this region's
+STS). In the bucket's account and region:
 
 ```text
 $ aws cloudformation deploy --stack-name bedrock-fleet-web --template-file deploy/aws/bedrock-fleet-web-ecs.yaml \
     --capabilities CAPABILITY_IAM --parameter-overrides \
     Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest> \
-    Bucket=bedrock-reports-111122223333 OidcIssuer=https://login.example.com OidcClientId=bedrock-fleet-web \
-    GlobalIdPGroups=fleet-admins VpcId=vpc-0abc VpcCidr=10.0.0.0/16 ServiceSubnetIds=subnet-0a,subnet-0b \
+    Bucket=bedrock-reports-111122223333 \
+    'GlobalRoles=arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*' VpcId=vpc-0abc VpcCidr=10.0.0.0/16 ServiceSubnetIds=subnet-0a,subnet-0b \
     DatabaseSubnetIds=subnet-0c,subnet-0d
 $ aws cloudformation describe-stacks --stack-name bedrock-fleet-web --query 'Stacks[0].Outputs'
 ```
@@ -170,16 +179,15 @@ Sign-ins page shows each client's IP. `AuditRetention` (default `365d`, `0` for 
 long sign-ins are kept.
 
 Without a domain, the service's URL is known only once it exists: deploy again with
-`BaseUrl=https://<Endpoint>`, and register `<BaseUrl>/callback` with your IdP. With your own
-domain, the URL is known up front: add `DomainName=fleet.example.com` and `CertificateArn=` an ACM
-certificate for it in the region, and register `https://fleet.example.com/callback`. The stack adds
+`BaseUrl=https://<Endpoint>`; until then `web login` is refused. With your own domain, the URL is
+known up front: add `DomainName=fleet.example.com` and `CertificateArn=` an ACM certificate for it
+in the region. The stack adds
 the certificate to the Express Mode listener and the name to the service's listener rule, and, with
 `HostedZoneId`, an alias record in that Route 53 zone; otherwise point the name at the `DnsTarget`
 output. Express Mode owns that rule; the stack adds the name again on each deploy, but an Express
 Mode change made outside the stack can drop it.
 
-For a confidential client, put its secret in Secrets Manager and pass `OidcClientSecretArn`.
-`AccountNames` sets the account names. `DatabaseAuth=iam` signs the app in to the database with
+`SessionTTL` (default `8h`) is how long a sign-in lasts. `AccountNames` sets the account names. `DatabaseAuth=iam` signs the app in to the database with
 IAM tokens instead of a password: the stack turns on IAM authentication, runs `bedrock-fleet-web db
 setup-iam` once in a task (its log group is in the stack), and gives the task role
 `rds-db:connect` on the `fleet_app` user only. The database has deletion protection and is
@@ -187,16 +195,14 @@ snapshotted when the stack deletes it.
 
 ### On Kubernetes: Helm
 
-Create a Secret with `database-url`, `session-secret` and, for a confidential client,
-`oidc-client-secret`, then:
+Create a Secret with `database-url` and `session-secret`, then:
 
 ```text
 $ helm install fleet deploy/helm/bedrock-fleet-web \
     --set image.tag=v1.2.3,image.digest=sha256:<digest> \
     --set existingSecret=bedrock-fleet-web \
     --set config.baseURL=https://fleet.example.com,config.bucket=bedrock-reports-111122223333,config.region=us-west-2 \
-    --set config.oidc.issuer=https://login.example.com,config.oidc.clientID=bedrock-fleet-web \
-    --set 'config.globalIdPGroups={fleet-admins}' \
+    --set 'config.globalRoles={arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*}' \
     --set ingress.enabled=true,ingress.host=fleet.example.com
 ```
 
@@ -204,7 +210,10 @@ The chart uses the [published image](#the-image). For the AWS credentials on EKS
 [AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs). Account names go in `config.accountNames` (quote the IDs in a values file). For
 [IAM database authentication](#iam-database-authentication), set `config.databaseIAMAuth=true` and
 a `database-url` without a password.
-`devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying the chart only. See
+`networkPolicy.enabled=true` adds a NetworkPolicy that lets the pods out only to DNS, https (STS, S3
+and SQS; `networkPolicy.httpsCIDRs` narrows it, for example to VPC endpoints) and the database
+(`networkPolicy.databaseCIDRs`). `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying
+the chart only. See
 [`values.yaml`](deploy/helm/bedrock-fleet-web/values.yaml) for the rest.
 
 ### AWS credentials, wherever it runs
@@ -279,16 +288,10 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_DATABASE_URL` (`database_url`) | required | `postgres://USER@HOST:5432/DB?sslmode=require` or `sqlite:PATH` |
 | `BEDROCK_FLEET_DATABASE_PASSWORD`, `_FILE` | | Added to a postgres URL without one |
 | `BEDROCK_FLEET_DATABASE_IAM_AUTH` (`database_iam_auth`) | `false` | Sign in to RDS or Aurora PostgreSQL with IAM tokens, no password (see [IAM database authentication](#iam-database-authentication)) |
-| `BEDROCK_FLEET_OIDC_ISSUER` (`oidc.issuer`) | required | The IdP's issuer URL |
-| `BEDROCK_FLEET_OIDC_CLIENT_ID` (`oidc.client_id`) | required | |
-| `BEDROCK_FLEET_OIDC_CLIENT_SECRET`, `_FILE` | | Empty for a public client |
-| `BEDROCK_FLEET_OIDC_SCOPES` (`oidc.scopes`) | `openid email profile` | Comma-separated; add the scope your IdP needs for the groups claim, if any |
-| `BEDROCK_FLEET_OIDC_GROUPS_CLAIM` (`oidc.groups_claim`) | `groups` | The claim with the IdP groups |
-| `BEDROCK_FLEET_OIDC_IDP_LOGOUT` (`oidc.idp_logout`) | `false` | Sign out at the IdP too (see [Signing out of the IdP too](#signing-out-of-the-idp-too)) |
-| `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` (`global_idp_groups`) | required | IdP groups of the global admins, comma-separated |
+| `BEDROCK_FLEET_GLOBAL_ROLES` (`global_roles`) | required | IAM role ARNs of the global admins, comma-separated; `*` is allowed in the role name only. IAM user ARNs work too |
 | `BEDROCK_FLEET_SESSION_SECRET`, `_FILE` | required | At least 32 bytes; seals the session cookies |
-| `BEDROCK_FLEET_SESSION_TTL` (`session_ttl`) | `8h` | How long a sign-in lasts |
-| `BEDROCK_FLEET_GROUP_REFRESH` (`group_refresh`) | `15m` | How often a signed-in admin's IdP groups are checked again; at least `1m` |
+| `BEDROCK_FLEET_SESSION_TTL` (`session_ttl`) | `8h` | How long a sign-in lasts, `5m` to `168h` |
+| `BEDROCK_FLEET_STS_REGIONS` (`sts_regions`) | every public and GovCloud region | The regional STS endpoints sign-in requests may use, comma-separated; `sts.amazonaws.com` is always allowed |
 | `BEDROCK_FLEET_AUDIT_RETENTION` (`audit_retention`) | `365d` | How long sign-ins are kept: days (`90d`) or a duration, at least `1d`; `0` keeps them forever. Older ones are deleted every hour, in batches |
 | `BEDROCK_FLEET_TRUSTED_PROXIES` (`trusted_proxies`) | | Your load balancer's or ingress controller's addresses (CIDRs or IPs, comma-separated). Only from these is `X-Forwarded-For` believed; empty never believes it |
 | `BEDROCK_FLEET_QUEUE_URL` (`queue_url`) | | The event queue; else found by tag |
@@ -296,45 +299,74 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_PULL_INTERVAL` (`pull_interval`) | `5m` | Pull mode's re-read; at least `30s` |
 | `BEDROCK_FLEET_RESYNC_INTERVAL` (`resync_interval`) | `1h` | Event mode's safety re-read; at least `5m` |
 | `BEDROCK_FLEET_LISTEN` (`listen`) | `:8080` | |
-| `BEDROCK_FLEET_DEV_IDP_GROUPS` (`dev_idp_groups`) | | Local sign-in with these IdP groups, instead of OIDC; loopback only |
+| `BEDROCK_FLEET_DEV_ROLE` (`dev_role`) | | Local sign-in as this role or IAM user ARN, instead of AWS sign-in; loopback only |
 | `BEDROCK_FLEET_ACCOUNT_NAMES`, `_FILE` (`account_names`) | | Names shown next to account IDs, as `111122223333=Production,444455556666=Dev` (a file may put one per line, with `#` comments) |
 
-Changing a group's `idp_groups` takes effect within seconds in event mode (minutes in pull mode).
-Someone removed from a group loses it at once; someone added gets it at their next sign-in.
-Changes in the IdP (someone added to or removed from an IdP group) take effect within
-`BEDROCK_FLEET_GROUP_REFRESH`, without signing out. The app checks the groups with the IdP's
-refresh token when the IdP gives one: most need the `offline_access` scope for that (add it to
-`BEDROCK_FLEET_OIDC_SCOPES` and allow the refresh token grant for the client). Without a refresh
-token the app sends the browser back through the IdP, which is usually silent. If a refresh
-brings back no groups claim (some IdPs leave out an empty one), the app also sends the browser
-back through the IdP, and a sign-in without the claim is refused.
+Changing a group's readers or an account mapping takes effect within seconds in event mode
+(minutes in pull mode), for people already signed in too. A change to `BEDROCK_FLEET_GLOBAL_ROLES`
+takes effect when the app restarts.
 
-### Signing out of the IdP too
+## Signing in
 
-By default Sign out ends the app's session only. While the IdP's own session lasts, signing in
-again needs no password. On shared computers, or wherever the next person at the keyboard
-shouldn't get in without a password, set `BEDROCK_FLEET_OIDC_IDP_LOGOUT=true` (Helm
-`config.oidc.idpLogout`, ECS stack `OidcIdPLogout`). Sign out then ends the app's session and
-sends the browser to the IdP's `end_session_endpoint` (OpenID RP-initiated logout) with
-`id_token_hint`, `client_id` and `post_logout_redirect_uri=<base URL>/signed-out`.
+```text
+$ bedrock-fleet web login https://fleet.example.com
+Signed in as arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_FleetAdmin_0a1b2c/achen@example.com
+Access: global
+```
 
-- It ends the whole IdP session, so it also signs the user out of every other app that uses
-  the same IdP session. That's why it's off by default. As a complement, or instead, keep the
-  IdP's session short (for example 8 to 12 hours, or idle timeouts of an hour or less) so a
-  forgotten browser doesn't stay signed in.
-- Register `<base URL>/signed-out` as a post-logout redirect URI on the client:
-  - **Okta**: *Sign-out redirect URIs* on the app integration. Okta needs `id_token_hint`.
-  - **Microsoft Entra ID**: add it as a redirect URI and set the *Front-channel logout URL* if you
-    want it. Entra signs the user out of all Microsoft apps in that browser session.
-  - **Keycloak**: *Valid post logout redirect URIs* on the client (`+` reuses the redirect URIs).
-- The ID token, needed as the hint, never goes in the cookie: the app keeps it in its database,
-  sealed with the session secret, under a key derived from the session, renews it at each group
-  check and deletes it at sign-out. Expired ones are deleted every hour, by every replica.
-- If the hint is gone (for example after a database reset), the app still sends the user to the
-  IdP with `client_id` only; Keycloak then asks to confirm, and some IdPs refuse. If the IdP
-  advertises no `end_session_endpoint` or can't be reached, the app logs an error and signs out of
-  the app only; the signed-out page says so.
-- It can't be used with the local dev sign-in.
+`web login` (in both `bedrock-fleet` and `bedrock`) takes the URL, or `$BEDROCK_FLEET_URL`, and
+the usual AWS credentials (`--profile`, or `AWS_PROFILE`; sign in to Identity Center first with
+`aws sso login`). It opens the browser, which is signed in; `--no-browser` prints the link
+instead, to open within 60 seconds. How it works, the way Vault and EKS check AWS identities:
+
+1. The CLI signs an `sts:GetCallerIdentity` request with your credentials, without sending it.
+   The signature also covers the app's URL, so the request is good for this app only, for a few
+   minutes, once.
+2. It posts the signed request to the app (`/api/login/aws`). The app checks the URL, the time
+   and that it hasn't seen the request before, then sends it on to STS itself, which answers with
+   your account and role. Only official STS endpoints are used (`BEDROCK_FLEET_STS_REGIONS`).
+3. The app answers with a one-time code that lasts 60 seconds; the browser exchanges it for the
+   session cookie at `/login/aws`.
+
+Your AWS credentials never reach the app, and it never acts as you: the signed request can only
+ask STS who you are. The app reads the bucket with its own identity. The role is that of the
+session: an Identity Center user is known by the permission set's role and their session name
+(usually their email), which the app shows and logs. Several people sharing one role look the same
+to the app, apart from the session name they chose.
+
+Sessions last `BEDROCK_FLEET_SESSION_TTL` (8 hours by default). Removing someone's AWS access
+doesn't end a session they already have; removing their role from a mapping does, on their next
+request.
+
+### My usage
+
+A Bedrock user who signs in with `bedrock web login <url>` lands on **My usage** (`/me`): this
+month's spend, their limit and what's left, the end-of-month forecast, their status (active,
+paused or not set up), their models this month, the last 6 months and this month by day. Their
+role must be their personal `bedrock-user-<id>-<name>` role, in an account whose setup `<id>`
+reports to the fleet. They see nothing else: other pages send them to `/me`, and `/api/…`, search,
+and CSV answer 403.
+
+### First deployment, step by step
+
+1. Pick the URL (for example `https://fleet.example.com`), and get a certificate and DNS name for
+   it: an ACM certificate with the ECS stack's `DomainName`, or your ingress controller's TLS
+   (for example cert-manager) with Helm.
+2. Pick the global admins' role, for example the role of an Identity Center permission set
+   `FleetAdmin` in the bucket's account: `arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*`.
+3. Deploy with that URL as `BaseUrl` (ECS) or `config.baseURL` (Helm), and the role as
+   `GlobalRoles` or `config.globalRoles`.
+4. Check: `curl https://fleet.example.com/healthz`, then, with that permission set's
+   credentials, `bedrock-fleet web login https://fleet.example.com`. It prints `Access: global`.
+5. Add group readers (`bedrock-fleet group add --reader`) and account admins
+   (`bedrock-fleet account set --role`), and tell your Bedrock users about `bedrock web login`.
+
+**Upgrading from the OIDC preview:** the OIDC settings are gone. Remove `config.oidc`,
+`config.globalIdPGroups` and `config.groupRefresh` from your Helm values (and the
+`oidc-client-secret` key from the Secret), or the `Oidc*` and `GlobalIdPGroups` parameters from
+the ECS stack, and set the global roles. Re-run `bedrock-fleet account set --role` for each
+account admin: `_accounts/` files with IdP groups no longer grant anything. Groups' `idp_groups`
+are ignored; their readers are the admins now. You can delete the OIDC client at your IdP.
 
 ## Pages
 
@@ -376,7 +408,7 @@ Filters: month, compare months, group, product and the region called from. Every
 A setup's page (`/setups/<account>/<id>`) has its cards, its spend by day against the compare
 month with the forecast days outlined, where its users call from, its models, its configuration
 from the last report (version, region, models, limits, alerts, web search, e-mails) and its users,
-with their regions, status, spend, share of their limit and forecast. A setup outside your groups
+with their regions, status, spend, share of their limit and forecast. A setup outside your scope
 is a 404, the same as one that doesn't exist.
 
 | Page | Shows | Like |
@@ -390,13 +422,14 @@ is a 404, the same as one that doesn't exist.
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
 | `/spend` | Spend over time (**Spend** in the sidebar): a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
 | `/groups` | Each group's setups, users and spend (global and group admins) | `fleet report --by group` |
-| `/access` | Who may see what: the global IdP groups, each group's IdP groups and setups, the account admins' accounts with the IdP groups of the whole account and of single setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
-| `/audit` | Sign-ins, sign-outs and denials, newest first, 100 a page (`page=`), filtered by event, role (global, group, account, none), person (`person=`, an email) and dates (`from=`, `to=`, both included) (global admins) | |
+| `/me` | My usage: a Bedrock user's own spend, limit, forecast, status and models (Bedrock users only) | `bedrock usage` |
+| `/access` | Who may see what: the global admin roles, each group's members and IAM readers, the account admins' accounts with the roles of the whole account and of single setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
+| `/audit` | Sign-ins, sign-outs and denials, newest first, 100 a page (`page=`), filtered by event, role (global, group, account, Bedrock user, none), person (`person=`, the session name, usually an email) and dates (`from=`, `to=`, both included) (global admins) | |
 
 The foot of the sidebar shows **Updated** and the time the app last loaded the reports (with the
 date when it isn't today; hover it for the latest report's time). It turns amber and reads **Not
 updating** when the app can't read its database or the last bucket sync failed. Below it is your
-account: who you are and your role (**Global admin**, **Group admin:** and your groups, or
+account: who you are (the session name, else the role) and your role (**Global admin**, **Group admin:** and your groups, or
 **Account admin:** and your accounts, as "name (ID)" when they have a name, or `ID/setup` for one
 setup). Click
 it, or press Enter on it, for the account menu: the theme (**Light**, **Dark**, or **System** to
@@ -476,21 +509,16 @@ Health, for load balancers and monitoring, without signing in:
 
 ## Security
 
-- Sign-in: OIDC authorization code with PKCE, state and nonce; the ID token is checked against the
-  issuer's keys. The session is an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`__Host-`,
-  `Secure` over https) holding only the subject, email, the IdP groups that matter to the app and,
-  if the IdP gave one, the refresh token. The groups are checked with the IdP again every
-  `BEDROCK_FLEET_GROUP_REFRESH`; losing them all ends the session.
-- Every page and CSV is filtered on the server by the caller's groups, checked again on each
-  request against the current groups.
-- Sign-out needs a CSRF token; there's nothing else to change. By default it ends the app's
-  session only, not the IdP's: while the IdP's session lasts, signing in again needs no password.
-  `BEDROCK_FLEET_OIDC_IDP_LOGOUT` signs out of the IdP too (see
-  [Signing out of the IdP too](#signing-out-of-the-idp-too)); its `form-action` then also allows
-  the IdP's origin, for the redirect after Sign out.
-- The client authenticates to the token endpoint with `client_secret_basic`, or
-  `client_secret_post` when the IdP's discovery lists only that, and sends each code or refresh
-  token once: it doesn't retry the other way, which some IdPs treat as a replayed code.
+- Sign-in: a signed `sts:GetCallerIdentity` request (see [Signing in](#signing-in)). The app
+  accepts it only for an official STS host, with an `X-Bedrock-Fleet-Server` header (covered by
+  the signature) equal to its own URL, signed within 5 minutes, and once: its nonce is kept until
+  it expires. The one-time code that follows lasts 60 seconds and works once. No AWS secret
+  reaches the app, and its own identity has no STS rights.
+- The session is an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`__Host-`, `Secure` over https)
+  holding only the caller's account, role ARN and session name. Every page, JSON and CSV is
+  filtered on the server by what that role may see, worked out again on each request from the
+  current roles, groups and mappings.
+- Sign-out needs a CSRF token; there's nothing else to change.
 - Pages send a strict Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no inline
   script or style, no other origin), `X-Frame-Options: DENY` and HSTS over https. The charts use
   [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0), built into the binary and
@@ -501,7 +529,7 @@ Health, for load balancers and monitoring, without signing in:
   chameleon are trademarks of SUSE LLC, used under the [SUSE brand guidelines](https://brand.suse.com/suse-logo);
   if you rebrand the app, replace `internal/fleetweb/web/static/suse-chameleon-*.svg`. Static files are served with a content
   hash, so browsers cache them until the next release. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
-- Sign-ins, sign-outs, denials and group changes found by the group check (`access-changed`) go to the audit log (`/audit`) with the subject, email, roles and the client's IP,
+- Sign-ins, sign-outs and denials go to the audit log (`/audit`) with the role ARN, the session name, the access and the client's IP,
   and the raw addresses (the peer and any `X-Forwarded-For`) in the IP's tooltip. `X-Forwarded-For`
   is believed only when the peer is in `BEDROCK_FLEET_TRUSTED_PROXIES`, and then the app takes the
   rightmost address that isn't a trusted proxy: a client can prepend addresses but not replace the
@@ -513,7 +541,9 @@ Health, for load balancers and monitoring, without signing in:
 
 | Symptom | Cause |
 | --- | --- |
-| "You have no access" after sign-in | None of your IdP groups is in `BEDROCK_FLEET_GLOBAL_IDP_GROUPS` or a group's `idp_groups`, or the IdP doesn't send the groups claim (check the scopes and the claim name) |
+| "No access" after sign-in | The role it shows isn't in `BEDROCK_FLEET_GLOBAL_ROLES`, a group's readers or an account mapping, and isn't a Bedrock user's personal role of a setup that reports. Check that you signed in with the intended profile |
+| `web login` says the app refused the sign-in for another URL | Use the app's exact `BEDROCK_FLEET_BASE_URL` (scheme, host and port) |
+| `web login` says AWS STS can't be reached | The app has no route to STS: open outbound https, or add an STS VPC endpoint |
+| `web login` says the link expired | Open the printed link within 60 seconds, or run `web login` again |
 | `/healthz` says `pull` with `fallback: true` | The queue is configured or tagged but the app can't read it: check the task role's SQS rights |
 | `/healthz` says `degraded` | The database or the bucket can't be read; the app serves the last data it has. See the logs |
-| Sign-in fails with a redirect URI error | Register exactly `<BEDROCK_FLEET_BASE_URL>/callback` with the IdP |

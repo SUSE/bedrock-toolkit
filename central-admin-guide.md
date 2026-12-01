@@ -402,12 +402,12 @@ and see the group with bedrock-fleet report.
 ```
 
 Send that to the readers. `fleet group add` on an existing group adds to it; `fleet group remove`
-takes members, readers or IdP groups away, or deletes the group (its access point and file) when
+takes members or readers away, or deletes the group (its access point and file) when
 given none of them. Both show the plan and ask first (`--yes`, `--dry-run`). A member account
-covers every setup of the account, also later ones; `account/id` covers one. `--idp-group` names a
-group of your identity provider whose members may read the group in the
-[fleet web app](fleet-web-guide.md); it grants no AWS access. Adding someone to or removing them
-from that IdP group takes effect in the app within 15 minutes, without signing in again.
+covers every setup of the account, also later ones; `account/id` covers one. The readers are also
+the group's admins in the [fleet web app](fleet-web-guide.md): they sign in there with
+`bedrock-fleet web login <url>` as that role. A change to the readers applies to people signed in to
+the app at its next sync.
 
 ```console
 $ bedrock-fleet group add team-a --reader arn:aws:iam::444455556666:role/team-a-lead
@@ -432,8 +432,8 @@ readers see it. Shell completion offers the groups for `--group`.
 <details>
 <summary>Details</summary>
 
-- The group file `_groups/<group>.json` is the source of truth: name, members, readers, IdP groups
-  and the access point ARN. Setups can't write under `_groups/`; `fleet report` skips it.
+- The group file `_groups/<group>.json` is the source of truth: name, members, readers and the
+  access point ARN. Setups can't write under `_groups/`; `fleet report` skips it.
 - The access point `bedrock-<group>` is in the bucket's account and region, with public access
   blocked. Its policy allows the readers `s3:GetObject` on the members' reports and daily usage
   (`<account>/*`, or `<account>/<id>.json` and `<account>/<id>/usage/*`) and on the group's own
@@ -457,27 +457,29 @@ users' spend, limits and status. Give them that without a group. The target is t
 setup in it, future ones too) or one setup in it, `<account-id>/<id>`, as for a group's members:
 
 ```bash
-bedrock-fleet account set 111122223333 --idp-group fleet-team-a-admins --name team-a
-bedrock-fleet account set 111122223333/dev --idp-group fleet-dev-team
+bedrock-fleet account set 111122223333 --role 'arn:aws:iam::111122223333:role/AWSReservedSSO_AdministratorAccess_*' --name team-a
+bedrock-fleet account set 111122223333/dev --role arn:aws:iam::111122223333:role/dev-team
 ```
 
-The people of the IdP group `fleet-team-a-admins` then sign in to the
-[web app](fleet-web-guide.md) as account admins of `111122223333`, and see nothing
-else; those of `fleet-dev-team` see the setup `dev` and its users, and not the account's other
-setups. Repeat `--idp-group` for more; `--remove-idp-group` takes one away, and `--name` sets the
-name shown next to the account ID (the web app's `account_names` setting wins over it).
+People using the account's `AWSReservedSSO_AdministratorAccess_…` role (its IAM Identity Center
+permission set) then sign in to the [web app](fleet-web-guide.md) with
+`bedrock-fleet web login <url>` as account admins of `111122223333`, and see nothing else; those
+using `dev-team` see the setup `dev` and its users, and not the account's other setups. `--role` is
+a role ARN of that account, whose name may hold `*`, or an IAM user ARN; repeat it for more.
+`--remove-role` takes one away, and `--name` sets the name shown next to the account ID (the web
+app's `account_names` setting wins over it).
 
 ```text
 $ bedrock-fleet account list
-ACCOUNT       NAME    IDP GROUPS           SETUPS
-111122223333  team-a  fleet-team-a-admins  dev: fleet-dev-team
+ACCOUNT       NAME    ROLES                                                                        SETUPS
+111122223333  team-a  arn:aws:iam::111122223333:role/AWSReservedSSO_AdministratorAccess_*  dev: arn:aws:iam::111122223333:role/dev-team
 $ bedrock-fleet account remove 111122223333/dev
 $ bedrock-fleet account remove 111122223333
 ```
 
 Removing a setup keeps the account's other admins; removing the account removes them all. The
-mapping is the file `_accounts/<account-id>.json` in the bucket, with the account's IdP groups and
-a `setups` map of each setup's, written by you only, like `_groups/`. Like a group's readers,
+mapping is the file `_accounts/<account-id>.json` in the bucket, with the account's roles and a
+`setups` map of each setup's, written by you only, like `_groups/`. Like a group's readers,
 account admins see the users' emails of setups that send them (`include_emails`).
 
 An account mapping grants access to the web app only, not to the CLI or to S3: it has no access
@@ -533,7 +535,9 @@ changes the default. You can't change a group: ask the central admin.
 The daily usage, `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`, rewritten each day: `month`,
 `as_of` (the newest cost export hour), `days` (each day's `active_users`, `tracked_usd` and the same
 per product) and `products` (each product's `active_users`, `onboarded` and `tracked_usd` in the
-month). It holds no emails.
+month). Unless the setup sets `include_emails: false`, it also has `people`: each user's personal
+role name, which holds their name, with their spend per day and model, for the web app's
+[My usage](fleet-web-guide.md#my-usage) page.
 
 "Set up" means the user's personal role has been used (`bedrock setup` uses it); AWS updates this
 with up to about 4 hours of delay. It's the same figure the team sees in `bedrock-admin users`.
@@ -618,11 +622,12 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | A view to share, as CSV or Markdown | `bedrock-fleet report ... --format csv` (or `markdown`) |
 | An earlier month | add `--month YYYY-MM` to `--by product` or `--by day` |
 | Give a team admin their team's reports | `bedrock-fleet group add GROUP --member ACCOUNT[/ID] --reader ROLE_ARN` |
-| Take a member or reader away | `bedrock-fleet group remove GROUP --member ...` (`--reader`, `--idp-group`) |
+| Take a member or reader away | `bedrock-fleet group remove GROUP --member ...` (`--reader`) |
 | Delete a group | `bedrock-fleet group remove GROUP` |
 | See the groups | `bedrock-fleet group list`, `bedrock-fleet group show GROUP` |
-| Let an account's (or one setup's) admins see it in the web app | `bedrock-fleet account set ACCOUNT[/ID] --idp-group IDP_GROUP` |
+| Let an account's (or one setup's) admins see it in the web app | `bedrock-fleet account set ACCOUNT[/ID] --role ROLE_ARN` |
 | Stop that, or see who may | `bedrock-fleet account remove ACCOUNT[/ID]`, `bedrock-fleet account list` |
+| Sign in to the web app | `bedrock-fleet web login URL` (or set `BEDROCK_FLEET_URL`) |
 | Each group's setups, users and spend | `bedrock-fleet report --by group` |
 | What a group sees | `bedrock-fleet report --group GROUP` (any view) |
 | Group admin: save a group | `bedrock-fleet group use ACCESS_POINT_ARN` |
