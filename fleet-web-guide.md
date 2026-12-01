@@ -421,7 +421,8 @@ months from their first, at least 6, the current one marked "so far"). A chart n
 spend; until then, as on the 1st, it shows its table. Their role must be their personal
 `bedrock-user-<id>-<name>` role, in an account whose setup `<id>` reports to the fleet. They see
 nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV answer 403. Their
-sidebar has **My usage** and **Your profile**, and the account area at its foot as for admins.
+sidebar has **My usage** and the account area at its foot as for admins; **Your profile** is in
+the account menu, as for every role.
 
 My usage has the admin pages' **Month** picker, from their first month with usage to the current
 one, with the same `?month=` carry-over, **↺ Current** (back to current month) button, invalid-month note and, on the

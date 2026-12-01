@@ -913,7 +913,9 @@ My Usage Shows Only The User's Own Spend
     ${crumbs}=    Get Text    .crumbs
     Should Be Empty    ${crumbs}    the H1 names the page; no crumbs repeat it
     ${side}=    Get Texts    aside nav a
-    Length Should Be    ${side}    2    My usage and Your profile
+    Length Should Be    ${side}    1    only My usage; Your profile is in the account menu
+    ${profile}=    Count Elements    a[href="/profile"]
+    Should Be Equal As Integers    ${profile}    1    one Your profile, in the account menu
     Page Should Contain    dev-user02@example.com
     ${nav}=    Count Elements    aside nav a[href="/setups"], aside nav a[href="/users"], aside nav a[href="/groups"], aside nav a[href="/access"]
     Should Be Equal As Integers    ${nav}    0

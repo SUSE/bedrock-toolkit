@@ -178,14 +178,25 @@ func TestTopBarNamesPlaceAndScope(t *testing.T) {
 			}
 		}
 	}
-	// A Bedrock user's sidebar: My usage and Your profile, nothing of the fleet.
+	// A Bedrock user's sidebar: only My usage. Your profile lives in the account menu alone, for
+	// every role.
 	_, body, _ := a.get(t, "/me", signIn(t, "bedrock-user-b1-bsmith"))
 	nav := regexp.MustCompile(`(?s)<nav aria-label="Main">(.*?)</nav>`).FindStringSubmatch(body)[1]
-	if links := regexp.MustCompile(`href="(/[a-z]*)`).FindAllStringSubmatch(nav, -1); len(links) != 2 || links[0][1] != "/me" || links[1][1] != "/profile" {
+	if links := regexp.MustCompile(`href="(/[a-z]*)`).FindAllStringSubmatch(nav, -1); len(links) != 1 || links[0][1] != "/me" {
 		t.Errorf("Bedrock user's sidebar: %v", links)
 	}
 	_, shown, _ := strings.Cut(body, "</head>")
 	if n := strings.Count(text(shown), "My usage"); n != 2 {
 		t.Errorf("My usage is named %d times, want twice: in the sidebar and the H1", n)
+	}
+	for _, c := range []struct{ name, path, caller string }{
+		{"Bedrock user", "/me", "bedrock-user-b1-bsmith"},
+		{"global admin", "/", "idp-admins"},
+	} {
+		_, body, _ := a.get(t, c.path, signIn(t, c.caller))
+		_, shown, _ := strings.Cut(body, "</head>")
+		if n := strings.Count(shown, `href="/profile"`); n != 1 {
+			t.Errorf("%s: %d links to Your profile, want one, in the account menu", c.name, n)
+		}
 	}
 }

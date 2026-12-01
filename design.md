@@ -846,7 +846,8 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   as its status badge shows it, and paused and near-limit users of the scope, linking to the
   filtered pages: `/setups?reporting=stale|stopped`, `/users?status=...`; hidden at zero) and a scope chip (what the person sees, never the page:
   "Global admin", "Group: x", "Account: x", "Setup: account/id" or "Bedrock user · id"). A Bedrock
-  user's sidebar has My usage and Your profile. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
+  user's sidebar has only My usage (a bar-chart icon); Your profile is in the account menu alone,
+  for every role. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
   readers, link titles as tooltips), kept in `localStorage` like the theme and applied before the
   first paint by `theme.js`; below 960 px it stays a top bar. Notes use one notice component
   (info, warning, error; `role="status"`, or `alert` for errors), right under the title bar and
