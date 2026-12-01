@@ -54,6 +54,32 @@ func ReadUsage(ctx context.Context, r Reader, bucket, month string, reports []Re
 	return out, nil
 }
 
+// OwnUsage returns, keyed like ReadUsage, the usage file of each report's own month, which is
+// what UseTrackedSpend needs: us holds the files of month, so only reports of another month (the
+// last month's, until their setups report again) are read.
+func OwnUsage(ctx context.Context, r Reader, bucket, month string, reports []Report, us map[string]*usage.FleetUsage) (map[string]*usage.FleetUsage, error) {
+	out := map[string]*usage.FleetUsage{}
+	other := map[string][]Report{}
+	for _, rep := range reports {
+		switch {
+		case rep.Month == month:
+			if u := us[Key(rep.Account, rep.ID)]; u != nil {
+				out[Key(rep.Account, rep.ID)] = u
+			}
+		case rep.Month != "":
+			other[rep.Month] = append(other[rep.Month], rep)
+		}
+	}
+	for _, m := range slices.Sorted(maps.Keys(other)) {
+		got, err := ReadUsage(ctx, r, bucket, m, other[m])
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, got)
+	}
+	return out, nil
+}
+
 // SpendFromUsage marks a report whose spend comes from its daily usage.
 const SpendFromUsage = "usage"
 

@@ -29,6 +29,18 @@ func TestReadUsage(t *testing.T) {
 	}
 }
 
+func TestOwnUsage(t *testing.T) {
+	s := store{}
+	b, _ := json.Marshal(fleetUsage("1", "late", "2026-05-31T22:00:00Z", nil))
+	s[UsageKey("1", "late", "2026-05")] = b
+	cur := fleetUsage("1", "now", "2026-06-01T08:00:00Z", nil)
+	reports := []Report{{Account: "1", ID: "late", Month: "2026-05"}, {Account: "1", ID: "now", Month: "2026-06"}, {Account: "1", ID: "none", Month: "2026-06"}}
+	got, err := OwnUsage(context.Background(), s, "central", "2026-06", reports, map[string]*usage.FleetUsage{"1/now.json": cur})
+	if err != nil || len(got) != 2 || got["1/late.json"].Month != "2026-05" || got["1/now.json"] != cur {
+		t.Fatalf("a setup that hasn't reported this month yet uses its last month's file: %v %v", got, err)
+	}
+}
+
 func TestUsageAggregates(t *testing.T) {
 	us := map[string]*usage.FleetUsage{
 		"1/a.json": fleetUsage("1", "a", "2026-05-13T22:00:00Z",

@@ -155,13 +155,13 @@ type FleetByGroupJSON struct {
 func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, region string, accounts, ids []string, compare string, now time.Time) error {
 	month := now.UTC().Format("2006-01")
 	out := FleetByGroupJSON{Groups: []FleetGroupRowJSON{}}
-	add := func(g fleet.Group, reports []fleet.Report, us, prev map[string]*usage.FleetUsage) error {
+	add := func(g fleet.Group, reports []fleet.Report, us, own, prev map[string]*usage.FleetUsage) error {
 		reports, err := fleet.Filter(reports, accounts, ids)
 		if err != nil {
 			return err
 		}
 		reports = slices.Clone(reports)
-		fleet.UseTrackedSpend(reports, us)
+		fleet.UseTrackedSpend(reports, own)
 		row := fleet.SummarizeGroup(g, reports, us, month)
 		if compare != "" {
 			fleet.CompareGroup(&row, g, reports, us, prev, month, compare, now)
@@ -194,12 +194,16 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 		if err != nil {
 			return err
 		}
+		own, err := fleet.OwnUsage(ctx, s3c, rb.Name, month, reports, us)
+		if err != nil {
+			return err
+		}
 		prev, err := readPrev(s3c, rb.Name, reports)
 		if err != nil {
 			return err
 		}
 		for _, g := range groups {
-			if err := add(g, reports, us, prev); err != nil {
+			if err := add(g, reports, us, own, prev); err != nil {
 				return err
 			}
 		}
@@ -232,11 +236,15 @@ func (a *App) fleetReportByGroup(ctx context.Context, c *awsx.Clients, bucket, r
 			if err != nil {
 				return err
 			}
+			own, err := fleet.OwnUsage(ctx, s3c, sg.AccessPoint, month, g.Keep(reports), us)
+			if err != nil {
+				return err
+			}
 			prev, err := readPrev(s3c, sg.AccessPoint, g.Keep(reports))
 			if err != nil {
 				return err
 			}
-			if err := add(g, reports, us, prev); err != nil {
+			if err := add(g, reports, us, own, prev); err != nil {
 				return err
 			}
 		}

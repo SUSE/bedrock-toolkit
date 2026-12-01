@@ -635,7 +635,11 @@ can make a group of their account (fleet group add <name> --member <account>) fo
 			if !all && by == "setup" {
 				reports, a.fleetHidden = fleet.HideRemoved(reports, month)
 			}
-			fleet.UseTrackedSpend(reports, us)
+			own, err := fleet.OwnUsage(ctx, s3c, bucketName, q.Month, reports, us)
+			if err != nil {
+				return err
+			}
+			fleet.UseTrackedSpend(reports, own)
 			switch by {
 			case "product", "day":
 				return writeFleetUsage(a, q, reports, us, prev, now)
