@@ -366,7 +366,7 @@ func StoppedWhy(r Report, cause, since string) string {
 		return "AWS hasn't written its cost export since " + day + "; check the export in that account (bedrock-admin doctor)"
 	}
 	s := "the daily run hasn't reported since " + day
-	if r.Source == SourceApply && r.ReportedAt.After(t) {
+	if r.Source == SourceApply && r.ReportedAt.Sub(t) > 24*time.Hour { // an apply later that day says nothing
 		s += fmt.Sprintf(" (its last report, on %s, came from bedrock-admin apply %s)", r.ReportedAt.UTC().Format("Jan 2"), r.Version)
 	}
 	return s + "; check the bedrock-admin Lambda in that account (bedrock-admin doctor)"

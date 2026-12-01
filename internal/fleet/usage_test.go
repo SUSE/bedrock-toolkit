@@ -203,6 +203,11 @@ func TestStoppedUsageByDailyRun(t *testing.T) {
 	if w := StoppedWhy(rs[2], got[0].Cause, got[0].Since); w != "the daily run hasn't reported since May 4 (its last report, on May 19, came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)" {
 		t.Errorf("run: %q", w)
 	}
+	same := rs[2]
+	same.ReportedAt = time.Date(2026, 5, 4, 21, 0, 0, 0, time.UTC)
+	if w := StoppedWhy(same, got[0].Cause, got[0].Since); strings.Contains(w, "apply") {
+		t.Errorf("an apply the same day as the last run is named: %q", w)
+	}
 	if w := StoppedWhy(rs[3], got[1].Cause, got[1].Since); w != "AWS hasn't written its cost export since May 15; check the export in that account (bedrock-admin doctor)" {
 		t.Errorf("export: %q", w)
 	}
