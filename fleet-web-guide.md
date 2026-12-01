@@ -547,3 +547,5 @@ Health, for load balancers and monitoring, without signing in:
 | `web login` says the link expired | Open the printed link within 60 seconds, or run `web login` again |
 | `/healthz` says `pull` with `fallback: true` | The queue is configured or tagged but the app can't read it: check the task role's SQS rights |
 | `/healthz` says `degraded` | The database or the bucket can't be read; the app serves the last data it has. See the logs |
+| The ECS stack fails with "Unable to assume the service linked role" | It's the account's first ECS use, so the role isn't ready yet. Run `aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com` once, then deploy again |
+| A failed first create ends in `ROLLBACK_FAILED` on the database | The database has deletion protection. Turn it off (`aws rds modify-db-instance --db-instance-identifier <id> --no-deletion-protection --apply-immediately`), delete the stack, and delete the final snapshot it leaves |
