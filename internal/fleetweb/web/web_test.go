@@ -1171,6 +1171,31 @@ func TestUsersSaysWhenEverySetupSendsCountsOnly(t *testing.T) {
 	}
 }
 
+func TestSetupPageWithoutUsageToCompare(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	// b1 sent no usage for April: no $0 line, and a note only when April was picked.
+	_, page, _ := a.get(t, "/api/setups/444455556666/b1", c)
+	if strings.Contains(page, `"2026-04"`) {
+		t.Errorf("the default comparison draws a month b1 sent no usage for")
+	}
+	_, page, _ = a.get(t, "/setups/444455556666/b1?compare=2026-04", c)
+	if !strings.Contains(page, "Not compared with April 2026: this setup sent no usage for it") {
+		t.Errorf("a picked month without usage isn't explained")
+	}
+	_, page, _ = a.get(t, "/setups/111122223333/a1?compare=2026-04", c)
+	if strings.Contains(page, "Not compared with") {
+		t.Errorf("a1 has April usage, yet it isn't compared")
+	}
+	snap := snapshot()
+	snap.Reports[0].People = nil
+	a.data.snap = snap
+	_, page, _ = a.get(t, "/setups/111122223333/a1", c)
+	if !strings.Contains(page, "No users listed: it sends counts only (see above).") || strings.Contains(page, "Users (0)") {
+		t.Errorf("a counts-only setup's page reads as if it had no users")
+	}
+}
+
 func TestDashboardWithoutGroupsSaysHowToMakeOne(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")

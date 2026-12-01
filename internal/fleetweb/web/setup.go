@@ -241,6 +241,13 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 			}
 		}
 	}
+	// A month the setup sent no usage for isn't a $0 month: it has nothing to compare with.
+	if c := q.CompareTo(); c != "" && v.Usage[c][fleet.Key(rep.Account, rep.ID)] == nil {
+		if !q.CompareAuto {
+			notes = append(notes, fmt.Sprintf("Not compared with %s: this setup sent no usage for it (not installed yet, or reporting was off).", longMonth(c)))
+		}
+		q.Compare = nil
+	}
 	sp := buildSetup(v, rep, q, now)
 	sp.CompareAuto = q.CompareAuto
 	if settled != nil {

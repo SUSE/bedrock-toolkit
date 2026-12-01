@@ -9,14 +9,14 @@
 </form>
 </div>
 {{template "notices" .}}
-<nav class="tabs" aria-label="Sections"><a href="#overview" aria-current="true">Overview</a><a href="#users">Users ({{len $p.Users}})</a><a href="#config">Configuration</a></nav>
+<nav class="tabs" aria-label="Sections"><a href="#overview" aria-current="true">Overview</a><a href="#users">Users{{if not $p.Detail.NotListed}} ({{len $p.Users}}){{end}}</a><a href="#config">Configuration</a></nav>
 
 <section id="overview">
 <div class="grid k4">
 <div class="card kpi"><div class="lbl">Spend to date</div>
 {{if $st.HasUsage}}<div class="val">${{dollars $st.TrackedUSD}}</div>{{with change $st.ChangePercent true}}<div class="delta {{.Class}}">{{.Text}} vs same day {{short $cmp}}</div>{{end}}
 {{else}}<div class="val">—</div><div class="hint">No daily usage file for {{short $p.Detail.Month}}.</div>{{end}}
-<div class="hint">Budget spend in report: ${{money $r.SpendUSD}} ({{$r.Month}})</div></div>
+<div class="hint">Budget spend in report: ${{money $r.SpendUSD}} ({{short $r.Month}})</div></div>
 <div class="card kpi"><div class="lbl">End-of-month forecast</div>
 {{if $st.ForecastUSD}}<div class="val">${{dollars (deref $st.ForecastUSD)}}</div>
 {{if $r.Defaults.LimitUSD}}{{$cap := mulf $r.Defaults.LimitUSD $r.Users.Onboarded}}{{if gt $cap 0.0}}{{$share := pctOf (deref $st.ForecastUSD) $cap}}
@@ -58,7 +58,7 @@
 <td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.SpendUSD}}">${{money .SpendUSD}}</td>
 <td class="num" data-v="{{with .LimitPercent}}{{.}}{{end}}">{{with .LimitPercent}}{{pct .}}{{else}}—{{end}}</td>
 <td class="num" data-v="{{with .ForecastUSD}}{{.}}{{end}}">{{with .ForecastUSD}}${{money .}}{{else}}—{{end}}</td></tr>
-{{else}}<tr><td colspan="7" class="empty"><span>No users listed.</span></td></tr>{{end}}
+{{else}}<tr><td colspan="7" class="empty"><span>{{if $p.Detail.NotListed}}No users listed: it sends counts only (see above).{{else}}No users listed.{{end}}</span></td></tr>{{end}}
 </tbody></table></div>
 </section>
 </div>
