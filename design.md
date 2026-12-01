@@ -840,8 +840,9 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   breadcrumbs, a search (a `dialog` with an ARIA combobox and listbox, opened by its button or
   ⌘K/Ctrl+K, over `/api/search`: the scope's installed setups, accounts, report users and models
   with spend this month or last, fetched once per page and filtered in the browser; `no-store`), a
-  Needs attention popover (stale setups, paused and near-limit users of the scope, linking to the
-  cards' filtered pages; hidden at zero) and a scope chip. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
+  Needs attention popover (stale setups, setups whose daily usage stopped, each setup counted once
+  as its status badge shows it, and paused and near-limit users of the scope, linking to the
+  filtered pages: `/setups?reporting=stale|stopped`, `/users?status=...`; hidden at zero) and a scope chip. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
   readers, link titles as tooltips), kept in `localStorage` like the theme and applied before the
   first paint by `theme.js`; below 960 px it stays a top bar. Notes use one notice component
   (info, warning, error; `role="status"`, or `alert` for errors), right under the title bar and

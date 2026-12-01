@@ -522,8 +522,11 @@ The top bar shows where you are on the left and three things on the right:
   finds only their groups' setups, accounts and users; an account admin only their accounts' or
   setups'.
 - **Needs attention**, a bell with a count, shown only when something needs it: setups with no
-  report for over 24 hours, paused users and users near their limit, in your scope. Each line
-  opens the page that lists them, as the dashboard's cards do.
+  report for over 24 hours, setups that still report but stopped sending daily usage (**daily
+  run stopped** or **export stopped**; a stale setup is counted only as stale), paused users and
+  users near their limit, in your scope. Each line opens the page that lists them, as the
+  dashboard's cards do; the stopped setups are `/setups?reporting=stopped`, also the **Daily
+  usage stopped** choice of the Setups page's Reporting filter.
 - Your **scope**: **Global**, **Group:** and your group, or **Account admin:** and your account or
   setup, such as `Account admin: platform (111122223333)` or `Account admin: 111122223333/dev`
   (with **+N** for more; hover it for the full list).

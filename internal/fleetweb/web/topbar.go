@@ -23,15 +23,23 @@ type attention struct {
 }
 
 // attentionOf is what needs an admin's attention in their scope now: installed setups without a
-// report for a day, and paused users and users near their limit, counted as the dashboard does.
+// report for a day, setups that still report but whose daily usage stopped (each setup counted
+// once, as its status badge shows it), and paused users and users near their limit, counted as
+// the dashboard does.
 func attentionOf(v *data.View, now time.Time) []attention {
-	var stale, paused, near int
+	month := now.UTC().Format("2006-01")
+	reports, _ := fleet.HideRemoved(v.Reports, month)
+	stoppedBy := stoppedCauses(fleet.StoppedUsage(reports, usageOf(v.Usage[month], reports), v.Own(), month, now))
+	var stale, stopped, paused, near int
 	for _, r := range v.Reports {
 		if r.Status != fleet.StatusActive {
 			continue
 		}
-		if fleet.Stale(r, now) {
+		switch {
+		case fleet.Stale(r, now):
 			stale++
+		case stoppedBy[fleet.Key(r.Account, r.ID)] != "":
+			stopped++
 		}
 		paused += r.Users.Paused
 		near += r.Users.NearLimit
@@ -46,6 +54,10 @@ func attentionOf(v *data.View, now time.Time) []attention {
 	if stale > 0 {
 		out = append(out, attention{stale, fmt.Sprintf("%d %s with no report for over 24 h", stale, plural(stale, "setup", "setups")),
 			"/setups?reporting=stale"})
+	}
+	if stopped > 0 {
+		out = append(out, attention{stopped, fmt.Sprintf("%d %s stopped sending daily usage", stopped, plural(stopped, "setup", "setups")),
+			"/setups?reporting=stopped"})
 	}
 	if paused > 0 {
 		out = append(out, attention{paused, fmt.Sprintf("%d %s paused", paused, plural(paused, "user", "users")), "/users?status=paused"})

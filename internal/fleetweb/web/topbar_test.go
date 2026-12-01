@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 )
 
 func TestSearchAPIScope(t *testing.T) {
@@ -87,5 +90,47 @@ func TestTopBarAttentionAndScope(t *testing.T) {
 	a = newApp(t)
 	if _, page, _ := a.get(t, "/", signIn(t, "idp-admins")); strings.Contains(page, `id="attn"`) {
 		t.Error("Needs attention shown with nothing to attend to")
+	}
+}
+
+func TestTopBarCountsStoppedSetups(t *testing.T) {
+	a := kpiApp(t)
+	snap := a.data.snap
+	// a1 still reports, but its daily run last wrote usage 5 days ago.
+	a1 := *snap.Usage["2026-05"][fleet.Key("111122223333", "a1")]
+	a1.UpdatedAt = now.Add(-5 * 24 * time.Hour).Format(time.RFC3339)
+	snap.Usage["2026-05"][fleet.Key("111122223333", "a1")] = &a1
+	for _, c := range []struct {
+		groups    []string
+		want, not []string
+	}{
+		// b1 is stale, so it's counted once, as stale, and not again as stopped.
+		{[]string{"idp-admins"}, []string{`<span class="badge" aria-hidden="true">5</span>`,
+			`href="/setups?reporting=stopped">`, "1 setup stopped sending daily usage", "1 setup with no report for over 24 h"}, nil},
+		{[]string{"idp-team-a"}, []string{`<span class="badge" aria-hidden="true">3</span>`, "1 setup stopped sending daily usage"},
+			[]string{"reporting=stale"}},
+	} {
+		_, page, _ := a.get(t, "/", signIn(t, c.groups...))
+		for _, w := range c.want {
+			if !strings.Contains(page, w) {
+				t.Errorf("%v: no %s", c.groups, w)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(page, w) {
+				t.Errorf("%v: has %s", c.groups, w)
+			}
+		}
+	}
+	_, page, _ := a.get(t, "/setups?reporting=stopped", signIn(t, "idp-admins"))
+	if body := mainTable(page); !strings.Contains(body, ">a1<") || strings.Contains(body, ">b1<") || !strings.Contains(body, "daily run stopped") {
+		t.Errorf("stopped filter:\n%s", body)
+	}
+	if !strings.Contains(page, `<option value="stopped" selected>`) {
+		t.Error("stopped not selected in the Reporting filter")
+	}
+	_, page, _ = a.get(t, "/setups?reporting=stopped", signIn(t, "idp-team-b"))
+	if !strings.Contains(page, "No stopped setups") {
+		t.Errorf("team-b stopped:\n%s", mainTable(page))
 	}
 }

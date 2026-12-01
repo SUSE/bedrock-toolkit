@@ -41,7 +41,8 @@ type query struct {
 	// Status keeps the users view's users with any of these statuses (userStatuses); with one, the
 	// view lists the users of every account in scope rather than one account's.
 	Status []string
-	// Reporting is "stale" to keep only the setups that stopped reporting.
+	// Reporting is "stale" to keep only the setups that stopped reporting, or "stopped" for those
+	// that still report but whose daily usage stopped (fleet.StoppedUsage).
 	Reporting string
 	// names are the configured account names (not a filter).
 	names map[string]string
@@ -123,8 +124,8 @@ func parseQuery(q url.Values, now time.Time) (query, error) {
 			return r, fmt.Errorf("status: one or more of %s", strings.Join(userStatuses, ", "))
 		}
 	}
-	if r.Reporting != "" && r.Reporting != "stale" {
-		return r, errors.New("reporting: stale, or nothing for every setup")
+	if r.Reporting != "" && r.Reporting != "stale" && r.Reporting != "stopped" {
+		return r, errors.New("reporting: stale, stopped, or nothing for every setup")
 	}
 	return r, nil
 }
@@ -416,15 +417,21 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 	month := now.UTC().Format("2006-01")
 	compare := prevMonth(month)
 	reports, hidden := fleet.HideRemoved(reports, month)
-	if q.Reporting == "stale" {
+	// Stopped is judged against every setup in view, before the filter.
+	stopped := stoppedCauses(fleet.StoppedUsage(reports, us, q.own, month, now))
+	switch q.Reporting {
+	case "stale":
 		reports = slices.DeleteFunc(slices.Clone(reports), func(r fleet.Report) bool { return !fleet.Stale(r, now) })
+	case "stopped":
+		reports = slices.DeleteFunc(slices.Clone(reports), func(r fleet.Report) bool {
+			return fleet.Stale(r, now) || stopped[fleet.Key(r.Account, r.ID)] == ""
+		})
 	}
 	stats := map[string]fleet.SetupStats{}
 	for _, r := range reports {
 		k := fleet.Key(r.Account, r.ID)
 		stats[k] = fleet.StatsOf(r, us[k], prev[k], month, compare, fleet.Pick{}, now)
 	}
-	stopped := stoppedCauses(fleet.StoppedUsage(reports, us, q.own, month, now))
 	reports = slices.Clone(reports)
 	if fleet.SortReports(reports, q.Sort, stats) != nil { // a column key: sortTable sorts
 		_ = fleet.SortReports(reports, "spend", stats)
@@ -477,6 +484,8 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		switch {
 		case q.Reporting == "stale":
 			res.Tables[0].Empty = "No stale setups: every setup reported in the last 24 hours."
+		case q.Reporting == "stopped":
+			res.Tables[0].Empty = "No stopped setups: every setup's daily run is sending usage."
 		case hidden > 0:
 			res.Tables[0].Empty = "No installed setups."
 		default:
