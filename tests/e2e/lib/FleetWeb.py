@@ -459,6 +459,18 @@ class FleetWeb:
                            env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
+    def fleet_report(self, *args):
+        """Runs bedrock-fleet report against the seeded bucket with `args`. Returns the exit code and
+        the output (stdout and stderr), so a test can hold the CLI to what the web app shows."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "BEDROCK_FLEET_"))}
+        env.update({"AWS_ENDPOINT_URL": self.fleet.endpoint, "AWS_ACCESS_KEY_ID": "test",
+                    "AWS_SECRET_ACCESS_KEY": "test", "AWS_REGION": REGION, "AWS_CONFIG_FILE": "/dev/null",
+                    "AWS_SHARED_CREDENTIALS_FILE": "/dev/null", "AWS_EC2_METADATA_DISABLED": "true",
+                    "HOME": str(self.fleet.work)})
+        r = subprocess.run([str(BIN / "bedrock-fleet"), "report", "--bucket", BUCKET, "--region", REGION, *args],
+                           env=env, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+
     def sign_in_with_aws(self, session, app, key, path=""):
         """Signs in on instance `app` as the fake STS's access key `key` the way a person does:
         bedrock-fleet web login --no-browser prints a link, which a new browser session (`session`)

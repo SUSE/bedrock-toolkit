@@ -633,7 +633,7 @@ can make a group of their account (fleet group add <name> --member <account>) fo
 				}
 			}
 			if !all && by == "setup" {
-				reports, a.fleetHidden = fleet.HideRemoved(reports, month)
+				reports, a.fleetHidden = fleet.HideRemoved(reports, q.Month)
 			}
 			own, err := fleet.OwnUsage(ctx, s3c, bucketName, q.Month, reports, us)
 			if err != nil {

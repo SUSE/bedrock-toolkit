@@ -135,6 +135,17 @@ Show Removed Setups Shows The Removed Ones
     Should Contain    ${table}    euold
     Should Contain    ${table}    apacold
 
+The CLI Hides The Same Removed Setups
+    [Documentation]    `bedrock-fleet report` lists what the Setups page lists, and --all what the checkbox adds.
+    ${rc}    ${out}=    Fleet Report
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    Should Not Contain    ${out}    euold
+    Should Contain    ${out}    2 uninstalled or moved setups from earlier months are hidden; --all shows them.
+    ${rc}    ${out}=    Fleet Report    --all
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    Should Contain    ${out}    euold
+    Should Contain    ${out}    apacold
+
 CSV Export Follows The Filters
     [Documentation]    No page has a download button; `format=csv` on a page's URL is for scripts.
     Sign In As    global    /setups?account=111122223333
