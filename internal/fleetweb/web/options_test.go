@@ -21,7 +21,7 @@ func TestPickers(t *testing.T) {
 	snap := snapshot()
 	names := map[string]string{"111122223333": "Production"}
 	all := snap.For(data.Access{Global: true})
-	acc, id, prod := pickers(all, query{}, names)
+	acc, id, prod, _ := pickers(all, query{}, names)
 	if got := values(acc); !slices.Equal(got, []string{"111122223333", "444455556666"}) || acc.Options[0].Label != "Production (111122223333)" {
 		t.Errorf("accounts: %v %+v", got, acc.Options)
 	}
@@ -32,26 +32,26 @@ func TestPickers(t *testing.T) {
 		t.Errorf("products: %v", got)
 	}
 	// The IDs follow the chosen account; a chosen ID stays shown even if it doesn't match.
-	if _, id, _ := pickers(all, query{Accounts: []string{"444455556666"}}, names); !slices.Equal(values(id), []string{"b1"}) {
+	if _, id, _, _ := pickers(all, query{Accounts: []string{"444455556666"}}, names); !slices.Equal(values(id), []string{"b1"}) {
 		t.Errorf("ids of 444455556666: %v", values(id))
 	}
-	if _, id, _ := pickers(all, query{Accounts: []string{"444455556666"}, IDs: []string{"a1"}}, names); !slices.Equal(values(id), []string{"a1", "b1"}) {
+	if _, id, _, _ := pickers(all, query{Accounts: []string{"444455556666"}, IDs: []string{"a1"}}, names); !slices.Equal(values(id), []string{"a1", "b1"}) {
 		t.Errorf("chosen id: %v", values(id))
 	}
 	// A group admin is offered only their group's accounts, IDs and products.
 	team := snap.For(data.Access{Groups: []string{"team-a"}})
-	if acc, id, _ := pickers(team, query{}, names); !slices.Equal(values(acc), []string{"111122223333"}) || !slices.Equal(values(id), []string{"a1"}) {
+	if acc, id, _, _ := pickers(team, query{}, names); !slices.Equal(values(acc), []string{"111122223333"}) || !slices.Equal(values(id), []string{"a1"}) {
 		t.Errorf("group admin: %v %v", values(acc), values(id))
 	}
 	// A URL value that isn't offered stays, so the form sends it back and the page shows its error.
-	if acc, _, _ := pickers(team, query{Accounts: []string{"444455556666", "1"}}, names); acc.Options[len(acc.Options)-1].Value != "444455556666,1" {
+	if acc, _, _, _ := pickers(team, query{Accounts: []string{"444455556666", "1"}}, names); acc.Options[len(acc.Options)-1].Value != "444455556666,1" {
 		t.Errorf("kept: %+v", acc.Options)
 	}
 	for range datalistOver {
 		snap.Reports = append(snap.Reports, snap.Reports[0])
 		snap.Reports[len(snap.Reports)-1].Account = strings.Repeat("1", 11) + string(rune('a'+len(snap.Reports)%26)) + string(rune('a'+len(snap.Reports)/26))
 	}
-	if acc, _, _ := pickers(snap.For(data.Access{Global: true}), query{}, nil); !acc.Datalist {
+	if acc, _, _, _ := pickers(snap.For(data.Access{Global: true}), query{}, nil); !acc.Datalist {
 		t.Errorf("long lists use a datalist: %d", len(acc.Options))
 	}
 }

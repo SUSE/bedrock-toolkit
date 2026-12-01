@@ -1053,3 +1053,53 @@ func TestDashboardPastMonth(t *testing.T) {
 		t.Errorf("a past month's spend isn't to date")
 	}
 }
+
+func TestFiltersMatchAcrossPages(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	var all, one struct {
+		Summary fleet.Summary
+		Setups  []json.RawMessage
+	}
+	_, body, _ := a.get(t, "/api/dashboard?compare=none", c)
+	_ = json.Unmarshal([]byte(body), &all)
+	code, body, _ := a.get(t, "/api/dashboard?compare=none&account=111122223333", c)
+	if code != 200 || json.Unmarshal([]byte(body), &one) != nil || len(one.Setups) != 1 || one.Summary.SpendUSD >= all.Summary.SpendUSD {
+		t.Fatalf("dashboard account: %d %s", code, body)
+	}
+	_, page, _ := a.get(t, "/?account=111122223333&id=a1", c)
+	if !strings.Contains(page, `name="account">`) || !strings.Contains(page, `value="a1" data-accounts="111122223333" selected>`) ||
+		!strings.Contains(page, `href="/spend?account=111122223333&amp;by=day&amp;id=a1`) {
+		t.Errorf("dashboard pickers or links:\n%s", page)
+	}
+	if _, page, _ = a.get(t, "/?account=999988887777", c); !strings.Contains(page, "No setup matches 999988887777, so every setup is shown.") ||
+		!strings.Contains(page, `class="card kpi"`) {
+		t.Errorf("unknown account is not dropped with a note")
+	}
+	for path, want := range map[string]bool{"/products": true, "/spend": true, "/spend?by=month": true, "/regions": false, "/models": false} {
+		if _, page, _ := a.get(t, path, c); strings.Contains(page, `name="call_region"`) != want {
+			t.Errorf("%s: Called from shown %v, want %v", path, !want, want)
+		}
+	}
+	if _, page, _ := a.get(t, "/spend?call_region=us-east-1", c); !strings.Contains(page, `<option value="us-east-1" selected>`) {
+		t.Errorf("call_region not kept")
+	}
+	if code, _, _ := a.get(t, "/products?call_region=Not+A+Region", c); code != 400 {
+		t.Errorf("bad call_region: %d", code)
+	}
+	// Versions that don't split by region leave only "unknown", which isn't something to filter by.
+	snap := snapshot()
+	for _, m := range snap.Usage {
+		for _, u := range m {
+			for i := range u.Products {
+				u.Products[i].Regions = nil
+			}
+		}
+	}
+	a.data.snap = snap
+	for _, path := range []string{"/", "/products", "/spend"} {
+		if _, page, _ := a.get(t, path, c); strings.Contains(page, `name="call_region"`) {
+			t.Errorf("%s: Called from offered with no known region", path)
+		}
+	}
+}

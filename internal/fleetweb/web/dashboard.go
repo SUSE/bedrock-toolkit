@@ -25,6 +25,8 @@ type dashQuery struct {
 	// them as lines on the chart. Empty for none.
 	Compare    []string `json:"compare"`
 	Group      string   `json:"group,omitempty"`
+	Accounts   []string `json:"account,omitempty"`
+	IDs        []string `json:"id,omitempty"`
 	Product    string   `json:"product,omitempty"`
 	CallRegion string   `json:"call_region,omitempty"`
 	// CompareAuto is true when Compare is the default, the month before, rather than chosen.
@@ -85,7 +87,8 @@ func prevMonth(month string) string {
 func parseDash(q url.Values, now time.Time) (d dashQuery, notes []string, err error) {
 	cur := now.UTC().Format("2006-01")
 	d = dashQuery{Month: cmp.Or(q.Get("month"), cur), Group: q.Get("group"), Product: strings.TrimSpace(q.Get("product")),
-		CallRegion: strings.TrimSpace(q.Get("call_region")), MonthAuto: q.Get("month") == ""}
+		CallRegion: strings.TrimSpace(q.Get("call_region")), MonthAuto: q.Get("month") == "",
+		Accounts: list(q, "account"), IDs: list(q, "id")}
 	if err := checkMonth("month", d.Month, cur); err != nil {
 		notes = append(notes, fmt.Sprintf("Can't show month %q (%s), so this is %s.", d.Month, monthWhy(err), longMonth(cur)))
 		d.Month = cur
@@ -350,21 +353,22 @@ func linksOf(q dashQuery, cur string) cardLinks {
 		}
 		return path + "?" + v.Encode()
 	}
-	days := with("/spend", "by", "day", "month", q.Month, "group", q.Group, "product", q.Product)
-	months := with("/spend", "by", "month", "month", q.Month, "months", "12", "group", q.Group, "product", q.Product)
+	acc, ids := strings.Join(q.Accounts, ","), strings.Join(q.IDs, ",")
+	days := with("/spend", "by", "day", "month", q.Month, "group", q.Group, "account", acc, "id", ids, "product", q.Product, "call_region", q.CallRegion)
+	months := with("/spend", "by", "month", "month", q.Month, "months", "12", "group", q.Group, "account", acc, "id", ids, "product", q.Product, "call_region", q.CallRegion)
 	if q.Month != cur {
 		return cardLinks{Spend: days, SpendLabel: "View the month's spend by day", Days: days, Months: months}
 	}
 	return cardLinks{
 		Days:       days,
 		Months:     months,
-		Spend:      with("/setups", "group", q.Group, "sort", "spend"),
+		Spend:      with("/setups", "group", q.Group, "account", acc, "id", ids, "sort", "spend"),
 		SpendLabel: "View setups by spend",
-		Forecast:   with("/setups", "group", q.Group, "sort", "forecast"),
-		Active:     with("/users", "status", "active", "group", q.Group, "product", q.Product),
-		Reporting:  with("/setups", "group", q.Group, "sort", "reported", "dir", "asc"),
-		Stale:      with("/setups", "group", q.Group, "reporting", "stale"),
-		Near:       with("/users", "status", "paused,near", "group", q.Group, "product", q.Product, "sort", "limit-used", "dir", "desc"),
+		Forecast:   with("/setups", "group", q.Group, "account", acc, "id", ids, "sort", "forecast"),
+		Active:     with("/users", "status", "active", "group", q.Group, "account", acc, "id", ids, "product", q.Product),
+		Reporting:  with("/setups", "group", q.Group, "account", acc, "id", ids, "sort", "reported", "dir", "asc"),
+		Stale:      with("/setups", "group", q.Group, "account", acc, "id", ids, "reporting", "stale"),
+		Near:       with("/users", "status", "paused,near", "group", q.Group, "account", acc, "id", ids, "product", q.Product, "sort", "limit-used", "dir", "desc"),
 	}
 }
 
@@ -435,7 +439,13 @@ func groupsOf(groups []fleet.Group, account, id string) []string {
 // buildDashboard makes the dashboard of what the admin may see. Every number comes from
 // internal/fleet, as fleet report computes it.
 func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error) {
-	reports, groups, err := scope(v, query{Group: q.Group})
+	reports, groups, err := scope(v, query{Group: q.Group, Accounts: q.Accounts, IDs: q.IDs})
+	var unpicked *notice
+	if err != nil && (len(q.Accounts) > 0 || len(q.IDs) > 0) {
+		n := info(fmt.Sprintf("No setup matches %s, so every setup is shown.", strings.Join(append(slices.Clone(q.Accounts), q.IDs...), " / ")))
+		unpicked, q.Accounts, q.IDs = &n, nil, nil
+		reports, groups, err = scope(v, query{Group: q.Group})
+	}
 	if err != nil {
 		return dashboard{}, err
 	}
@@ -464,8 +474,13 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 			products[p] = true
 		}
 		for _, r := range fleet.UsageByRegion(byMonth[m], "") {
-			regions[r.Key] = true
+			if r.Key != usage.UnknownRegion {
+				regions[r.Key] = true
+			}
 		}
+	}
+	if unpicked != nil {
+		d.Notices = append(d.Notices, *unpicked)
 	}
 	if settled != nil {
 		d.Notices = append(d.Notices, *settled)

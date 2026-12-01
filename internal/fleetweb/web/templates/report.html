@@ -8,6 +8,7 @@
 {{if and .Groups (ne .View "group") (or .Global (gt (len .Groups) 1))}}<label>Group<select name="group"><option value="">All{{if not .Global}} of yours{{end}}</option>{{range .Groups}}<option{{if eq . $.Q.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
 {{if ne .View "group"}}{{if or .Global (gt (len .Pickers.Account.Options) 1)}}{{template "picker" .Pickers.Account}}{{end}}{{template "picker" .Pickers.ID}}{{end}}
 {{if or (eq .View "user") (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}{{template "picker" .Pickers.Product}}{{end}}
+{{if and (or (eq .View "product") (eq .View "day") (eq .View "month")) .Pickers.Region.Options}}{{template "picker" .Pickers.Region}}{{end}}
 {{if eq .View "user"}}<label>Status<select name="status">{{range .StatusOptions}}<option value="{{index . 0}}"{{if eq (index . 0) (join $.Q.Status)}} selected{{end}}>{{index . 1}}</option>{{end}}</select></label>{{end}}
 {{if eq .View "setup"}}<label>Reporting<select name="reporting"><option value="">All</option><option value="stale"{{if eq .Q.Reporting "stale"}} selected{{end}}>Stale &gt; 24 h</option></select></label>{{end}}
 {{if and .Q.Sort (not (and (eq .View "setup") (eq .Q.Sort "spend")))}}<input type="hidden" name="sort" value="{{.Q.Sort}}">{{end}}

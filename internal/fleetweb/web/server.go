@@ -293,7 +293,7 @@ type page struct {
 	// Attention is the top bar's Needs attention list, in the caller's scope.
 	Attention []attention
 	// Pickers are the report filters' values, from the caller's scope.
-	Pickers struct{ Account, ID, Product picker }
+	Pickers struct{ Account, ID, Product, Region picker }
 	// MonthOptions are the months with data, newest first; MonthCounts the months view's sizes.
 	MonthOptions []string
 	MonthCounts  []int
@@ -352,7 +352,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	pg := s.page(p, v, q, now)
-	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product = pickers(v, q, s.names())
+	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product, pg.Pickers.Region = pickers(v, q, s.names())
 	pg.MonthOptions, pg.MonthCounts = dataMonths(v, now.Format("2006-01"), q.Month), monthCounts(q.Months)
 	pg.StatusOptions = statusOptions(q.Status)
 	pg.Result = res

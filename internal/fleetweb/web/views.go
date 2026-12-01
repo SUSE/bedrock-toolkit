@@ -29,8 +29,10 @@ type query struct {
 	IDs      []string
 	Group    string
 	Product  string
-	Month    string
-	Months   int
+	// CallRegion keeps the usage called from one region (the products and spend views).
+	CallRegion string
+	Month      string
+	Months     int
 	// MonthAuto is true when Month is the default rather than chosen.
 	MonthAuto bool
 	Sort      string
@@ -74,7 +76,11 @@ func list(q url.Values, name string) []string {
 // parseQuery reads and checks the filters, as fleet report checks its flags.
 func parseQuery(q url.Values, now time.Time) (query, error) {
 	r := query{By: cmp.Or(q.Get("by"), "setup"), Accounts: list(q, "account"), IDs: list(q, "id"), Group: q.Get("group"),
-		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: q.Get("sort"), Dir: q.Get("dir"), Months: 6}
+		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: q.Get("sort"), Dir: q.Get("dir"), Months: 6,
+		CallRegion: strings.TrimSpace(q.Get("call_region"))}
+	if r.CallRegion != "" && !regionRE.MatchString(r.CallRegion) {
+		return r, errors.New("call_region: use an AWS region such as us-west-2")
+	}
 	if !slices.Contains(Views, r.By) {
 		return r, fmt.Errorf("unknown view %q", r.By)
 	}
@@ -173,6 +179,7 @@ func (q query) values() url.Values {
 	}
 	set("group", q.Group, "")
 	set("product", q.Product, "")
+	set("call_region", q.CallRegion, "")
 	set("month", q.Month, "")
 	if q.Months != 6 {
 		v.Set("months", strconv.Itoa(q.Months))
@@ -362,7 +369,7 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 		us := usageOf(v.Usage[q.Month], reports)
 		res, err := byUsage(reports, us, q, now)
 		if err == nil {
-			pick := fleet.Pick{Product: q.Product}
+			pick := q.pick()
 			s := monthSeries(us, q.Month, pick, now)
 			compare := prevMonth(q.Month)
 			sum := fleet.SummarizeFleet(reports, us, usageOf(v.Usage[compare], reports), q.Month, compare, pick, now)
@@ -372,7 +379,7 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 	case "month":
 		res, err := byMonth(reports, v.Usage, q, now)
 		if err == nil {
-			pick := fleet.Pick{Product: q.Product}
+			pick := q.pick()
 			months := fleet.LastMonths(q.Month, q.Months)
 			byMonth := map[string]map[string]*usage.FleetUsage{}
 			for _, m := range months {
@@ -390,6 +397,9 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 	}
 	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
 }
+
+// pick is the part of the usage the products and spend views keep.
+func (q query) pick() fleet.Pick { return fleet.Pick{Product: q.Product, CallRegion: q.CallRegion} }
 
 // build makes the view and sorts its main table as q asks.
 func build(v *data.View, q query, now time.Time) (result, error) {
@@ -572,7 +582,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 	}
 	switch q.By {
 	case "product":
-		ps := fleet.UsageByProduct(us, fleet.Pick{Product: q.Product})
+		ps := fleet.UsageByProduct(us, q.pick())
 		top := 0.0
 		for _, p := range ps {
 			top = max(top, p.TrackedUSD)
@@ -620,7 +630,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 			res.Notices = append(res.Notices, *n)
 		}
 	default:
-		ds := fleet.UsageByDay(us, q.Month, fleet.Pick{Product: q.Product}, now)
+		ds := fleet.UsageByDay(us, q.Month, q.pick(), now)
 		top, partial := 0.0, false
 		for _, d := range ds {
 			top = max(top, d.TrackedUSD)
@@ -669,7 +679,7 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 	if err := checkProduct(q.Product, known, months[0]+" to "+months[len(months)-1]); err != nil {
 		return result{}, err
 	}
-	ms := fleet.UsageByMonth(byMonth, months, fleet.Pick{Product: q.Product}, now)
+	ms := fleet.UsageByMonth(byMonth, months, q.pick(), now)
 	res := result{Title: "Fleet usage per month", CSVHeader: []string{"MONTH", "SETUPS", "ACTIVE", "ONBOARDED", "SPEND (USD)", "PARTIAL"}}
 	if q.Product != "" {
 		res.Title += ", product " + q.Product

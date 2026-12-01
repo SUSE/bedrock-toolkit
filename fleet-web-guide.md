@@ -472,7 +472,9 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
   CSV, and a link to each setup's page. Setups uninstalled or moved before this month are left
   out of the table, as in `fleet report`, but still count in the sums.
 
-Filters: month, compare months, group, product and the region called from. Every chart has a
+Filters: month, compare months, group, account, setup, product and the region called from, so the
+dashboard narrows the same way as the report pages; its cards and charts link to those pages
+with the filters kept. Every chart has a
 **Table** view with the same numbers, which is also what you see without JavaScript.
 
 A setup's page (`/setups/<account>/<id>`) has its cards, its spend by day against the compare
@@ -545,7 +547,11 @@ Columns that need explaining have an **ⓘ** button in their header: hover or fo
 column's meaning. A table's one-line total sits under its title, and an empty table says why.
 
 Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
-months, sort). You pick filters from lists rather than type
+months, sort). The month comes first on every page that shows a month. **Called from** is on the
+Products and Spend over time pages; Regions already splits by it, and Models can't use it
+because the usage files don't split models by region. Like the dashboard's, it is offered only
+once some report splits spend by region (bedrock-admin releases after 1.6.0); calls from an
+unknown region aren't a choice. You pick filters from lists rather than type
 them: accounts (as `Name (ID)` when named), setups, products and groups come from the setups
 you may see, so a group admin is offered only their groups' accounts and setups (and an account
 admin only their own setups); an admin who may see only one account has no Account list (an

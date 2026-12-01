@@ -82,6 +82,15 @@ Filters Stay In The URL
     Should Contain    ${path}    call_region=us-east-1
     ${picked}=    Run JavaScript    document.querySelector('select[name="call_region"]').value
     Should Be Equal    ${picked}    us-east-1
+    Select And Wait For Navigation    select[name="account"]    111122223333
+    ${path}=    Current Path
+    Should Contain    ${path}    account=111122223333
+    Click And Wait For Navigation    .card.chart a[href^="/spend?"] >> nth=0
+    ${path}=    Current Path
+    Should Contain    ${path}    account=111122223333
+    Should Contain    ${path}    call_region=us-east-1
+    ${kept}=    Run JavaScript    document.querySelector('select[name="call_region"]').value
+    Should Be Equal    ${kept}    us-east-1
     Go To    /users
     Select And Wait For Navigation    select[name="account"]    444455556666
     ${path}=    Current Path
@@ -109,7 +118,7 @@ A Setup Has Its Own Page
 The Regions And Models Pages
     Sign In As    global    /regions
     ${sub}=    Get Text    .titlebar .sub
-    Should Contain    ${sub}    Called from region
+    Should Contain    ${sub}    the region users call Bedrock from
     ${table}=    Get Text    table#t0
     Should Contain    ${table}    us-east-1
     Should Contain    ${table}    eu-central-1
@@ -352,7 +361,7 @@ Column Headers Sort The Tables
         ${id}=    Evaluate    $desc[$i - 1].splitlines()[0]    # the cell is the ID over its account
         Should Contain    ${lines}[${i}]    ,${id},    the CSV follows the table's order
     END
-    Click And Wait For Navigation    input[name="all"]
+    Select And Wait For Navigation    select[name="account"]    111122223333
     ${path}=    Current Path
     Should Contain    ${path}    dir=desc    the filters keep the order
     Go To    /regions
@@ -491,7 +500,7 @@ Spend Over Time Has A Chart Over Its Table
     Click    .chart[data-chart=spend] .seg[data-mode] button[data-v=cumulative]
     ${pressed}=    Get Attribute    .chart[data-chart=spend] .seg[data-mode] button[data-v=cumulative]    aria-pressed
     Should Be Equal    ${pressed}    true
-    Click And Wait For Navigation    nav.seg.tabs >> text=Month
+    Click And Wait For Navigation    nav.seg >> text=Month
     ${path}=    Current Path
     Should Start With    ${path}    /spend?by=month
     Charts Should Render

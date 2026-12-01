@@ -63,6 +63,7 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	}
 	pg := s.page(p, v, query{By: "setup", Month: q.Month, Group: q.Group, Product: q.Product}, now)
 	pg.Title, pg.Nav, pg.Dash = "Dashboard", "dashboard", &d
+	pg.Pickers.Account, pg.Pickers.ID, _, _ = pickers(v, query{By: "dashboard", Accounts: q.Accounts, IDs: q.IDs}, s.names())
 	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Dashboard", ""}}
 	code := http.StatusOK
 	if err != nil {

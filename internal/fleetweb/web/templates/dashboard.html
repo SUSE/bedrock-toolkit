@@ -7,8 +7,9 @@
 <label>Compare to<select name="compare"{{if $d.Query.CompareAuto}} data-auto{{end}}><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $d.MonthOptions}}{{if ne . $d.Query.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
 <label>And<select name="compare"><option value="">—</option>{{range $d.MonthOptions}}{{if and (ne . $d.Query.Month) (ne . $cmp)}}<option value="{{.}}"{{if and (gt (len $d.Query.Compare) 1) (eq . (index $d.Query.Compare 1))}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
 {{if and $d.GroupOptions (or $.Global (gt (len $d.GroupOptions) 1))}}<label>Group<select name="group"><option value="">All{{if not $.Global}} of yours{{end}}</option>{{range $d.GroupOptions}}<option{{if eq . $d.Query.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+{{if or $.Global (gt (len $.Pickers.Account.Options) 1)}}{{template "picker" $.Pickers.Account}}{{end}}{{template "picker" $.Pickers.ID}}
 <label>Product<select name="product"><option value="">All</option>{{range $d.ProductOptions}}<option{{if eq . $d.Query.Product}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-<label>Called from<select name="call_region"><option value="">All regions</option>{{range $d.RegionOptions}}<option{{if eq . $d.Query.CallRegion}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+{{if or $d.RegionOptions $d.Query.CallRegion}}<label>Called from<select name="call_region"><option value="">All regions</option>{{range $d.RegionOptions}}<option{{if eq . $d.Query.CallRegion}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
 <noscript><button class="btn ghost" type="submit">Apply</button></noscript>
 </form>
 </div>

@@ -687,7 +687,9 @@ class FleetWeb:
 
     def buttons_should_be_readable(self, minimum=4.5):
         """Every visible button and button-styled link has a text/background contrast ratio of at
-        least `minimum` (WCAG AA). The background is the first opaque one up the tree."""
+        least `minimum` (WCAG AA). The background is the first opaque one up the tree. Running
+        transitions (a theme switch fades colours) finish first, so a mid-fade colour isn't measured."""
+        self.page.evaluate("() => Promise.all(document.getAnimations().map(a => a.finished))")
         found = self.page.evaluate("""() => {
           const rgb = s => (s.match(/[\\d.]+/g) || []).map(Number);
           const lum = ([r, g, b]) => [r, g, b].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })

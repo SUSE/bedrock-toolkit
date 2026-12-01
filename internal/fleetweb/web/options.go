@@ -7,6 +7,7 @@ import (
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
+	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
 
 // datalistOver is how many values a picker lists in a <select>; longer lists become a text box
@@ -34,7 +35,7 @@ type picker struct {
 // in v only, so a group admin is never offered an account or setup outside their groups. IDs
 // stay listed for every account and are hidden (not dropped) when another account is chosen,
 // so the page can show them again without asking the server.
-func pickers(v *data.View, q query, names map[string]string) (account, id, product picker) {
+func pickers(v *data.View, q query, names map[string]string) (account, id, product, region picker) {
 	ids := map[string]map[string]bool{}
 	accounts := map[string]bool{}
 	products := map[string]bool{}
@@ -50,9 +51,16 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 			}
 		}
 	}
+	regions := map[string]bool{}
 	for _, m := range v.Usage {
-		for _, p := range fleet.UsageProducts(usageOf(m, v.Reports)) {
+		us := usageOf(m, v.Reports)
+		for _, p := range fleet.UsageProducts(us) {
 			products[p] = true
+		}
+		for _, r := range fleet.UsageByRegion(us, "") {
+			if r.Key != usage.UnknownRegion {
+				regions[r.Key] = true
+			}
 		}
 	}
 	account = picker{Name: "account", Label: "Account", All: "All", Selected: strings.Join(q.Accounts, ",")}
@@ -69,10 +77,14 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 	for _, p := range slices.Sorted(maps.Keys(products)) {
 		product.Options = append(product.Options, option{Value: p, Label: p})
 	}
+	region = picker{Name: "call_region", Label: "Called from", All: "All regions", Selected: q.CallRegion}
+	for _, r := range slices.Sorted(maps.Keys(regions)) {
+		region.Options = append(region.Options, option{Value: r, Label: r})
+	}
 	if q.By == "user" && len(q.Status) == 0 {
 		account.All = "Pick an account"
 	}
-	for _, p := range []*picker{&account, &id, &product} {
+	for _, p := range []*picker{&account, &id, &product, &region} {
 		p.Datalist = len(p.Options) > datalistOver
 		// A value from the URL that isn't offered (several accounts, or one the page refuses)
 		// stays as it is, so the page shows the same error and the form sends it back unchanged.
@@ -80,7 +92,7 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 			p.Options = append(p.Options, option{Value: p.Selected, Label: p.Selected})
 		}
 	}
-	return account, id, product
+	return account, id, product, region
 }
 
 // dataMonths are the months the app keeps that have a report or usage in v, newest first, always
