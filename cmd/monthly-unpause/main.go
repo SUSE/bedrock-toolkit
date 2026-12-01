@@ -102,6 +102,7 @@ func daily(ctx context.Context) error {
 	var regions map[string][]string
 	if setup != nil {
 		central = centralClient(cfg, setup.BucketRegion)
+		run.FleetPeople = setup.IncludeEmails
 		month := run.Now.UTC().Format("2006-01")
 		run.Lines = func(m string, lines []usage.Line) {
 			if m == month {

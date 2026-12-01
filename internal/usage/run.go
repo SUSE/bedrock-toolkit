@@ -17,7 +17,9 @@ type DailyRun struct {
 	PutUsage func(ctx context.Context, key string, v any) error
 	// PutFleet writes the fleet usage to the central bucket; nil with central reporting off.
 	PutFleet func(ctx context.Context, month string, v FleetUsage) error
-	Now      time.Time
+	// FleetPeople adds each user's spend to the fleet usage (the setup's include_emails).
+	FleetPeople bool
+	Now         time.Time
 	// Lines, if set, gets each month's lines after the files are written.
 	Lines func(month string, lines []Line)
 }
@@ -43,7 +45,8 @@ func (d DailyRun) Run(ctx context.Context, log func(string, ...any)) error {
 			continue
 		}
 		written := 0
-		for _, f := range UserFiles(month, d.ID, lines, d.Users, d.Now) {
+		mine := UserFiles(month, d.ID, lines, d.Users, d.Now)
+		for _, f := range mine {
 			if f.Role == "" {
 				continue
 			}
@@ -58,7 +61,11 @@ func (d DailyRun) Run(ctx context.Context, log func(string, ...any)) error {
 			d.Lines(month, lines)
 		}
 		if d.PutFleet != nil {
-			if err := d.PutFleet(ctx, month, BuildFleetUsage(d.Account, d.ID, month, lines, d.Users, d.Now)); err != nil {
+			fu := BuildFleetUsage(d.Account, d.ID, month, lines, d.Users, d.Now)
+			if d.FleetPeople {
+				fu.People = FleetPeople(mine)
+			}
+			if err := d.PutFleet(ctx, month, fu); err != nil {
 				errs = append(errs, fmt.Errorf("writing the fleet usage of %s: %w", month, err))
 			}
 		}

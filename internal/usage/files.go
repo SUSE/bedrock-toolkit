@@ -95,6 +95,30 @@ type FleetUsage struct {
 	AsOf     string         `json:"as_of,omitempty"`
 	Days     []FleetDay     `json:"days"`
 	Products []FleetProduct `json:"products"`
+	// People are each user's spend, by personal role, for the web app's My usage page. Only when
+	// the setup reports emails (the role name holds the user's name); missing in files from
+	// versions before it was added.
+	People []FleetPerson `json:"people,omitempty"`
+}
+
+// FleetPerson is one user's spend of the month, per day (days with spend) and model.
+type FleetPerson struct {
+	Role       string   `json:"role"`
+	TrackedUSD float64  `json:"tracked_usd"`
+	Days       []DayUSD `json:"days"`
+	Models     []Amount `json:"models"`
+}
+
+// FleetPeople are the users' files as FleetUsage.People, without users who have no role.
+func FleetPeople(files []UserFile) []FleetPerson {
+	var out []FleetPerson
+	for _, f := range files {
+		if f.Role != "" {
+			out = append(out, FleetPerson{Role: f.Role, TrackedUSD: f.TotalUSD, Days: f.Days, Models: f.Models})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Role < out[j].Role })
+	return out
 }
 
 // FleetDay is one day of a setup.

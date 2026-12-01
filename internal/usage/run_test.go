@@ -64,7 +64,17 @@ func TestDailyRun(t *testing.T) {
 	if sep := files["bedrock-admin/usage/usage/bedrock-user-usage-a/2026-09.json"]; sep.TotalUSD != 0 || sep.Month != "2026-09" {
 		t.Errorf("september (no export): %+v", sep)
 	}
-	if f := fleets["2026-10"]; f.Account != acct || f.ID != "usage" || len(f.Days) != 2 {
+	if f := fleets["2026-10"]; f.Account != acct || f.ID != "usage" || len(f.Days) != 2 || f.People != nil {
 		t.Errorf("fleet: %+v", f)
+	}
+
+	// With include_emails, the fleet usage has each user's spend by role, as their own file.
+	run.FleetPeople = true
+	if err := run.Run(context.Background(), t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	ps := fleets["2026-10"].People
+	if len(ps) != 4 || ps[0].Role != "bedrock-user-usage-a" || ps[0].TrackedUSD != a.TotalUSD || len(ps[0].Days) != len(a.Days) || len(ps[0].Models) != len(a.Models) {
+		t.Errorf("people: %+v", ps)
 	}
 }
