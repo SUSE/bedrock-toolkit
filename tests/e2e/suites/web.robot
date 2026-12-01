@@ -75,6 +75,46 @@ Months Compare On The Dashboard
     ${regions}=    Get Text    .grid.c3 .card >> nth=0 >> .hint
     Should Contain    ${regions}    vs
 
+A Month Total Is Its Days, On Every Page And In The CLI
+    [Documentation]    A finished month's spend is the same on Spend per month, the sum of its days, the
+    ...    dashboard and `bedrock-fleet report --by month`: months take each setup's month total once,
+    ...    not a sum of month-to-date snapshots. Days are rounded to the cent, hence the small tolerance.
+    Sign In As    global    /spend?by=month&months=6
+    @{months}=    Option Values    select[name="month"]
+    ${month}=    Set Variable    ${months}[1]
+    ${csv}=    Fetch CSV
+    ${total}=    CSV Value    ${csv}    ${month}
+    Should Be True    ${total} > 0
+    Go To    /spend?by=day&month=${month}
+    ${csv}=    Fetch CSV
+    ${days}=    CSV Sum    ${csv}
+    Should Be True    abs(${days} - ${total}) < 0.5    days ${days} vs month ${total}
+    ${dash}=    Fetch JSON    /api/dashboard?month=${month}&compare=none
+    Should Be Equal As Numbers    ${dash}[summary][spend_usd]    ${total}    precision=2
+    ${rc}    ${out}=    Fleet Report    --by    month    --months    6    --format    csv
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    ${cli}=    CSV Value    ${out}    ${month}
+    Should Be Equal As Numbers    ${cli}    ${total}    precision=2
+
+Choosing A Month Keeps The Dashboard Whole
+    [Documentation]    Every Month and Compare to pair renders the cards: comparing with Nothing, the
+    ...    month itself or a month with no data never blanks the page, and 0 of 0 setups is not healthy.
+    Sign In As    global
+    @{months}=    Option Values    select[name="month"]
+    ${month}=    Set Variable    ${months}[1]
+    FOR    ${compare}    IN    none    ${month}    ${months}[2]    2001-01
+        Go To    /?month=${month}&compare=${compare}
+        ${errors}=    Count Elements    .notice.error
+        Should Be Equal As Integers    ${errors}    0    compare=${compare}
+        ${spend}=    Get Text    .card.kpi >> nth=0 >> .val
+        Should Not Be Equal    ${spend}    $0    compare=${compare}
+        ${picked}=    Run JavaScript    document.querySelector('select[name="month"]').value
+        Should Be Equal    ${picked}    ${month}
+    END
+    Select And Wait For Navigation    select[name="month"]    ${months}[2]
+    ${path}=    Current Path
+    Should Not Contain    ${path}    compare=${months}[2]    changing the month drops a compare equal to it
+
 Filters Stay In The URL
     Sign In As    global
     Select And Wait For Navigation    select[name="call_region"]    us-east-1

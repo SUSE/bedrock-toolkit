@@ -733,6 +733,30 @@ class FleetWeb:
             raise AssertionError(f"GET {url}: content type {r.headers.get('content-type')}")
         return r.text()
 
+    def fetch_json(self, path):
+        """GETs `path` as the signed-in user and returns the parsed JSON."""
+        from urllib.parse import urljoin
+        r = self.page.request.get(urljoin(self.page.url, path))
+        if not r.ok:
+            raise AssertionError(f"GET {path}: {r.status}")
+        return r.json()
+
+    def csv_value(self, text, key, column="SPEND (USD)"):
+        """The `column` cell of the CSV row whose first cell is `key`, as a number."""
+        import csv
+        import io
+        rows = list(csv.DictReader(io.StringIO(text)))
+        for r in rows:
+            if next(iter(r.values())) == key:
+                return float(r[column])
+        raise AssertionError(f"no row {key!r} in:\n{text}")
+
+    def csv_sum(self, text, column="SPEND (USD)"):
+        """The sum of a CSV column."""
+        import csv
+        import io
+        return round(sum(float(r[column] or 0) for r in csv.DictReader(io.StringIO(text))), 2)
+
     def run_javascript(self, js):
         return self.page.evaluate(js)
 
