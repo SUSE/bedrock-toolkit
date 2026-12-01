@@ -114,6 +114,8 @@ func daily(ctx context.Context) error {
 		}
 	}
 	err = run.Run(ctx, func(f string, a ...any) { log.Printf(f, a...) })
+	// Next to the rows read, so a trend towards the limit shows before a run runs out of memory.
+	log.Printf("peak memory %d MB of %s MB", usage.PeakRSS()>>20, os.Getenv("AWS_LAMBDA_FUNCTION_MEMORY_SIZE"))
 	if setup != nil {
 		err = errors.Join(err, report(ctx, m, cfg, central, *setup, regions))
 	}

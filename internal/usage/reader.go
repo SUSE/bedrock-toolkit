@@ -178,6 +178,8 @@ type Export struct {
 	// Written is when AWS last wrote one of the files (zero without files): how fresh the export
 	// is, whatever the spend in it.
 	Written time.Time
+	// Rows is how many rows the files have, with a caller or not.
+	Rows int64
 }
 
 // ReadExport is ReadMonth, also returning when the export was last written.
@@ -192,9 +194,11 @@ func ReadExport(ctx context.Context, src Source, month string, fn func(Line)) (E
 		if err != nil {
 			return Export{}, err
 		}
-		if err := ReadFile(r, o.Size, fn); err != nil {
+		n, err := readFile(r, o.Size, fn)
+		if err != nil {
 			return Export{}, fmt.Errorf("%s: %w", o.Key, err)
 		}
+		e.Rows += n
 		if o.Modified.After(e.Written) {
 			e.Written = o.Modified
 		}
@@ -204,11 +208,22 @@ func ReadExport(ctx context.Context, src Source, month string, fn func(Line)) (E
 }
 
 // ReadFile calls fn for every row of one Parquet file that has a caller (line_item_iam_principal).
-// It reads only the columns it needs, one row group at a time.
+// It reads only the columns it needs, one row group and one page at a time.
 func ReadFile(r io.ReaderAt, size int64, fn func(Line)) error {
+	_, err := readFile(r, size, fn)
+	return err
+}
+
+// readFile is ReadFile, also returning the rows it scanned.
+//
+// Memory follows the rows with a caller, not the file: the export holds every service's lines, so
+// it reads the caller column first and, from the other columns, keeps only those rows' values, a
+// page at a time. Of a map column it keeps only the entries it looks up, and repeated strings
+// (ARNs, models, regions) are kept once.
+func readFile(r io.ReaderAt, size int64, fn func(Line)) (int64, error) {
 	f, err := parquet.OpenFile(r, size, parquet.SkipPageIndex(true), parquet.SkipBloomFilters(true), parquet.ReadBufferSize(1<<20))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	schema := f.Schema()
 	need := func(name string) (parquet.LeafColumn, error) {
@@ -220,15 +235,15 @@ func ReadFile(r io.ReaderAt, size int64, fn func(Line)) error {
 	}
 	principal, err := need(colPrincipal)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	cost, err := need(colCost)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	start, err := need(colStart)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	usageType, hasUsageType := schema.Lookup(colUsageType)
 	code, hasCode := schema.Lookup(colCode)
@@ -236,101 +251,81 @@ func ReadFile(r io.ReaderAt, size int64, fn func(Line)) error {
 	prodK, prodV, hasProduct := mapLeaves(schema, colProduct)
 	region, hasRegion := schema.Lookup(colRegion)
 	startConv := timeConverter(start)
+	in := interner{}
 
+	var scanned int64
 	for _, rg := range f.RowGroups() {
+		scanned += rg.NumRows()
 		chunks := rg.ColumnChunks()
-		read := func(leaf parquet.LeafColumn) ([][]parquet.Value, error) {
-			return readColumn(chunks[leaf.ColumnIndex])
-		}
-		pr, err := read(principal)
+		chunk := func(leaf parquet.LeafColumn) parquet.ColumnChunk { return chunks[leaf.ColumnIndex] }
+		rows, arns, err := callers(chunk(principal), principal, in)
 		if err != nil {
-			return err
+			return scanned, err
 		}
-		// Skip the other columns when no row in this group has a caller.
-		found := false
-		for _, v := range pr {
-			if v[0].DefinitionLevel() == principal.MaxDefinitionLevel && len(v[0].ByteArray()) > 0 {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if len(rows) == 0 {
 			continue
 		}
-		co, err := read(cost)
+		lines := make([]Line, len(rows))
+		for k, arn := range arns {
+			lines[k].Principal = arn
+		}
+		err = firstValues(chunk(cost), rows, func(k int, v parquet.Value) { lines[k].Cost = num(v, cost) })
+		if err == nil {
+			err = firstValues(chunk(start), rows, func(k int, v parquet.Value) { lines[k].Start = startConv(v) })
+		}
+		strs := func(leaf parquet.LeafColumn) ([]string, error) {
+			out := make([]string, len(rows))
+			return out, firstValues(chunk(leaf), rows, func(k int, v parquet.Value) { out[k] = in.str(v, leaf) })
+		}
+		var ut, pc, rc []string
+		var owner, prod [][]string
+		if err == nil && hasRegion {
+			rc, err = strs(region)
+		}
+		if err == nil && hasUsageType {
+			ut, err = strs(usageType)
+		}
+		if err == nil && hasCode {
+			pc, err = strs(code)
+		}
+		if err == nil && hasTags {
+			owner, err = mapValues(chunk(tagK), chunk(tagV), tagK, tagV, rows, in, ownerTag)
+		}
+		if err == nil && hasProduct {
+			prod, err = mapValues(chunk(prodK), chunk(prodV), prodK, prodV, rows, in, "product_name", "region")
+		}
 		if err != nil {
-			return err
+			return scanned, err
 		}
-		st, err := read(start)
-		if err != nil {
-			return err
-		}
-		var ut, pc, tk, tv, pk, pv, rc [][]parquet.Value
-		if hasRegion {
-			if rc, err = read(region); err != nil {
-				return err
-			}
-		}
-		if hasUsageType {
-			if ut, err = read(usageType); err != nil {
-				return err
-			}
-		}
-		if hasCode {
-			if pc, err = read(code); err != nil {
-				return err
-			}
-		}
-		if hasTags {
-			if tk, err = read(tagK); err != nil {
-				return err
-			}
-			if tv, err = read(tagV); err != nil {
-				return err
-			}
-		}
-		if hasProduct {
-			if pk, err = read(prodK); err != nil {
-				return err
-			}
-			if pv, err = read(prodV); err != nil {
-				return err
-			}
-		}
-		for i, v := range pr {
-			arn := str(v[0], principal)
-			if arn == "" {
-				continue
-			}
-			l := Line{Principal: arn, Cost: num(co[i][0], cost), Start: startConv(st[i][0])}
+		for k := range lines {
+			l := &lines[k]
 			if hasTags {
-				l.Owner = lookup(tk[i], tv[i], tagK, tagV, ownerTag)
+				l.Owner = owner[0][k]
 			}
 			if hasRegion {
-				l.Region = str(rc[i][0], region)
+				l.Region = rc[k]
 			}
 			if hasProduct {
-				l.Model = lookup(pk[i], pv[i], prodK, prodV, "product_name")
+				l.Model = prod[0][k]
 				if l.Region == "" {
-					l.Region = lookup(pk[i], pv[i], prodK, prodV, "region")
+					l.Region = prod[1][k]
 				}
 			}
 			if l.Model == "" && hasUsageType {
-				l.Model = str(ut[i][0], usageType)
+				l.Model = ut[k]
 			}
-			if hasCode && strings.Contains(strings.ToLower(str(pc[i][0], code)), "agentcore") {
+			if hasCode && strings.Contains(strings.ToLower(pc[k]), "agentcore") {
 				l.Model = WebSearchLabel
 			}
 			if l.Model == "" && hasCode {
-				l.Model = str(pc[i][0], code)
+				l.Model = pc[k]
 			}
-			fn(l)
+			fn(*l)
 		}
 	}
-	return nil
+	return scanned, nil
 }
 
-// mapLeaves finds the key and value leaves of a MAP column.
 func mapLeaves(s *parquet.Schema, name string) (k, v parquet.LeafColumn, ok bool) {
 	var kp, vp []string
 	for _, path := range s.Columns() {
@@ -351,53 +346,153 @@ func mapLeaves(s *parquet.Schema, name string) (k, v parquet.LeafColumn, ok bool
 	return k, v, ok1 && ok2
 }
 
-// readColumn returns the values of one column chunk grouped by row (a repetition level of 0 starts
-// a row). Null values are kept, so map keys and values stay aligned.
-func readColumn(cc parquet.ColumnChunk) ([][]parquet.Value, error) {
+// callers returns the rows of a column chunk (indexes in the row group, ascending) that have a
+// caller, and their callers, reading it a page at a time.
+// callers returns the rows of a row group (ascending indexes) that have a caller, and their ARNs.
+func callers(cc parquet.ColumnChunk, leaf parquet.LeafColumn, in interner) (rows []int, arns []string, err error) {
+	row := -1
+	err = eachValue(cc, func(v parquet.Value) bool {
+		if v.RepetitionLevel() == 0 {
+			row++
+			if s := in.str(v, leaf); s != "" {
+				rows, arns = append(rows, row), append(arns, s)
+			}
+		}
+		return true
+	})
+	return rows, arns, err
+}
+
+// rowValues calls fn(k, j, v) for the j-th value of row rows[k] (rows: ascending indexes in the
+// row group), nulls included so map keys and values stay aligned. v is valid only during the call.
+// It stops reading after the last row.
+func rowValues(cc parquet.ColumnChunk, rows []int, fn func(k, j int, v parquet.Value)) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	row, k, j := -1, 0, 0
+	return eachValue(cc, func(v parquet.Value) bool {
+		if v.RepetitionLevel() == 0 {
+			row, j = row+1, 0
+			for k < len(rows) && rows[k] < row {
+				k++
+			}
+			if k == len(rows) {
+				return false
+			}
+		} else {
+			j++
+		}
+		if rows[k] == row {
+			fn(k, j, v)
+		}
+		return true
+	})
+}
+
+// firstValues calls fn with each row's first value; a row without one gets none.
+func firstValues(cc parquet.ColumnChunk, rows []int, fn func(k int, v parquet.Value)) error {
+	return rowValues(cc, rows, func(k, j int, v parquet.Value) {
+		if j == 0 {
+			fn(k, v)
+		}
+	})
+}
+
+// mapValues looks up keys in a map column for rows: out[w][k] is row rows[k]'s value of want[w]
+// ("" without one). It reads the keys, noting where each wanted key is, then takes only those
+// values, so nothing else of the map is kept.
+func mapValues(kc, vc parquet.ColumnChunk, kl, vl parquet.LeafColumn, rows []int, in interner, want ...string) ([][]string, error) {
+	at := make([][]int32, len(want))
+	out := make([][]string, len(want))
+	for w := range want {
+		at[w] = make([]int32, len(rows))
+		for k := range at[w] {
+			at[w][k] = -1
+		}
+		out[w] = make([]string, len(rows))
+	}
+	err := rowValues(kc, rows, func(k, j int, v parquet.Value) {
+		if !defined(v, kl) {
+			return
+		}
+		for w, key := range want {
+			if at[w][k] < 0 && string(v.ByteArray()) == key {
+				at[w][k] = int32(j)
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = rowValues(vc, rows, func(k, j int, v parquet.Value) {
+		for w := range want {
+			if at[w][k] == int32(j) {
+				out[w][k] = in.str(v, vl)
+			}
+		}
+	})
+	return out, err
+}
+
+// interner keeps one copy of each string: an export repeats the same ARNs, models and regions.
+type interner map[string]string
+
+func (in interner) str(v parquet.Value, leaf parquet.LeafColumn) string {
+	if !defined(v, leaf) {
+		return ""
+	}
+	b := v.ByteArray()
+	if s, ok := in[string(b)]; ok {
+		return s
+	}
+	s := string(b)
+	in[s] = s
+	return s
+}
+
+// eachValue calls fn for every value of a column chunk, in order, one page in memory at a time,
+// until fn returns false. The values are valid only during the call (Clone to keep one).
+func eachValue(cc parquet.ColumnChunk, fn func(parquet.Value) bool) error {
 	pages := cc.Pages()
 	defer func() { _ = pages.Close() }()
-	var rows [][]parquet.Value
 	buf := make([]parquet.Value, 1024)
 	for {
 		page, err := pages.ReadPage()
 		if errors.Is(err, io.EOF) {
-			return rows, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		vr := page.Values()
-		for {
-			n, err := vr.ReadValues(buf)
-			for _, v := range buf[:n] {
-				v = v.Clone()
-				if v.RepetitionLevel() == 0 || len(rows) == 0 {
-					rows = append(rows, []parquet.Value{v})
-				} else {
-					rows[len(rows)-1] = append(rows[len(rows)-1], v)
-				}
-			}
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				parquet.Release(page)
-				return nil, err
-			}
-		}
+		more, err := eachPageValue(page, buf, fn)
 		parquet.Release(page)
+		if err != nil || !more {
+			return err
+		}
+	}
+}
+
+func eachPageValue(page parquet.Page, buf []parquet.Value, fn func(parquet.Value) bool) (bool, error) {
+	vr := page.Values()
+	for {
+		n, err := vr.ReadValues(buf)
+		for _, v := range buf[:n] {
+			if !fn(v) {
+				return false, nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
 	}
 }
 
 func defined(v parquet.Value, leaf parquet.LeafColumn) bool {
 	return !v.IsNull() && v.DefinitionLevel() == leaf.MaxDefinitionLevel
-}
-
-func str(v parquet.Value, leaf parquet.LeafColumn) string {
-	if !defined(v, leaf) {
-		return ""
-	}
-	return string(v.ByteArray())
 }
 
 func num(v parquet.Value, leaf parquet.LeafColumn) float64 {
@@ -418,15 +513,6 @@ func num(v parquet.Value, leaf parquet.LeafColumn) float64 {
 		return float64(v.Int32())
 	}
 	return 0
-}
-
-func lookup(keys, vals []parquet.Value, kl, vl parquet.LeafColumn, want string) string {
-	for j, k := range keys {
-		if j < len(vals) && str(k, kl) == want {
-			return str(vals[j], vl)
-		}
-	}
-	return ""
 }
 
 // timeConverter reads timestamps stored as INT64 (with any unit), INT96 or strings.

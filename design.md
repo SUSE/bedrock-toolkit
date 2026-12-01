@@ -956,7 +956,23 @@ who spent at least $0.01 that day, tracked and untracked spend, and a text bar. 
 line's day on are marked partial.
 
 The CLI lists `s3://<bucket>/<prefix>/<export>/data/BILLING_PERIOD=YYYY-MM/*.parquet`, streams each
-file, reads only four columns, and adds up the cost per caller. No query engine is needed.
+file, reads only the columns below, and adds up the cost per caller. No query engine is needed.
+The export holds every service's lines, so in most accounts only a few rows have a caller. Per row
+group it reads the caller column first, then the other columns a page at a time (parquet-go holds
+one page and the column's dictionary, never a whole column), keeping only the values of the rows
+with a caller and, of the `tags` and `product` maps, only the entries it looks up; repeated ARNs,
+models and regions are kept once. Memory follows the model calls, not the file:
+
+| Export file (one row group) | Peak RSS |
+| --- | --- |
+| A real one: 901,416 rows, 996 calls | 21 MB (1.37 GB up to 1.6.0) |
+| 9,000,000 rows, 1,000 calls | 33 MB |
+| 900,000 rows, 100,000 calls | 85 MB |
+| 9,000,000 rows, 100,000 calls | 93 MB |
+
+Up to 1.6.0, the reader kept every value of the group, and the daily-run Lambda ran out of its
+1 GB on the first file above. Each daily run logs, per month, the rows scanned and the lines kept,
+then the run's peak memory, so a trend towards the limit shows in CloudWatch before a run fails.
 
 | Column | Use |
 | --- | --- |

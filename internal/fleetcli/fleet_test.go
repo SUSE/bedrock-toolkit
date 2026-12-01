@@ -482,7 +482,7 @@ func TestWriteFleetShow(t *testing.T) {
 	if err := writeFleetShow(&App{Base: &cliapp.Base{Out: &out}}, fleet.Detail(r, &cur, nil, "2026-05", "", now), "dev", now); err != nil {
 		t.Fatal(err)
 	}
-	if w := "May 2026: $11.00 tracked; later spend is missing: the daily run hasn't reported since May 10; check the bedrock-admin Lambda in that account (bedrock-admin doctor)"; !strings.Contains(out.String(), w) || strings.Contains(out.String(), "forecast $") {
+	if w := "May 2026: $11.00 tracked; later spend is missing: the daily run hasn't reported since May 10; check the errors of its daily-run Lambda in that account (CloudWatch log group /aws/lambda/bedrock-monthly-unpause-a)"; !strings.Contains(out.String(), w) || strings.Contains(out.String(), "forecast $") {
 		t.Errorf("a stopped daily run: no %q, or a forecast:\n%s", w, out.String())
 	}
 }
@@ -516,7 +516,7 @@ func TestWriteFleetStoppedDailyRun(t *testing.T) {
 	}
 	s := out.String()
 	for _, want := range []string{"daily run stopped",
-		"daily run stopped: 222222222222/cpqa: the daily run hasn't reported since Nov 4 (its last report, on Nov 30, came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)"} {
+		"daily run stopped: 222222222222/cpqa: the daily run hasn't reported since Nov 4 (its last report, on Nov 30, came from bedrock-admin apply 1.2.0); check the errors of its daily-run Lambda in that account (CloudWatch log group /aws/lambda/bedrock-monthly-unpause-cpqa)"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("lacks %q:\n%s", want, s)
 		}

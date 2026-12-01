@@ -208,7 +208,7 @@ A Quiet Setup Isn't Flagged; A Stopped Daily Run Is
     Should Be Equal As Integers    ${rc}    0    ${out}
     Should Match Regexp    ${out}    research +.* daily run stopped
     Should Contain    ${out}    daily run stopped: 111122223333/research: the daily run hasn't reported since
-    Should Contain    ${out}    came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)
+    Should Contain    ${out}    came from bedrock-admin apply 1.2.0); check the errors of its daily-run Lambda in that account (CloudWatch log group /aws/lambda/bedrock-monthly-unpause-research)
     [Teardown]    Run Keywords    Set Daily Run Of    research    1    AND    No Browser Errors
 
 Data Gaps Are One Collapsed Notice And The Unbilled Month A Hint

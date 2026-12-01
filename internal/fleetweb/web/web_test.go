@@ -1029,7 +1029,7 @@ func TestUsageNotices(t *testing.T) {
 		`<a href="/setups?reporting=stopped">Stopped setups</a>`,
 		"111122223333/c1: bedrock-admin 1.1.0 doesn&#39;t send daily usage; upgrade to 1.2.0 or later and apply",
 		"444455556666/b1: the daily run hasn&#39;t reported since May 17",
-		"check the bedrock-admin Lambda in that account (bedrock-admin doctor)",
+		"check the errors of its daily-run Lambda in that account (CloudWatch log group /aws/lambda/bedrock-monthly-unpause-b1)",
 		"1 setup doesn&#39;t split its usage by model, so its spend is under (unknown).",
 		"2 setups sent usage; AWS billing data up to May 20 10:00 UTC.",
 	} {

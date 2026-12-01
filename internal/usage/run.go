@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -56,7 +59,9 @@ func (d DailyRun) Run(ctx context.Context, log func(string, ...any)) error {
 			}
 			written++
 		}
-		log("%s: %d export files, %d lines, %d usage files", month, export.Files, len(lines), written)
+		// Rows scanned and lines kept: memory follows the lines, so a growing count shows in the
+		// log before the Lambda's memory runs out.
+		log("%s: %d export files, %d rows scanned, %d lines kept, %d usage files", month, export.Files, export.Rows, len(lines), written)
 		if d.Lines != nil {
 			d.Lines(month, lines)
 		}
@@ -74,4 +79,24 @@ func (d DailyRun) Run(ctx context.Context, log func(string, ...any)) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// PeakRSS is the most memory the process has held (VmHWM in /proc/self/status), in bytes; 0 where
+// there is no /proc, as outside Linux.
+func PeakRSS() int64 {
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return 0
+	}
+	return vmHWM(string(b))
+}
+
+func vmHWM(status string) int64 {
+	for line := range strings.Lines(status) {
+		if rest, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+			kb, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 10, 64)
+			return kb << 10
+		}
+	}
+	return 0
 }

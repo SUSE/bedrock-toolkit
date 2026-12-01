@@ -1395,6 +1395,39 @@ No email is sent for a pause or unpause by hand, an unpause by `apply`, or a mon
 - `--json` works on every command, for scripts. Exit codes: 0 ok, 1 error, 2 ran fine but found a
   problem.
 
+### A daily run that fails
+
+The Lambda `bedrock-monthly-unpause-<id>` runs the daily usage at 07:00 UTC and the monthly re-arm
+at 06:00 UTC on the 1st. `bedrock-admin doctor` checks its resources, not its runs, so it can be all
+green while every run fails. When the central report says **daily run stopped**, or a user's
+`bedrock usage` stays at an old day, read the errors in the CloudWatch log group
+`/aws/lambda/bedrock-monthly-unpause-<id>` (in the setup's region): a `REPORT` line with
+`Status: error`, `Runtime.OutOfMemory` or `Status: timeout` is a failed run. AWS retries a failed
+run twice, so one failed attempt followed by a good one is fine. A good run logs, per month,
+`<n> rows scanned, <n> lines kept`, then `peak memory <n> MB of 1024 MB`.
+
+Up to 1.6.0, the daily run read every row of the cost export into memory, and an account with a
+lot of non-Bedrock spend could make it run out of its 1 GB (`Runtime.OutOfMemory`, then timeouts),
+from the day its export's first big file landed. To recover after upgrading:
+
+1. `bedrock-admin apply` with the new release: it updates the Lambda's code.
+2. Run the daily run once rather than wait for 07:00 UTC:
+
+   ```sh
+   aws lambda invoke --function-name bedrock-monthly-unpause-<id> --region <region> \
+     --cli-binary-format raw-in-base64-out --payload '{"action":"daily"}' /dev/stdout
+   ```
+
+   It rewrites this month's usage files (and on the 1st or 2nd, last month's too) and, with
+   central reporting on, the setup's report; running it again only rewrites them, so it's safe to
+   repeat. Spend from the missed days is back too: it comes from the export, not from the runs.
+
+The monthly re-arm on the 1st doesn't read the export, so it wasn't affected. If its log shows it
+failed on every try, run it the same way with `--payload '{}'`, but only on the 1st (UTC): it saves
+last month's snapshot from the budgets as they are now and re-arms every paused budget (keeping
+pauses by hand). Repeated on the 1st, it changes nothing more; later in the month it would unpause
+people paused this month and overwrite last month's snapshot.
+
 ## Run the tests
 
 The end-to-end tests run the real binaries against a real AWS account, by hand, in a container. See

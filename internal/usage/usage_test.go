@@ -248,9 +248,13 @@ func TestReadExportWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := ReadExport(context.Background(), src, "2026-10", func(Line) {})
+	lines := 0
+	e, err := ReadExport(context.Background(), src, "2026-10", func(Line) { lines++ })
 	if err != nil || e.Files != 1 || !e.Written.Equal(at) {
 		t.Fatalf("%+v %v", e, err)
+	}
+	if e.Rows <= int64(lines) || lines == 0 { // the fixture has rows without a caller too
+		t.Fatalf("scanned %d rows for %d lines", e.Rows, lines)
 	}
 }
 

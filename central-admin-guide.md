@@ -205,8 +205,11 @@ the team to run `bedrock-admin doctor` and `apply`.
 `daily run stopped` as the `STATUS` means the setup's daily usage file hasn't been rewritten for
 over 2 days, while its report is newer. A manual `bedrock-admin apply` refreshes the report, not the
 usage, so a setup can look active while its Lambda has stopped. The note below the table says since
-when, and which report came from `apply`. Ask the team to check the bedrock-admin Lambda in that
-account with `bedrock-admin doctor`. `export stopped` means the Lambda runs, but the AWS cost export
+when, and which report came from `apply`. Ask the team to check the errors of the setup's daily-run
+Lambda in that account, in the CloudWatch log group the note names
+(`/aws/lambda/bedrock-monthly-unpause-<id>`): `bedrock-admin doctor` checks the Lambda's resources,
+not its runs, so it can be all green while every run fails. See
+[A daily run that fails](admin-guide.md#a-daily-run-that-fails) for the fix. `export stopped` means the Lambda runs, but the AWS cost export
 it reads hasn't been written for over 2 days: check the export in that account, also with
 `bedrock-admin doctor`. Either way the setup's spend after that date is missing, and `--json` lists
 it under `stopped`. A setup with little use isn't flagged: its last charge (`as_of`) can be weeks

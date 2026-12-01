@@ -2,6 +2,9 @@ package usage
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,11 +54,18 @@ func TestDailyRun(t *testing.T) {
 			return nil
 		},
 		Now: time.Date(2026, 10, 2, 7, 0, 0, 0, time.UTC)}
-	if err := run.Run(context.Background(), t.Logf); err != nil {
+	var logged []string
+	if err := run.Run(context.Background(), func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(files) != 8 || len(fleets) != 2 {
 		t.Fatalf("%d files, %d fleet usages", len(files), len(fleets))
+	}
+	// The rows read and kept are logged, to see a run's memory grow in CloudWatch.
+	if !slices.ContainsFunc(logged, func(l string) bool {
+		return strings.HasPrefix(l, "2026-10: 1 export files, ") && strings.Contains(l, " rows scanned, ") && strings.Contains(l, " lines kept, ")
+	}) {
+		t.Errorf("%q", logged)
 	}
 	a := files["bedrock-admin/usage/usage/bedrock-user-usage-a/2026-10.json"]
 	if a.TotalUSD == 0 || len(a.Days) == 0 || a.Month != "2026-10" {
@@ -84,5 +94,15 @@ func TestDailyRun(t *testing.T) {
 	ps := fleets["2026-10"].People
 	if len(ps) != 4 || ps[0].Role != "bedrock-user-usage-a" || ps[0].TrackedUSD != a.TotalUSD || len(ps[0].Days) != len(a.Days) || len(ps[0].Models) != len(a.Models) {
 		t.Errorf("people: %+v", ps)
+	}
+}
+
+func TestVmHWM(t *testing.T) {
+	status := "Name:\tbootstrap\nVmPeak:\t 1300000 kB\nVmHWM:\t   23552 kB\nVmRSS:\t   20000 kB\n"
+	if got := vmHWM(status); got != 23552<<10 {
+		t.Fatal(got)
+	}
+	if got := vmHWM("Name:\tx\n"); got != 0 {
+		t.Fatal(got)
 	}
 }

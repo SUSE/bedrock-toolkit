@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
+	"github.com/SUSE/bedrock-toolkit/internal/policy"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
 
@@ -354,7 +355,8 @@ func StoppedUsage(reports []Report, us, own map[string]*usage.FleetUsage, month 
 }
 
 // StoppedWhy says what stopped for r (cause and since as in Stopped) and what to do, as "the daily
-// run hasn't reported since Nov 4; check …". A later report from apply doesn't mean the daily run
+// run hasn't reported since Nov 4; check …", naming the Lambda's log group: doctor can't see a
+// run that fails (it checks the resources, which are fine). A later report from apply doesn't mean the daily run
 // works: apply writes the report, not the usage.
 func StoppedWhy(r Report, cause, since string) string {
 	t, err := time.Parse(time.RFC3339, since)
@@ -369,7 +371,7 @@ func StoppedWhy(r Report, cause, since string) string {
 	if r.Source == SourceApply && r.ReportedAt.Sub(t) > 24*time.Hour { // an apply later that day says nothing
 		s += fmt.Sprintf(" (its last report, on %s, came from bedrock-admin apply %s)", r.ReportedAt.UTC().Format("Jan 2"), r.Version)
 	}
-	return s + "; check the bedrock-admin Lambda in that account (bedrock-admin doctor)"
+	return s + "; check the errors of its daily-run Lambda in that account (CloudWatch log group /aws/lambda/" + policy.LambdaName(r.ID) + ")"
 }
 
 // MonthUsage is one month across setups.

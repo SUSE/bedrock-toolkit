@@ -200,7 +200,7 @@ func TestStoppedUsageByDailyRun(t *testing.T) {
 		got[1].ID != "exp" || got[1].Cause != StoppedExport || got[1].Since != "2026-05-15T08:00:00Z" {
 		t.Fatalf("want the stopped run and the stopped export, not the quiet setup: %+v", got)
 	}
-	if w := StoppedWhy(rs[2], got[0].Cause, got[0].Since); w != "the daily run hasn't reported since May 4 (its last report, on May 19, came from bedrock-admin apply 1.2.0); check the bedrock-admin Lambda in that account (bedrock-admin doctor)" {
+	if w := StoppedWhy(rs[2], got[0].Cause, got[0].Since); w != "the daily run hasn't reported since May 4 (its last report, on May 19, came from bedrock-admin apply 1.2.0); check the errors of its daily-run Lambda in that account (CloudWatch log group /aws/lambda/bedrock-monthly-unpause-run)" {
 		t.Errorf("run: %q", w)
 	}
 	same := rs[2]
