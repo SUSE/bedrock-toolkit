@@ -7,8 +7,8 @@
 {{if $n.Personal}}<p>It looks like a personal Bedrock role, but its setup doesn't report to this fleet yet. Ask your setup admin to turn on central reporting.</p>
 {{else}}<p>Send the ARN above to a fleet admin, who can grant one of:</p>
 <ul>
-<li>every setup in account {{$n.Account}}, or one of them: <code>bedrock-fleet account set {{$n.Account}}[/&lt;id&gt;] --role {{$n.ARN}}</code></li>
-<li>a fleet group: <code>bedrock-fleet group add &lt;name&gt; --reader {{$n.ARN}}</code></li>
+<li>every setup in account {{$n.Account}}, or one of them: <code>bedrock-fleet account set {{$n.Account}}[/&lt;id&gt;] <span class="nowrap">--role</span> {{$n.ARN}}</code></li>
+<li>a fleet group: <code>bedrock-fleet group add &lt;name&gt; <span class="nowrap">--reader</span> {{$n.ARN}}</code></li>
 <li>the whole fleet: add it to the app's global admin roles</li>
 </ul>
 <p>Bedrock users sign in with their personal role instead: <code>bedrock web login {{.Origin}}</code>.</p>{{end}}

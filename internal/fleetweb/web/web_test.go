@@ -814,7 +814,8 @@ func TestNoAccess(t *testing.T) {
 	a.data.snap.Groups = nil
 	for _, path := range []string{"/", "/me", "/setups"} {
 		code, body, _ := a.get(t, path, c)
-		if code != http.StatusForbidden || !strings.Contains(body, role("idp-team-a")) || !strings.Contains(body, "bedrock-fleet account set 444455556666") {
+		if code != http.StatusForbidden || !strings.Contains(body, role("idp-team-a")) || !strings.Contains(body, "bedrock-fleet account set 444455556666") ||
+			!strings.Contains(body, `<span class="nowrap">--role</span>`) {
 			t.Errorf("%s: %d\n%s", path, code, body)
 		}
 	}

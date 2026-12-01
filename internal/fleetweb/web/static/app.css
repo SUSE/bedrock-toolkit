@@ -29,6 +29,7 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin:0 4px 4px 0;display:inline-block;word-break:break-all}
 .skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;z-index:9;background:var(--panel);padding:8px 12px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.nowrap{white-space:nowrap}
 
 /* Shell */
 .app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
