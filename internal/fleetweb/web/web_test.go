@@ -243,7 +243,7 @@ func TestGlobalAdminSeesEverything(t *testing.T) {
 	if !strings.Contains(h.Get("Content-Security-Policy"), "frame-ancestors 'none'") || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("headers: %v", h)
 	}
-	if code, body, _ := a.get(t, "/audit", c); code != 200 || !strings.Contains(body, "achen@example.com") {
+	if code, body, _ := a.get(t, "/audit", c); code != 200 || !strings.Contains(body, "achen@example.com") || !strings.Contains(body, ">AWS identity</th>") || strings.Contains(body, ">Subject</th>") {
 		t.Errorf("audit: %d %s", code, body)
 	}
 }
