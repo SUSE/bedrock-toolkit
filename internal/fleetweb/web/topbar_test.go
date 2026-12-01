@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -69,9 +70,9 @@ func TestTopBarAttentionAndScope(t *testing.T) {
 			`href="/setups?reporting=stale">`, "1 setup with no report for over 24 h",
 			`href="/users?status=paused">`, "1 user paused",
 			`href="/users?dir=desc&amp;sort=limit-used&amp;status=near">`, "2 users near the limit",
-			`>Global<`}, nil},
+			`>Global admin<`}, nil},
 		{[]string{"idp-team-a"}, []string{`<span class="badge" aria-hidden="true">2</span>`, "1 user paused", "1 user near the limit", ">Group: team-a<"},
-			[]string{"reporting=stale", ">Global<"}},
+			[]string{"reporting=stale", ">Global admin<"}},
 		{[]string{"idp-team-a", "idp-team-b"}, []string{">Group: team-a &#43;1<", `title="Group admin: team-a, team-b"`}, nil},
 	} {
 		_, page, _ := a.get(t, "/", signIn(t, c.groups...))
@@ -132,5 +133,59 @@ func TestTopBarCountsStoppedSetups(t *testing.T) {
 	_, page, _ = a.get(t, "/setups?reporting=stopped", signIn(t, "idp-team-b"))
 	if !strings.Contains(page, "No stopped setups") {
 		t.Errorf("team-b stopped:\n%s", mainTable(page))
+	}
+}
+
+var (
+	crumbsRE = regexp.MustCompile(`(?s)<div class="crumbs">(.*?)</div>`)
+	h1RE     = regexp.MustCompile(`(?s)<h1>(.*?)</h1>`)
+	chipRE   = regexp.MustCompile(`<span class="scope"[^>]*><span aria-hidden="true">([^<]*)</span>`)
+	tagRE    = regexp.MustCompile(`<[^>]*>`)
+)
+
+// TestTopBarNamesPlaceAndScope: the crumbs say where a page is, never its title (the H1) again, and
+// the pill is the scope chip, the same on every page of a role, never the page's name.
+func TestTopBarNamesPlaceAndScope(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	snap.Reports[1].People[0].Role = "bedrock-user-b1-bsmith"
+	a.data.snap = snap
+	text := func(s string) string { return strings.Join(strings.Fields(tagRE.ReplaceAllString(s, " ")), " ") }
+	for _, c := range []struct {
+		name   string
+		cookie *http.Cookie
+		chip   string
+		pages  map[string]string // path: its crumbs
+	}{
+		{"global admin", signIn(t, "idp-admins"), "Global admin", map[string]string{
+			"/": "Fleet", "/setups": "Fleet", "/products": "Fleet", "/access": "Fleet / Admin", "/audit": "Fleet / Admin",
+			"/setups/444455556666/b1": "Fleet / Setups / b1", "/profile": ""}},
+		{"group admin", signIn(t, "idp-team-a"), "Group: team-a", map[string]string{"/": "Fleet", "/users": "Fleet", "/profile": ""}},
+		{"Bedrock user", signIn(t, "bedrock-user-b1-bsmith"), "Bedrock user · b1", map[string]string{"/me": "", "/profile": ""}},
+	} {
+		for path, crumbs := range c.pages {
+			code, body, _ := a.get(t, path, c.cookie)
+			if code != http.StatusOK {
+				t.Errorf("%s %s: %d", c.name, path, code)
+				continue
+			}
+			got, h1 := text(crumbsRE.FindStringSubmatch(body)[1]), text(h1RE.FindStringSubmatch(body)[1])
+			if got != crumbs || got == h1 {
+				t.Errorf("%s %s: crumbs %q (H1 %q), want %q", c.name, path, got, h1, crumbs)
+			}
+			if m := chipRE.FindStringSubmatch(body); m == nil || m[1] != c.chip {
+				t.Errorf("%s %s: scope chip %v, want %q", c.name, path, m, c.chip)
+			}
+		}
+	}
+	// A Bedrock user's sidebar: My usage and Your profile, nothing of the fleet.
+	_, body, _ := a.get(t, "/me", signIn(t, "bedrock-user-b1-bsmith"))
+	nav := regexp.MustCompile(`(?s)<nav aria-label="Main">(.*?)</nav>`).FindStringSubmatch(body)[1]
+	if links := regexp.MustCompile(`href="(/[a-z]*)`).FindAllStringSubmatch(nav, -1); len(links) != 2 || links[0][1] != "/me" || links[1][1] != "/profile" {
+		t.Errorf("Bedrock user's sidebar: %v", links)
+	}
+	_, shown, _ := strings.Cut(body, "</head>")
+	if n := strings.Count(text(shown), "My usage"); n != 2 {
+		t.Errorf("My usage is named %d times, want twice: in the sidebar and the H1", n)
 	}
 }

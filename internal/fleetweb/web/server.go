@@ -262,7 +262,10 @@ type crumb struct {
 type page struct {
 	Title string
 	// Nav is the sidebar entry of the page.
-	Nav    string
+	Nav string
+	// Crumbs are where the page is, never the page's title again: its section on a top-level page
+	// ("Fleet", "Fleet / Admin", none on your own pages), the trail on a deeper one
+	// ("Fleet / Setups / dev").
 	Crumbs []crumb
 	View   string
 	Views  []string
@@ -271,14 +274,16 @@ type page struct {
 	// AccountAdmin are what the admin sees as an account admin: "Name (ID)" or the ID for an
 	// account, "ID/setup" for one setup.
 	AccountAdmin []string
-	User         string
-	Roles        string
-	CSRF         string
-	Global       bool
-	Result       result
-	Error        string
-	Updated      string
-	Loaded       string
+	// Self is a Bedrock user's own setup ID, for the scope chip.
+	Self    string
+	User    string
+	Roles   string
+	CSRF    string
+	Global  bool
+	Result  result
+	Error   string
+	Updated string
+	Loaded  string
 	// LoadedShort is Loaded for the sidebar's "Updated" line: the time, and the day unless today.
 	LoadedShort string
 	// Stale says why the data is not updating, if it isn't.
@@ -435,8 +440,8 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		nav = "spend"
 	}
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups),
-		Crumbs: []crumb{{"Fleet", "/"}, {viewTitles[q.By], ""}}}
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.ID, Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups),
+		Crumbs: fleetCrumbs}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)
 	}

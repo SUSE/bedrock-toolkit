@@ -420,7 +420,8 @@ limit as a red line, kept on the scale so the headroom shows) and **Monthly tren
 months from their first, at least 6, the current one marked "so far"). A chart needs two days of
 spend; until then, as on the 1st, it shows its table. Their role must be their personal
 `bedrock-user-<id>-<name>` role, in an account whose setup `<id>` reports to the fleet. They see
-nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV answer 403.
+nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV answer 403. Their
+sidebar has **My usage** and **Your profile**, and the account area at its foot as for admins.
 
 My usage has the admin pages' **Month** picker, from their first month with usage to the current
 one, with the same `?month=` carry-over, **Back to current month**, invalid-month note and, on the
@@ -545,7 +546,10 @@ closes the menu. The button next to the logo collapses the sidebar to icons; the
 in this browser. The rail keeps the freshness icon (amber when stale) and your initials, which
 open the same menu.
 
-The top bar shows where you are on the left and three things on the right:
+The top bar shows where you are on the left and three things on the right. Where you are is the
+page's section, as its title names the page: **Fleet** on the report pages, **Fleet / Admin** on
+Access and Sign-ins, nothing on your own pages (My usage, Your profile), and the trail on a deeper
+page (**Fleet / Setups / dev**).
 
 - **Search** (or ⌘K on a Mac, Ctrl+K elsewhere) finds setups (by ID), accounts (by name or ID),
   users (by email) and models in your scope. Arrow keys move through the results, Enter opens one
@@ -559,9 +563,11 @@ The top bar shows where you are on the left and three things on the right:
   users near their limit, in your scope. Each line opens the page that lists them, as the
   dashboard's cards do; the stopped setups are `/setups?reporting=stopped`, also the **Daily
   usage stopped** choice of the Setups page's Reporting filter.
-- Your **scope**: **Global**, **Group:** and your group, or **Account admin:** and your account or
-  setup, such as `Account admin: platform (111122223333)` or `Account admin: 111122223333/dev`
-  (with **+N** for more; hover it for the full list).
+- Your **scope**, what you see, the same on every page: **Global admin**, **Group:** and your
+  group, **Account:** and your account, or **Setup:** and your setup, such as
+  `Account: platform (111122223333)` or `Setup: 111122223333/dev` (with **+N** for more; hover it
+  for the full list), or for a Bedrock user **Bedrock user ·** and their setup, such as
+  `Bedrock user · dev`.
 
 Below 960 px wide, the search shrinks to an icon.
 

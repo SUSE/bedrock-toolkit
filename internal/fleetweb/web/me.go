@@ -63,7 +63,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	pg := s.page(p, snap.For(access), query{By: "setup"}, now)
 	pg.Title, pg.Nav = "My usage", "me"
-	pg.Crumbs = []crumb{{"My usage", ""}}
+	pg.Crumbs = nil
 	if !access.Admin() {
 		// The no-admin sidebar has nothing about the fleet.
 		pg.Setups, pg.Attention, pg.Problems = 0, nil, nil

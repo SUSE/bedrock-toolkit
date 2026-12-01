@@ -564,8 +564,10 @@ Top Bar Search Opens What It Finds In Scope
     Press Key    Escape
     ${open}=    Run JavaScript    document.getElementById("find").open
     Should Not Be True    ${open}
-    ${chip}=    Get Text    .scope
-    Should Contain    ${chip}    Global
+    ${chip}=    Get Text    .scope >> span[aria-hidden=true]
+    Should Be Equal    ${chip}    Global admin
+    ${crumbs}=    Get Text    .crumbs
+    Should Be Equal    ${crumbs}    Fleet    a top-level page's crumbs are its section, not its title
     Sign In As    group
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
     Should Be Equal    ${chip}    Group: platform-team
@@ -735,7 +737,7 @@ An Account Admin Sees Only Their Account
     ${role}=    Get Text    .acct .role
     Should Be Equal    ${role}    Account admin: apac (777788889999)
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
-    Should Be Equal    ${chip}    Account admin: apac (777788889999)
+    Should Be Equal    ${chip}    Account: apac (777788889999)
     ${nav}=    Count Elements    aside nav a[href="/groups"], aside nav a[href="/access"], aside nav a[href="/audit"]
     Should Be Equal As Integers    ${nav}    0
     ${cards}=    Count Elements    h3:text-is("By group")
@@ -771,7 +773,7 @@ An Account Admin Of One Setup Sees Only That Setup
     ...    that setup and its users, never the account's other setups.
     Sign In As    setup
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
-    Should Be Equal    ${chip}    Account admin: 444455556666/eu
+    Should Be Equal    ${chip}    Setup: 444455556666/eu
     Go To    /setups
     @{setups}=    Table Column    Setup
     Length Should Be    ${setups}    1
@@ -904,6 +906,12 @@ My Usage Shows Only The User's Own Spend
     Should Be Equal    ${path}    /me
     ${h1}=    Get Text    h1
     Should Be Equal    ${h1}    My usage
+    ${chip}=    Get Text    .scope >> span[aria-hidden=true]
+    Should Be Equal    ${chip}    Bedrock user · dev    the pill is the scope, not the page
+    ${crumbs}=    Get Text    .crumbs
+    Should Be Empty    ${crumbs}    the H1 names the page; no crumbs repeat it
+    ${side}=    Get Texts    aside nav a
+    Length Should Be    ${side}    2    My usage and Your profile
     Page Should Contain    dev-user02@example.com
     ${nav}=    Count Elements    aside nav a[href="/setups"], aside nav a[href="/users"], aside nav a[href="/groups"], aside nav a[href="/access"]
     Should Be Equal As Integers    ${nav}    0

@@ -78,8 +78,14 @@ func (pg page) AttentionCount() int {
 	return n
 }
 
-// ScopeChip is the top bar's scope: "Global", or the first group (else account) and how many more
-// groups and accounts.
+// The crumbs of a top-level page: its section, as its H1 names the page.
+var (
+	fleetCrumbs = []crumb{{"Fleet", "/"}}
+	adminCrumbs = []crumb{{"Fleet", "/"}, {"Admin", ""}}
+)
+
+// ScopeChip is the top bar's scope, what the person sees, never the page: "Global admin", the first
+// group (else account or setup) and how many more groups and accounts, or a Bedrock user's setup.
 func (pg page) ScopeChip() string {
 	more := func(n int) string {
 		if n > 0 {
@@ -89,13 +95,17 @@ func (pg page) ScopeChip() string {
 	}
 	switch {
 	case pg.Global:
-		return "Global"
+		return "Global admin"
 	case len(pg.Groups) > 0:
 		return "Group: " + pg.Groups[0] + more(len(pg.Groups)-1+len(pg.AccountAdmin))
 	case len(pg.AccountAdmin) > 0:
-		return "Account admin: " + pg.AccountAdmin[0] + more(len(pg.AccountAdmin)-1)
+		kind := "Account: "
+		if strings.Contains(pg.AccountAdmin[0], "/") {
+			kind = "Setup: "
+		}
+		return kind + pg.AccountAdmin[0] + more(len(pg.AccountAdmin)-1)
 	case pg.HasMe:
-		return "My usage"
+		return "Bedrock user · " + pg.Self
 	}
 	return "No access"
 }

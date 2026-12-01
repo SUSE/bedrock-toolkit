@@ -65,7 +65,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		pg = page{CSRF: p.CSRF, Origin: s.Auth.Origin()}
 	}
 	pg.Title, pg.Nav = "Your profile", "profile"
-	pg.Crumbs = []crumb{{"Your profile", ""}}
+	pg.Crumbs = nil
 	pg.Profile = pp
 	s.render(w, r, http.StatusOK, "profile.html", pg)
 }

@@ -339,7 +339,7 @@ func TestAccountAdminSeesOnlyTheirAccount(t *testing.T) {
 		t.Errorf("own users missing:\n%s", body)
 	}
 	_, body, _ := a.get(t, "/setups", c)
-	for _, want := range []string{`<span class="role">Account admin: 444455556666</span>`, `<span aria-hidden="true">Account admin: 444455556666</span>`} {
+	for _, want := range []string{`<span class="role">Account admin: 444455556666</span>`, `<span aria-hidden="true">Account: 444455556666</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %q", want)
 		}
