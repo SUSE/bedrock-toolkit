@@ -1,6 +1,8 @@
 package data
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
@@ -81,7 +83,8 @@ func (s *Snapshot) Me(a Access, now time.Time) *Me {
 		seen = true
 		m.Months = append(m.Months, MonthUSD{Month: mo, USD: p.TrackedUSD})
 		if mo == m.Month {
-			m.Tracked, m.TrackedUSD, m.Models, m.AsOf = true, p.TrackedUSD, p.Models, u.AsOf
+			m.Tracked, m.TrackedUSD, m.Models, m.AsOf = true, p.TrackedUSD, slices.Clone(p.Models), u.AsOf
+			slices.SortStableFunc(m.Models, func(a, b usage.Amount) int { return cmp.Compare(b.USD, a.USD) })
 			m.Days = personDays(mo, p, u, now)
 			m.ForecastUSD = fleet.Forecast(mo, m.Days, now)
 		}

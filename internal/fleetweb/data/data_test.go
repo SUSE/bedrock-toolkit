@@ -243,7 +243,7 @@ func TestMe(t *testing.T) {
 			{"email":"alice@example.com","role":"bedrock-user-b-alice","set_up":true,"paused":true,"spend_usd":12,"limit_usd":50},
 			{"email":"bob@example.com","role":"bedrock-user-b-bob","set_up":true,"spend_usd":99,"limit_usd":500}]}`),
 		o("111122223333/b/usage/2026-05.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-05","as_of":"2026-05-10T00:00:00Z","people":[
-			{"role":"bedrock-user-b-alice","tracked_usd":9,"days":[{"date":"2026-05-01","usd":4},{"date":"2026-05-03","usd":5}],"models":[{"key":"claude-sonnet-4-5","usd":9}]},
+			{"role":"bedrock-user-b-alice","tracked_usd":9,"days":[{"date":"2026-05-01","usd":4},{"date":"2026-05-03","usd":5}],"models":[{"key":"claude-haiku-4-5","usd":2},{"key":"claude-sonnet-4-5","usd":7}]},
 			{"role":"bedrock-user-b-bob","tracked_usd":90,"days":[{"date":"2026-05-01","usd":90}],"models":[{"key":"claude-opus-4-1","usd":90}]}]}`),
 		o("111122223333/b/usage/2026-03.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-03","people":[{"role":"bedrock-user-b-alice","tracked_usd":3}]}`),
 	}, 1, t0)
@@ -253,7 +253,7 @@ func TestMe(t *testing.T) {
 	if m == nil || !m.Found || m.Status != "paused" || m.SpendUSD != 12 || m.LimitUSD != 50 || m.Region != "us-west-2" {
 		t.Fatalf("me = %+v", m)
 	}
-	if !m.Tracked || m.TrackedUSD != 9 || len(m.Models) != 1 || m.Models[0].Key != "claude-sonnet-4-5" || len(m.Days) != 11 || m.ForecastUSD == nil {
+	if !m.Tracked || m.TrackedUSD != 9 || len(m.Models) != 2 || m.Models[0].Key != "claude-sonnet-4-5" || len(m.Days) != 11 || m.ForecastUSD == nil {
 		t.Errorf("tracked = %+v", m)
 	}
 	want := []MonthUSD{{"2025-12", 0}, {"2026-01", 0}, {"2026-02", 0}, {"2026-03", 3}, {"2026-04", 0}, {"2026-05", 9}}
