@@ -15,9 +15,9 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      The app's https URL. Leave it empty with DomainName (it becomes https://DomainName). Without
-      either, deploy once, then update the stack with the Endpoint output and register
-      BaseUrl/callback with your IdP.
+      The app's https URL, the one people pass to web login (sign-in requests are signed for it).
+      Leave it empty with DomainName (it becomes https://DomainName). Without either, deploy once,
+      then update the stack with the Endpoint output.
   DomainName:
     Type: String
     Default: ""
@@ -34,26 +34,25 @@ Parameters:
     Description: >-
       Optional Route 53 hosted zone of DomainName, for an alias record to the load balancer.
       Without it, point DomainName at the DnsTarget output yourself.
-  OidcIssuer:
+  GlobalRoles:
     Type: String
-    Description: The OIDC issuer URL, for example https://login.example.com/realms/acme
-  OidcClientId:
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$"
+    Description: >-
+      Comma-separated IAM role ARNs of the global admins, who see every setup; * is allowed in the
+      role name only, for example arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*
+  SessionTTL:
     Type: String
-  OidcClientSecretArn:
-    Type: String
-    Default: ""
-    Description: A Secrets Manager secret holding the OIDC client's secret as plain text (empty for a public client)
-  GlobalIdPGroups:
-    Type: String
-    Description: Comma-separated IdP groups whose members are global admins
-  OidcGroupsClaim:
-    Type: String
-    Default: groups
-  OidcIdPLogout:
+    Default: 8h
+    AllowedPattern: "^[0-9]+(m|h)$"
+    Description: How long a sign-in lasts, such as 8h; access is checked again on every request
+  StsVpcEndpoint:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Sign out ends the IdP session too (register https://<app>/signed-out as a post-logout redirect URI at the IdP)
+    Description: >-
+      Create an STS interface endpoint (private DNS) in ServiceSubnetIds (at most one subnet per
+      zone), so sign-in checks for this region's STS stay in the VPC. Leave false if the VPC has one
+      already. Sign-ins signed for another region's STS or the global one still need internet access.
   AccountNames:
     Type: String
     Default: ""
@@ -104,7 +103,7 @@ Rules:
 
 Conditions:
   HasBaseUrl: !Not [!Equals [!Ref BaseUrl, ""]]
-  HasClientSecret: !Not [!Equals [!Ref OidcClientSecretArn, ""]]
+  CreateStsEndpoint: !Equals [!Ref StsVpcEndpoint, "true"]
   HasDomain: !Not [!Equals [!Ref DomainName, ""]]
   HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
   UseIAM: !Equals [!Ref DatabaseAuth, iam]
@@ -170,10 +169,7 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource: !If
-                  - HasClientSecret
-                  - [!Ref DatabaseSecret, !Ref SessionSecret, !Ref OidcClientSecretArn]
-                  - [!Ref DatabaseSecret, !Ref SessionSecret]
+                Resource: [!Ref DatabaseSecret, !Ref SessionSecret]
 
   InfrastructureRole:
     Type: AWS::IAM::Role
@@ -211,6 +207,30 @@ Resources:
     Properties:
       GroupDescription: bedrock-fleet-web tasks
       VpcId: !Ref VpcId
+
+  # Sign-in checks call STS with the person's signed request: the task role needs no STS rights.
+  StsEndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: CreateStsEndpoint
+    Properties:
+      GroupDescription: bedrock-fleet-web STS endpoint, reachable from the tasks only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !Ref TaskSecurityGroup
+
+  StsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateStsEndpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.sts
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: !Ref ServiceSubnetIds
+      SecurityGroupIds: [!Ref StsEndpointSecurityGroup]
 
   DatabaseSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -413,7 +433,7 @@ Resources:
         ContainerPort: 8080
         Command: [serve]
         Environment:
-          # Until BaseUrl is set, sign-in fails at the IdP; the app and its ingest still run.
+          # Until BaseUrl is set, web login is refused (it signs for the URL); the ingest still runs.
           - Name: BEDROCK_FLEET_BASE_URL
             Value: !If [HasBaseUrl, !Ref BaseUrl, !If [HasDomain, !Sub "https://${DomainName}", "https://set-base-url.invalid"]]
           - {Name: BEDROCK_FLEET_BUCKET, Value: !Ref Bucket}
@@ -424,18 +444,14 @@ Resources:
               - postgres://${User}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
               - User: !If [UseIAM, !GetAtt DatabaseSetup.User, fleet]
           - !If [UseIAM, {Name: BEDROCK_FLEET_DATABASE_IAM_AUTH, Value: "true"}, !Ref AWS::NoValue]
-          - {Name: BEDROCK_FLEET_OIDC_ISSUER, Value: !Ref OidcIssuer}
-          - {Name: BEDROCK_FLEET_OIDC_CLIENT_ID, Value: !Ref OidcClientId}
-          - {Name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, Value: !Ref OidcGroupsClaim}
-          - {Name: BEDROCK_FLEET_OIDC_IDP_LOGOUT, Value: !Ref OidcIdPLogout}
-          - {Name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, Value: !Ref GlobalIdPGroups}
+          - {Name: BEDROCK_FLEET_GLOBAL_ROLES, Value: !Ref GlobalRoles}
+          - {Name: BEDROCK_FLEET_SESSION_TTL, Value: !Ref SessionTTL}
           - {Name: BEDROCK_FLEET_ACCOUNT_NAMES, Value: !Ref AccountNames}
           - {Name: BEDROCK_FLEET_AUDIT_RETENTION, Value: !Ref AuditRetention}
           - {Name: BEDROCK_FLEET_TRUSTED_PROXIES, Value: !Ref VpcCidr}
         Secrets:
           - !If [UseIAM, !Ref AWS::NoValue, {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}]
           - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
-          - !If [HasClientSecret, {Name: BEDROCK_FLEET_OIDC_CLIENT_SECRET, ValueFrom: !Ref OidcClientSecretArn}, !Ref AWS::NoValue]
 
   # A custom domain: its certificate on Express Mode's HTTPS listener, and its name as a host of
   # the service's listener rule (Express Mode owns the rule; a custom resource adds the host).
@@ -553,7 +569,7 @@ Resources:
 
 Outputs:
   Endpoint:
-    Description: The app's URL. Set BaseUrl to it (or to your domain) and register <BaseUrl>/callback with your IdP.
+    Description: The app's URL. Set BaseUrl to it (or use your domain); people sign in with bedrock-fleet web login <BaseUrl> or bedrock web login <BaseUrl>.
     Value: !GetAtt Service.Endpoint
   DnsTarget:
     Condition: HasDomain

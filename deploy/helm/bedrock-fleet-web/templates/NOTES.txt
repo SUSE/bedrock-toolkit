@@ -1,5 +1,7 @@
-bedrock-fleet-web serves {{ .Values.config.baseURL }}. Register {{ .Values.config.baseURL }}/callback as a
-redirect URI of the OIDC client {{ .Values.config.oidc.clientID }}.
+bedrock-fleet-web serves {{ .Values.config.baseURL }}. People sign in with their AWS credentials:
+  admins:          bedrock-fleet web login {{ .Values.config.baseURL }}
+  Bedrock users:   bedrock web login {{ .Values.config.baseURL }}
+Global admins: {{ join ", " .Values.config.globalRoles }}
 
 Ingest mode (event or pull), last sync and data age:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bedrock-fleet-web.fullname" . }} 8080:{{ .Values.service.port }}

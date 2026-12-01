@@ -11,28 +11,26 @@ image:
 
 # The app's settings, as BEDROCK_FLEET_* environment variables (see fleet-web-guide.md).
 config:
-  baseURL: ""          # required, for example https://fleet.example.com
+  # required, for example https://fleet.example.com: web login signs each sign-in request for
+  # exactly this URL, so it must be what people pass to web login.
+  baseURL: ""
   bucket: ""           # required: the report bucket
   region: ""           # required: the bucket's region
   queueURL: ""         # optional: else the queue tagged bedrock-admin:report-events is found, else pull mode
   discoverQueue: true
   pullInterval: 5m
   resyncInterval: 1h
-  oidc:
-    issuer: ""         # required
-    clientID: ""       # required
-    scopes: ""         # default: openid email profile groups
-    groupsClaim: ""    # default: groups
-    # Sign out ends the IdP session too; register <baseURL>/signed-out as a post-logout
-    # redirect URI at the IdP (see fleet-web-guide.md).
-    idpLogout: false
-  globalIdPGroups: []  # required: IdP groups whose members are global admins
-  sessionTTL: 8h
+  # required: the IAM roles of the global admins, as ARNs; * is allowed in the role name only.
+  globalRoles: []
+    # - arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*
+  sessionTTL: 8h       # how long a sign-in lasts; access is checked again on every request
+  # The regional STS endpoints sign-in requests may use (default: every public and GovCloud
+  # region); sts.amazonaws.com is always allowed.
+  stsRegions: []
   # On RDS or Aurora with IRSA or Pod Identity: sign in with IAM tokens, no password. The
   # database-url key then names the user without a password, with sslmode=require
   # (bedrock-fleet-web db setup-iam creates the user; see fleet-web-guide.md).
   databaseIAMAuth: false
-  groupRefresh: 15m   # how often the IdP groups are checked again (add offline_access to the scopes for refresh tokens)
   auditRetention: 365d  # how long the Sign-ins page keeps events; "0" keeps them forever, else at least 1d
   # The ingress controller's addresses (CIDRs): only from these is X-Forwarded-For believed, so the
   # Sign-ins page shows the client's IP rather than the controller's. Empty: never believed.
@@ -44,7 +42,6 @@ config:
 
 # A Secret you create, with the keys below. The chart never holds secret values itself.
 #   database-url        postgres://USER:PASSWORD@HOST:5432/fleet?sslmode=require
-#   oidc-client-secret  the IdP client's secret (omit for a public client)
 #   session-secret      at least 32 random bytes: openssl rand -base64 48
 existingSecret: ""
 
@@ -86,6 +83,19 @@ ingress:
   tls: []
   #  - secretName: fleet-tls
   #    hosts: [fleet.example.com]
+
+# Optional: a NetworkPolicy allowing the pods only DNS, HTTPS out (STS, S3, SQS; or only the
+# CIDRs below, such as VPC endpoints) and the database, plus traffic in on the http port.
+networkPolicy:
+  enabled: false
+  # CIDRs HTTPS may reach; empty: anywhere.
+  httpsCIDRs: []
+  # The database's address and port.
+  databaseCIDRs: []
+  databasePort: 5432
+  # Pods (by namespace and pod label selectors) allowed in; empty: anyone.
+  ingressFrom: []
+    # - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
 
 resources:
   requests: {cpu: 100m, memory: 128Mi}

@@ -62,7 +62,7 @@ jobs:
         run: docker build -f deploy/docker/Dockerfile -t bedrock-fleet-web:ci .
       - name: helm lint
         run: |
-          helm lint deploy/helm/bedrock-fleet-web --set image.repository=bedrock-fleet-web,existingSecret=s,config.baseURL=https://fleet.example.com,config.bucket=b,config.region=us-west-2,config.oidc.issuer=https://idp.example.com,config.oidc.clientID=c,config.globalIdPGroups={admins}
+          helm lint deploy/helm/bedrock-fleet-web --set image.repository=bedrock-fleet-web,existingSecret=s,config.baseURL=https://fleet.example.com,config.bucket=b,config.region=us-west-2,config.globalRoles={arn:aws:iam::111122223333:role/admins}
       - name: cfn-lint
         run: |
           pipx run cfn-lint deploy/aws/bedrock-fleet-web-ecs.yaml

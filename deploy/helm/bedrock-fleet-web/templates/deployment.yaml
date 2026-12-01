@@ -33,20 +33,11 @@ spec:
             - {name: BEDROCK_FLEET_DISCOVER_QUEUE, value: {{ $c.discoverQueue | quote }}}
             - {name: BEDROCK_FLEET_PULL_INTERVAL, value: {{ $c.pullInterval | quote }}}
             - {name: BEDROCK_FLEET_RESYNC_INTERVAL, value: {{ $c.resyncInterval | quote }}}
-            - {name: BEDROCK_FLEET_OIDC_ISSUER, value: {{ required "config.oidc.issuer is required" $c.oidc.issuer | quote }}}
-            - {name: BEDROCK_FLEET_OIDC_CLIENT_ID, value: {{ required "config.oidc.clientID is required" $c.oidc.clientID | quote }}}
-            {{- with $c.oidc.scopes }}
-            - {name: BEDROCK_FLEET_OIDC_SCOPES, value: {{ . | quote }}}
-            {{- end }}
-            {{- with $c.oidc.groupsClaim }}
-            - {name: BEDROCK_FLEET_OIDC_GROUPS_CLAIM, value: {{ . | quote }}}
-            {{- end }}
-            {{- if $c.oidc.idpLogout }}
-            - {name: BEDROCK_FLEET_OIDC_IDP_LOGOUT, value: "true"}
-            {{- end }}
-            - {name: BEDROCK_FLEET_GLOBAL_IDP_GROUPS, value: {{ required "config.globalIdPGroups is required" (join "," $c.globalIdPGroups) | quote }}}
+            - {name: BEDROCK_FLEET_GLOBAL_ROLES, value: {{ required "config.globalRoles is required" (join "," $c.globalRoles) | quote }}}
             - {name: BEDROCK_FLEET_SESSION_TTL, value: {{ $c.sessionTTL | quote }}}
-            - {name: BEDROCK_FLEET_GROUP_REFRESH, value: {{ $c.groupRefresh | quote }}}
+            {{- with $c.stsRegions }}
+            - {name: BEDROCK_FLEET_STS_REGIONS, value: {{ join "," . | quote }}}
+            {{- end }}
             - {name: BEDROCK_FLEET_AUDIT_RETENTION, value: {{ $c.auditRetention | quote }}}
             {{- with $c.trustedProxies }}
             - {name: BEDROCK_FLEET_TRUSTED_PROXIES, value: {{ join "," . | quote }}}
@@ -63,8 +54,6 @@ spec:
               valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet-web.secret" . }}, key: database-url}}
             - name: BEDROCK_FLEET_SESSION_SECRET
               valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet-web.secret" . }}, key: session-secret}}
-            - name: BEDROCK_FLEET_OIDC_CLIENT_SECRET
-              valueFrom: {secretKeyRef: {name: {{ include "bedrock-fleet-web.secret" . }}, key: oidc-client-secret, optional: true}}
             {{- if $wi.roleArn }}
             - {name: AWS_ROLE_ARN, value: {{ $wi.roleArn | quote }}}
             - {name: AWS_WEB_IDENTITY_TOKEN_FILE, value: /var/run/secrets/bedrock-fleet-web/aws/token}
