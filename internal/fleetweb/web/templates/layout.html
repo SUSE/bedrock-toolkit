@@ -75,6 +75,10 @@
 {{/* carry: a GET form without a Month keeps the month the page carries (month.go). */}}
 {{define "carry"}}{{with .Carry}}<input type="hidden" name="month" value="{{.}}">{{end}}{{end}}
 
+{{/* monthpick: the Month picker of a GET filters form, with Back to current month: (dict "Options"
+  the months, newest first, "Month" the one shown, "Page" the page). The same on every page with a month. */}}
+{{define "monthpick"}}<label>Month<select name="month">{{range .Options}}<option value="{{.}}"{{if eq . $.Month}} selected{{end}}>{{short .}}</option>{{end}}</select></label>{{template "backcur" .Page}}{{end}}
+
 {{/* backcur: Back to current month, next to a Month picker; it keeps no month. */}}
 {{define "backcur"}}{{with .BackToCurrent}}<a class="backcur" data-month="reset" href="{{.}}">Back to current month</a>{{end}}{{end}}
 

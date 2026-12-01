@@ -9,32 +9,44 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
 
-// Me is a Bedrock user's own usage, for My usage: nothing of other people, setups or totals.
+// Me is a Bedrock user's own usage in one month, for My usage: nothing of other people, setups or
+// totals.
 type Me struct {
 	Self   Self
 	Region string
 	Month  string
-	// Found is false when this month's report has no row for the user (the setup doesn't send
+	// Live is true when Month is the month of the setup's latest report: Status, SpendUSD and
+	// LimitUSD are then that month's. For an earlier month they are today's, as the app keeps no
+	// past ones.
+	Live bool
+	// Found is false when the setup's latest report has no row for the user (the setup doesn't send
 	// emails, or the user isn't in it).
 	Found    bool
 	Status   string // "active", "paused" or "not set up"
 	SpendUSD float64
 	LimitUSD float64
-	// Tracked is true when the setup's usage files have the user's spend (include_emails).
+	// Tracked is true when the setup's usage files have the user's spend in Month (include_emails).
 	Tracked     bool
 	TrackedUSD  float64
 	ForecastUSD *float64
 	Days        []fleet.DayUsage
 	Models      []usage.Amount
-	// Pending is true when the month isn't billed yet (its first day) but the month before has the
-	// user's usage: Tracked is false for that, not because the setup sends counts only.
+	// Pending is true when Month is the current month and isn't billed yet (its first day) but the
+	// month before has the user's usage: Tracked is false for that, not because the setup sends
+	// counts only.
 	Pending bool
-	// Months are up to the last MeMonths months' tracked spend, oldest first: months before the
-	// user's first are left out down to MeMinMonths. Nil without tracked spend.
+	// Months are up to the last MeMonths months' tracked spend up to the current month, oldest
+	// first: months before the user's first are left out down to MeMinMonths. Nil without tracked
+	// spend.
 	Months []MonthUSD
-	// PrevMonth is the month before Month; PrevDays the user's days in it, nil without them.
+	// Options are the months the user can pick, newest first: their first tracked month (within
+	// Months) to the current one, and Month.
+	Options []string
+	// PrevMonth is the month before Month; PrevDays the user's days in it, nil without them, and
+	// PrevUSD their spend in it, nil without a row.
 	PrevMonth string
 	PrevDays  []fleet.DayUsage
+	PrevUSD   *float64
 	AsOf      string
 }
 
@@ -50,19 +62,21 @@ const (
 	MeMinMonths = 6
 )
 
-// Me is the caller's own usage; nil when they aren't a Bedrock user of a reporting setup.
-func (s *Snapshot) Me(a Access, now time.Time) *Me {
+// Me is the caller's own usage in month ("" for the current one); nil when they aren't a Bedrock
+// user of a reporting setup. The caller checks month.
+func (s *Snapshot) Me(a Access, month string, now time.Time) *Me {
 	self := a.Self
 	if self.Role == "" {
 		return nil
 	}
-	m := &Me{Self: self, Month: now.UTC().Format("2006-01"), Status: "not set up"}
+	cur := now.UTC().Format("2006-01")
+	m := &Me{Self: self, Month: cmp.Or(month, cur), Status: "not set up"}
 	key := fleet.Key(self.Account, self.ID)
 	for _, r := range s.Reports {
 		if r.Account != self.Account || r.ID != self.ID {
 			continue
 		}
-		m.Region, m.Month = r.Region, r.Month
+		m.Region, m.Live = r.Region, r.Month == m.Month
 		for _, p := range r.People {
 			if p.Role != self.Role {
 				continue
@@ -78,44 +92,59 @@ func (s *Snapshot) Me(a Access, now time.Time) *Me {
 			}
 		}
 	}
-	month, err := time.Parse("2006-01", m.Month)
+	t, err := time.Parse("2006-01", m.Month)
 	if err != nil {
 		return m
 	}
-	first := -1
-	m.PrevMonth = month.AddDate(0, -1, 0).Format("2006-01")
-	for i := MeMonths - 1; i >= 0; i-- {
-		mo := month.AddDate(0, -i, 0).Format("2006-01")
-		p, u := s.person(mo, key, self.Role)
-		if p == nil {
-			m.Months = append(m.Months, MonthUSD{Month: mo})
-			continue
-		}
-		if first < 0 {
-			first = len(m.Months)
-		}
-		if mo == m.PrevMonth {
-			m.PrevDays = personDays(mo, p, u, now)
-		}
-		m.Months = append(m.Months, MonthUSD{Month: mo, USD: p.TrackedUSD})
-		if mo == m.Month {
-			m.Tracked, m.TrackedUSD, m.Models, m.AsOf = true, p.TrackedUSD, slices.Clone(p.Models), u.AsOf
-			slices.SortStableFunc(m.Models, func(a, b usage.Amount) int { return cmp.Compare(b.USD, a.USD) })
-			m.Days = personDays(mo, p, u, now)
-			m.ForecastUSD = fleet.Forecast(mo, m.Days, now)
+	m.PrevMonth = t.AddDate(0, -1, 0).Format("2006-01")
+	if p, u := s.person(m.Month, key, self.Role); p != nil {
+		m.Tracked, m.TrackedUSD, m.Models, m.AsOf = true, p.TrackedUSD, slices.Clone(p.Models), u.AsOf
+		slices.SortStableFunc(m.Models, func(a, b usage.Amount) int { return cmp.Compare(b.USD, a.USD) })
+		m.Days = personDays(m.Month, p, u, now)
+		if m.Month == cur {
+			m.ForecastUSD = fleet.Forecast(m.Month, m.Days, now)
 		}
 	}
-	if first < 0 {
-		m.Months = nil
-	} else {
-		m.Months = m.Months[min(first, MeMonths-MeMinMonths):]
+	if p, u := s.person(m.PrevMonth, key, self.Role); p != nil {
+		v := p.TrackedUSD
+		m.PrevUSD, m.PrevDays = &v, personDays(m.PrevMonth, p, u, now)
+		m.Pending = !m.Tracked && m.Month == cur
 	}
-	if !m.Tracked {
-		if p, _ := s.person(month.AddDate(0, -1, 0).Format("2006-01"), key, self.Role); p != nil {
-			m.Pending = true
-		}
+	m.Months, m.Options = s.meMonths(key, self.Role, cur)
+	if !slices.Contains(m.Options, m.Month) {
+		m.Options = append(m.Options, m.Month)
+		slices.Sort(m.Options)
+		slices.Reverse(m.Options)
 	}
 	return m
+}
+
+// meMonths are the role's tracked spend in the last MeMonths months up to cur, from its first month
+// but at least MeMinMonths, oldest first (nil without any), and the months from its first to cur,
+// newest first (only cur without any).
+func (s *Snapshot) meMonths(key, role, cur string) ([]MonthUSD, []string) {
+	t, _ := time.Parse("2006-01", cur)
+	var months []MonthUSD
+	first := -1
+	for i := MeMonths - 1; i >= 0; i-- {
+		mo := t.AddDate(0, -i, 0).Format("2006-01")
+		x := MonthUSD{Month: mo}
+		if p, _ := s.person(mo, key, role); p != nil {
+			x.USD = p.TrackedUSD
+			if first < 0 {
+				first = len(months)
+			}
+		}
+		months = append(months, x)
+	}
+	if first < 0 {
+		return nil, []string{cur}
+	}
+	var opts []string
+	for i := len(months) - 1; i >= first; i-- {
+		opts = append(opts, months[i].Month)
+	}
+	return months[min(first, MeMonths-MeMinMonths):], opts
 }
 
 // person is the role's row in the setup's usage of month.

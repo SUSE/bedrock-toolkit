@@ -521,7 +521,9 @@ yet; it appears the morning after `apply`.
 If your organization runs the fleet web app (`bedrock-fleet-web`), you can see the same on its **My
 usage** page: this month's spend, your limit and what's left, the forecast, whether you are active
 or paused, your models this month, and charts of this month against last (with your limit) and of your
-last months. Ask your admin for its address, then:
+last months. Its **Month** list shows a past month too: its spend, days with usage and models
+(your limit and status are today's, as the app doesn't keep past ones); a month in the trend chart
+opens it. Ask your admin for its address, then:
 
 ```text
 $ bedrock web login https://fleet.example.com

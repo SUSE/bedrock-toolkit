@@ -420,8 +420,16 @@ limit as a red line, kept on the scale so the headroom shows) and **Monthly tren
 months from their first, at least 6, the current one marked "so far"). A chart needs two days of
 spend; until then, as on the 1st, it shows its table. Their role must be their personal
 `bedrock-user-<id>-<name>` role, in an account whose setup `<id>` reports to the fleet. They see
-nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV answer 403. My usage
-always shows the current month: it has no Month picker.
+nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV answer 403.
+
+My usage has the admin pages' **Month** picker, from their first month with usage to the current
+one, with the same `?month=` carry-over, **Back to current month**, invalid-month note and, on the
+1st, the previous month with a link to the current one. A past month's cards show its spend
+against the month before, its days with usage, and the limit and status **now**, labelled so:
+the app keeps only each setup's latest report, so it doesn't know a past month's limit or status,
+and the chart draws no limit line or forecast for it. The spend chart, the models and the trend's
+highlighted month follow the picked month; a month in **Monthly trend** (a bar, or a row of its
+table) opens that month.
 
 ### Your profile
 
@@ -481,7 +489,8 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
   none). A compare month no setup in view sent usage for is skipped rather than drawn as $0, and
   a past month's setups table has no forecast column.
 - **Monthly trend**: the last 12 months, the current one marked "so far" with its forecast
-  remainder outlined (the whole bar outlined when there is no forecast yet).
+  remainder outlined (the whole bar outlined when there is no forecast yet). The month shown is
+  the bright bar and the marked row; a bar or a row opens its month, keeping the other filters.
 - **Model ranking over time**: each model's rank by spend per month or per day, as a bump chart, or
   its share or spend; hover for its spend, share and users. The charts run oldest to newest; their
   **Table** view lists the newest first: the days and months top down (with the forecast in its

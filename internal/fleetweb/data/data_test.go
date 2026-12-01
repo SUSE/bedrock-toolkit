@@ -249,8 +249,8 @@ func TestMe(t *testing.T) {
 	}, 1, t0)
 	now := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
 	a := Resolve(caller(t, "111122223333/bedrock-user-b-alice"), nil, s.Groups, s.Accounts, s.Reports)
-	m := s.Me(a, now)
-	if m == nil || !m.Found || m.Status != "paused" || m.SpendUSD != 12 || m.LimitUSD != 50 || m.Region != "us-west-2" {
+	m := s.Me(a, "", now)
+	if m == nil || !m.Live || m.Month != "2026-05" || !m.Found || m.Status != "paused" || m.SpendUSD != 12 || m.LimitUSD != 50 || m.Region != "us-west-2" {
 		t.Fatalf("me = %+v", m)
 	}
 	if !m.Tracked || m.TrackedUSD != 9 || len(m.Models) != 2 || m.Models[0].Key != "claude-sonnet-4-5" || len(m.Days) != 11 || m.ForecastUSD == nil {
@@ -260,8 +260,23 @@ func TestMe(t *testing.T) {
 	if !slices.Equal(m.Months, want) {
 		t.Errorf("months = %v", m.Months)
 	}
-	if m.PrevMonth != "2026-04" || m.PrevDays != nil {
-		t.Errorf("no April usage: %s %v", m.PrevMonth, m.PrevDays)
+	if m.PrevMonth != "2026-04" || m.PrevDays != nil || m.PrevUSD != nil || m.Pending {
+		t.Errorf("no April usage: %s %v %v", m.PrevMonth, m.PrevDays, m.PrevUSD)
+	}
+	if !slices.Equal(m.Options, []string{"2026-05", "2026-04", "2026-03"}) {
+		t.Errorf("options = %v", m.Options)
+	}
+	// A past month: its spend, days and models, no forecast; status and limit are today's.
+	past := s.Me(a, "2026-03", now)
+	if past.Live || !past.Tracked || past.TrackedUSD != 3 || past.ForecastUSD != nil || len(past.Days) != 31 || past.LimitUSD != 50 || past.Status != "paused" {
+		t.Errorf("past = %+v", past)
+	}
+	if !slices.Equal(past.Months, m.Months) || !slices.Equal(past.Options, m.Options) {
+		t.Errorf("past months = %v, options = %v", past.Months, past.Options)
+	}
+	// A month without the user's usage is still offered when picked.
+	if none := s.Me(a, "2026-01", now); none.Tracked || !slices.Contains(none.Options, "2026-01") || none.Options[len(none.Options)-1] != "2026-01" {
+		t.Errorf("none = %+v", none)
 	}
 	// A longer history shows up to 12 months, from the user's first; last month's days are kept
 	// for the month-over-month chart.
@@ -269,20 +284,23 @@ func TestMe(t *testing.T) {
 		o("111122223333/b/usage/2025-07.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2025-07","people":[{"role":"bedrock-user-b-alice","tracked_usd":1}]}`),
 		o("111122223333/b/usage/2026-04.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-04","as_of":"2026-05-01T00:00:00Z","people":[{"role":"bedrock-user-b-alice","tracked_usd":6,"days":[{"date":"2026-04-02","usd":6}]}]}`),
 		o("111122223333/b/usage/2026-05.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-05","as_of":"2026-05-10T00:00:00Z","people":[{"role":"bedrock-user-b-alice","tracked_usd":9}]}`),
-	}, 1, t0).Me(a, now)
+	}, 1, t0).Me(a, "", now)
 	if len(long.Months) != 11 || long.Months[0] != (MonthUSD{"2025-07", 1}) || long.Months[9] != (MonthUSD{"2026-04", 6}) {
 		t.Errorf("long months = %v", long.Months)
 	}
-	if len(long.PrevDays) != 30 || long.PrevDays[1].TrackedUSD != 6 {
+	if len(long.PrevDays) != 30 || long.PrevDays[1].TrackedUSD != 6 || long.PrevUSD == nil || *long.PrevUSD != 6 {
 		t.Errorf("prev days = %v", long.PrevDays)
+	}
+	if len(long.Options) != 11 || long.Options[0] != "2026-05" || long.Options[10] != "2025-07" {
+		t.Errorf("long options = %v", long.Options)
 	}
 	// Admins and people without a personal role have no My usage; a personal role not in the report
 	// has no row, and nothing of anyone else.
-	if s.Me(Access{Global: true}, now) != nil {
+	if s.Me(Access{Global: true}, "", now) != nil {
 		t.Error("global admin has My usage")
 	}
-	m = s.Me(Access{Self: Self{Account: "111122223333", ID: "b", Role: "bedrock-user-b-carol"}}, now)
-	if m.Found || m.Tracked || m.Status != "not set up" || m.SpendUSD != 0 || m.Months != nil {
+	m = s.Me(Access{Self: Self{Account: "111122223333", ID: "b", Role: "bedrock-user-b-carol"}}, "", now)
+	if m.Found || m.Tracked || m.Status != "not set up" || m.SpendUSD != 0 || m.Months != nil || !slices.Equal(m.Options, []string{"2026-05"}) {
 		t.Errorf("carol = %+v", m)
 	}
 }

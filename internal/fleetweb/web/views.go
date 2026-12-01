@@ -796,8 +796,13 @@ func settleMonth(all map[string]map[string]*usage.FleetUsage, reports []fleet.Re
 	if billed(all[cur], reports) || !billed(all[prev], reports) {
 		return cur, nil
 	}
-	return prev, &notice{Kind: "hint", Text: fmt.Sprintf("Showing %s · %s's first numbers arrive on the 2nd, as AWS bills each day about a day later ·",
-		longMonth(prev), longMonth(cur)), Href: href(cur), Link: "Show " + longMonth(cur)}
+	return prev, settledHint(prev, cur, href(cur))
+}
+
+// settledHint says a page shows prev because cur isn't billed yet, with a link (href) to cur.
+func settledHint(prev, cur, href string) *notice {
+	return &notice{Kind: "hint", Text: fmt.Sprintf("Showing %s · %s's first numbers arrive on the 2nd, as AWS bills each day about a day later ·",
+		longMonth(prev), longMonth(cur)), Href: href, Link: "Show " + longMonth(cur)}
 }
 
 // withParam is the request's URL with name set to value.

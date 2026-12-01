@@ -23,6 +23,11 @@ type mePage struct {
 	Charts chartData
 	// Account is the setup's account, with its name.
 	Account string
+	// Past is true for a month before the current one; DaysUsed are its days with spend, of
+	// DaysIn.
+	Past     bool
+	DaysUsed int
+	DaysIn   int
 }
 
 // me is My usage. Admins without a personal role go to the dashboard; people without access get
@@ -41,7 +46,21 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.Now().UTC()
-	m := snap.Me(access, now)
+	cur := now.Format("2006-01")
+	var notes []notice
+	month := r.URL.Query().Get("month")
+	if month != "" {
+		if err := checkMonth("month", month, cur); err != nil {
+			notes = append(notes, info(fmt.Sprintf("Can't show month %q (%s), so this is %s.", month, monthWhy(err), longMonth(cur))))
+			month = ""
+		}
+	}
+	m := snap.Me(access, month, now)
+	if month == "" && m.Pending {
+		// The current month isn't billed yet: show the month before, as the admin pages do.
+		notes = append(notes, *settledHint(m.PrevMonth, cur, withParam(r.URL, "month", cur)))
+		m = snap.Me(access, m.PrevMonth, now)
+	}
 	pg := s.page(p, snap.For(access), query{By: "setup"}, now)
 	pg.Title, pg.Nav = "My usage", "me"
 	pg.Crumbs = []crumb{{"My usage", ""}}
@@ -49,46 +68,60 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		// The no-admin sidebar has nothing about the fleet.
 		pg.Setups, pg.Attention, pg.Problems = 0, nil, nil
 	}
-	mp := &mePage{Me: m, SpendUSD: m.SpendUSD, Account: accountLabel(s.names(), m.Self.Account)}
-	if m.Tracked {
+	mp := &mePage{Me: m, SpendUSD: m.SpendUSD, Account: accountLabel(s.names(), m.Self.Account), Past: m.Month < cur}
+	if m.Tracked || !m.Live {
 		mp.SpendUSD = m.TrackedUSD
 	}
-	if m.LimitUSD > 0 {
+	if m.LimitUSD > 0 && m.Live {
 		mp.UsedPercent = mp.SpendUSD / m.LimitUSD * 100
 		mp.LeftUSD = max(0, m.LimitUSD-mp.SpendUSD)
 	}
+	if mp.Past {
+		mp.DaysIn = fleet.DaysIn(m.Month)
+		for _, d := range m.Days {
+			if d.TrackedUSD > 0 {
+				mp.DaysUsed++
+			}
+		}
+	}
 	mp.Models = bars(len(m.Models), func(i int) (string, float64) { return m.Models[i].Key, m.Models[i].USD })
 	mp.Charts = meCharts(m, now)
+	mp.Charts.MonthHref = monthLink(r.URL)
 	switch {
 	case !m.Found:
 		pg.Info = "Your role isn't in your setup's latest report yet, so your limit and status are unknown."
 	case m.Pending:
-		pg.Info = fmt.Sprintf("Your usage for %s isn't billed yet: AWS bills each day about a day later, so it shows from the 2nd. Last month's is below.", longMonth(m.Month))
-	case !m.Tracked:
+		pg.Info = fmt.Sprintf("Your usage for %s isn't billed yet: AWS bills each day about a day later, so it shows from the 2nd.", longMonth(m.Month))
+	case !m.Tracked && m.Live:
 		pg.Info = "Your setup sends the fleet counts only, not each person's usage, so only your budget's spend is shown. Your setup's admin decides what it sends."
+	case !m.Tracked:
+		pg.Info = fmt.Sprintf("You have no tracked usage in %s.", longMonth(m.Month))
 	}
+	pg.Result.Notices = append(pg.Result.Notices, notes...)
 	pg.MyUsage = mp
 	s.render(w, r, http.StatusOK, "me.html", pg)
 }
 
-// meCharts are My usage's charts: this month and last by day, with the forecast and the limit, and
-// the months, the current one partial with its forecast remainder.
+// meCharts are My usage's charts: the month and the one before by day, with the forecast and the
+// limit when they are known, and the months, the current one partial with its forecast remainder.
 func meCharts(m *data.Me, now time.Time) chartData {
 	var c chartData
 	if m.Tracked {
 		c.Series = append(c.Series, daySeries(m.Month, m.Days))
 	} else {
-		// Not billed yet, or not tracked: the month has no days, but the chart still names it.
+		// Not billed yet, not tracked, or no usage: the month has no days, but the chart names it.
 		c.Series = append(c.Series, series{Name: shortMonth(m.Month), Month: m.Month})
 	}
 	if m.PrevDays != nil {
 		c.Series = append(c.Series, daySeries(m.PrevMonth, m.PrevDays))
 	}
 	c.Forecast = forecastOf(c.Series[0], m.Month, m.ForecastUSD, now)
-	if m.LimitUSD > 0 {
+	// A past month's limit isn't kept: today's would be a guess.
+	if m.LimitUSD > 0 && m.Live {
 		l := m.LimitUSD
 		c.Limit = &l
 	}
+	c.Month = m.Month
 	cm := now.UTC().Format("2006-01")
 	for _, x := range m.Months {
 		c.Trend = append(c.Trend, fleet.MonthUsage{Month: x.Month, TrackedUSD: x.USD, Partial: x.Month == cm})

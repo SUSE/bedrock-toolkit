@@ -128,11 +128,14 @@
   // Monthly trend, with the current month's forecast remainder stacked on top.
   function trend(d, st, plot) {
     var c = palette(), last = d.trend.length - 1;
+    // The month the page shows is the bright bar, the one before it the next brightest.
+    var sel = d.trend.map(function (m) { return m.month; }).indexOf(d.month);
+    if (sel < 0) sel = last;
     var names = d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; });
     // The current month is partial: without a forecast on top, its bar is outlined, not solid.
     var open = d.trend_forecast == null;
     var actual = d.trend.map(function (m, i) {
-      var st = { color: i === last ? c[0] : css("--brand2") + (i >= last - 1 ? "" : "99") };
+      var st = { color: i === sel ? c[0] : css("--brand2") + (i === sel - 1 ? "" : "99") };
       if (m.partial && open) st = { color: c[0] + "55", borderColor: c[0], borderType: "dashed", borderWidth: 1.5 };
       return { value: m.tracked_usd, itemStyle: st };
     });
@@ -231,6 +234,9 @@
     function draw() { chart.setOption(builders[kind](data, st, plot), true); }
     draw();
     charts.push({ chart: chart, draw: draw });
+    // A trend bar opens its month: data-monthlink is the page's URL without a month (monthLink).
+    var href = card.getAttribute("data-monthlink");
+    if (kind === "trend" && href) chart.on("click", function (p) { location.href = href + "month=" + data.trend[p.dataIndex].month; });
     card.querySelectorAll(".seg").forEach(function (seg) {
       var key = seg.getAttributeNames().filter(function (a) { return a.indexOf("data-") === 0; })[0].slice(5);
       seg.addEventListener("click", function (e) {

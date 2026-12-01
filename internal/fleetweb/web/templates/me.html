@@ -1,7 +1,16 @@
 {{define "me.html"}}{{template "head" .}}{{$m := .MyUsage}}
-<div class="titlebar"><div><h1>My usage</h1><div class="sub">{{long $m.Month}} · setup <b>{{$m.Self.ID}}</b> in {{$m.Account}}{{with $m.Region}} ({{.}}){{end}}{{if $m.AsOf}} · data as of {{stamp $m.AsOf}} (billing lags up to a day){{end}}</div></div></div>
+<div class="titlebar"><div><h1>My usage</h1><div class="sub">{{long $m.Month}} · setup <b>{{$m.Self.ID}}</b> in {{$m.Account}}{{with $m.Region}} ({{.}}){{end}}{{if $m.AsOf}} · data as of {{stamp $m.AsOf}} (billing lags up to a day){{end}}</div></div>
+<form class="filters" method="get" action="/me" data-autosubmit>
+{{template "monthpick" (dict "Options" $m.Options "Month" $m.Month "Page" $)}}<noscript><button class="btn ghost" type="submit">Show</button></noscript></form></div>
 {{template "notices" .}}
-<div class="grid k4" id="me-kpis">
+{{if .MyUsage.Past}}<div class="grid k4" id="me-kpis">
+<div class="card kpi"><div class="lbl">Spend in {{short $m.Month}}</div><div class="val">${{money $m.SpendUSD}}</div>
+{{with change (vs $m.SpendUSD $m.PrevUSD) true}}<div class="delta {{.Class}}">{{.Text}} vs {{short $m.PrevMonth}}</div>{{else}}<div class="delta flat">no spend in {{short $m.PrevMonth}}</div>{{end}}<div class="hint">{{short $m.Month}} is over: its total is the spend</div></div>
+<div class="card kpi"><div class="lbl">Days with usage</div><div class="val">{{$m.DaysUsed}}</div><div class="hint">of {{$m.DaysIn}} days in {{short $m.Month}}</div></div>
+<div class="card kpi"><div class="lbl">Monthly limit now</div>{{if $m.LimitUSD}}<div class="val">${{dollars $m.LimitUSD}}</div>{{else}}<div class="val">—</div>{{end}}<div class="hint">Today's limit: past limits aren't kept</div></div>
+<div class="card kpi"><div class="lbl">Status now</div><div class="val"><span class="tag {{if eq $m.Status "active"}}good{{else if eq $m.Status "paused"}}bad{{else}}warn{{end}}" id="me-status">{{$m.Status}}</span></div><div class="hint">Today's status, not {{short $m.Month}}'s</div></div>
+</div>
+{{else}}<div class="grid k4" id="me-kpis">
 <div class="card kpi"><div class="lbl">Spend to date</div><div class="val">${{money $m.SpendUSD}}</div>
 {{if $m.LimitUSD}}<svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (min100 $m.UsedPercent)}}" height="6"/></svg><div class="hint">{{pct $m.UsedPercent}} of your ${{dollars $m.LimitUSD}} limit</div>{{else}}<div class="hint">No limit reported</div>{{end}}</div>
 <div class="card kpi"><div class="lbl">Monthly limit</div>{{if $m.LimitUSD}}<div class="val">${{dollars $m.LimitUSD}}</div><div class="hint">${{money $m.LeftUSD}} left</div>{{else}}<div class="val">—</div><div class="hint">Ask your setup admin</div>{{end}}</div>
@@ -9,11 +18,12 @@
 <div class="card kpi"><div class="lbl">Status</div><div class="val"><span class="tag {{if eq $m.Status "active"}}good{{else if eq $m.Status "paused"}}bad{{else}}warn{{end}}" id="me-status">{{$m.Status}}</span></div>
 <div class="hint">{{if eq $m.Status "paused"}}Bedrock is paused until next month or until your admin raises your limit{{else if eq $m.Status "active"}}You can use Bedrock{{else}}Run <code>bedrock setup</code> from your admin's instructions{{end}}</div></div>
 </div>
+{{end}}
 <script type="application/json" id="me-data">{{json $m.Charts}}</script>
 <div class="grid c2">
-{{template "spendchart" (dict "C" $m.Charts "Src" "me-data" "Label" "Your spend by day of month, this month and last")}}
-{{template "trendchart" (dict "C" $m.Charts "Src" "me-data" "Month" $m.Month)}}
+{{template "spendchart" (dict "C" $m.Charts "Src" "me-data" "Label" (printf "Your spend by day of month, %s and %s" (long $m.Month) (long $m.PrevMonth)))}}
+{{template "trendchart" (dict "C" $m.Charts "Src" "me-data")}}
 </div>
-<div class="card" id="me-models"><div class="chead"><div><h3>Models this month</h3><div class="hint">Your spend per model, and its share</div></div></div>
-{{range $i, $r := $m.Models}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" "share" "Cents" true)}}{{else}}<p class="empty">No model usage this month yet.</p>{{end}}</div>
+<div class="card" id="me-models"><div class="chead"><div><h3>Models in {{short $m.Month}}</h3><div class="hint">Your spend per model, and its share</div></div></div>
+{{range $i, $r := $m.Models}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" "share" "Cents" true)}}{{else}}<p class="empty">No model usage in {{short $m.Month}}{{if not $m.Past}} yet{{end}}.</p>{{end}}</div>
 {{template "foot" .}}{{end}}

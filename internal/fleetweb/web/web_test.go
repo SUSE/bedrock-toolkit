@@ -1097,9 +1097,18 @@ func TestMyUsageOnTheFirst(t *testing.T) {
 	snap.Reports[1].Month = "2026-06"
 	snap.Usage["2026-05"][fleet.Key(testAccount, "b1")].People = []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 12.5}}
 	a.data.snap = snap
+	// Not picked: May, with the admin pages' hint and a link to June.
 	_, body, _ := a.get(t, "/me", signIn(t, "bedrock-user-b1-bsmith"))
-	if !strings.Contains(body, "Your usage for June 2026 isn&#39;t billed yet") || strings.Contains(body, "include_emails is off") {
-		t.Errorf("/me on the 1st:\n%s", body)
+	for _, want := range []string{`class="monthhint"`, "Showing May 2026 · June 2026&#39;s first numbers arrive on the 2nd", `href="/me?month=2026-06">Show June 2026</a>`,
+		`<option value="2026-05" selected>`, "$12.50"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/me on the 1st: no %q", want)
+		}
+	}
+	// Picked: June, not billed yet.
+	_, body, _ = a.get(t, "/me?month=2026-06", signIn(t, "bedrock-user-b1-bsmith"))
+	if !strings.Contains(body, "Your usage for June 2026 isn&#39;t billed yet") || strings.Contains(body, "include_emails is off") || strings.Contains(body, "monthhint") {
+		t.Errorf("/me?month=2026-06 on the 1st:\n%s", body)
 	}
 }
 
@@ -1425,6 +1434,69 @@ func TestChartsMatchAcrossDashboards(t *testing.T) {
 	if !strings.Contains(me, `id="me-data"`) || !strings.Contains(me, `&#34;limit&#34;:50`) && !strings.Contains(me, `"limit":50`) {
 		t.Errorf("/me has no chart data with the limit")
 	}
+	// The Month picker, with Back to current month for a past month.
+	_, admin, _ = a.get(t, "/?month=2026-04", signIn(t, "idp-admins"))
+	_, me, _ = a.get(t, "/me?month=2026-04", signIn(t, "bedrock-user-b1-bsmith"))
+	if x, y := pickerSkeleton(t, admin), pickerSkeleton(t, me); x != y {
+		t.Errorf("Month picker differs:\n/   %s\n/me %s", x, y)
+	}
+}
+
+var (
+	pickerRE = regexp.MustCompile(`(?s)<form class="filters" method="get" action="[^"]*" data-autosubmit>\s*<label>Month<select name="month">.*?</select></label>(<a class="backcur" data-month="reset" href="[^"]*">Back to current month</a>)?`)
+	optionRE = regexp.MustCompile(`<option value="[^"]*"( selected)?>[^<]*</option>`)
+)
+
+// pickerSkeleton is a page's Month picker without its months: one option, the selected one, kept.
+func pickerSkeleton(t *testing.T, body string) string {
+	t.Helper()
+	m := pickerRE.FindString(body)
+	if m == "" || !strings.Contains(m, "Back to current month") {
+		t.Fatalf("no Month picker with Back to current month")
+	}
+	m = regexp.MustCompile(`\s*(action|href)="[^"]*"|\n`).ReplaceAllString(m, "")
+	return optionRE.ReplaceAllStringFunc(m, func(o string) string {
+		if strings.Contains(o, " selected>") {
+			return "<option selected>"
+		}
+		return ""
+	})
+}
+
+func TestMyUsagePastMonth(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	snap.Reports[1].People[0].Role = "bedrock-user-b1-bsmith"
+	snap.Reports[1].People[0].LimitUSD = 50
+	b1 := fleet.Key(testAccount, "b1")
+	snap.Usage["2026-05"][b1].People = []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 12.5,
+		Models: []usage.Amount{{Key: "claude-sonnet-4", USD: 12.5}}}}
+	snap.Usage["2026-04"][b1] = &usage.FleetUsage{Month: "2026-04", People: []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 8,
+		Days:   []usage.DayUSD{{Date: "2026-04-02", USD: 3}, {Date: "2026-04-09", USD: 5}},
+		Models: []usage.Amount{{Key: "nova-pro", USD: 8}}}}}
+	a.data.snap = snap
+	c := signIn(t, "bedrock-user-b1-bsmith")
+	_, body, _ := a.get(t, "/me?month=2026-04", c)
+	for _, want := range []string{`<option value="2026-04" selected>`, `<option value="2026-05">`, "Back to current month",
+		"Spend in Apr 2026", "$8.00", "Days with usage", "of 30 days in Apr 2026", "Monthly limit now", "past limits aren't kept", "Status now",
+		"Models in Apr 2026", "nova-pro", `data-monthlink="/me?"`, `<tr class="sel" aria-current="true"><td data-v="202604"><a href="/me?month=2026-04">`,
+		`href="/profile?month=2026-04"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/me?month=2026-04: no %q", want)
+		}
+	}
+	for _, not := range []string{"claude-sonnet-4", "End-of-month forecast", "&#34;limit&#34;", `"limit":`, "left</div>"} {
+		if strings.Contains(body, not) {
+			t.Errorf("/me?month=2026-04 shows %q", not)
+		}
+	}
+	// A month the app can't show: a note, and the current month.
+	for _, bad := range []string{"2026-13", "2027-01", "x"} {
+		_, body, _ = a.get(t, "/me?month="+bad, c)
+		if !strings.Contains(body, "Can&#39;t show month") || !strings.Contains(body, `<option value="2026-05" selected>`) || !strings.Contains(body, "claude-sonnet-4") {
+			t.Errorf("/me?month=%s: no note, or not the current month", bad)
+		}
+	}
 }
 
 var (
@@ -1453,7 +1525,7 @@ func chartSkeleton(t *testing.T, body, kind string) string {
 func TestMeCharts(t *testing.T) {
 	now := time.Date(2026, 5, 3, 12, 0, 0, 0, time.UTC)
 	f := 40.0
-	m := &data.Me{Month: "2026-05", Tracked: true, LimitUSD: 50, ForecastUSD: &f, PrevMonth: "2026-04",
+	m := &data.Me{Month: "2026-05", Live: true, Tracked: true, LimitUSD: 50, ForecastUSD: &f, PrevMonth: "2026-04",
 		Days:     []fleet.DayUsage{{Date: "2026-05-01", TrackedUSD: 2}, {Date: "2026-05-02", TrackedUSD: 3}},
 		PrevDays: []fleet.DayUsage{{Date: "2026-04-01", TrackedUSD: 1}},
 		Months:   []data.MonthUSD{{Month: "2026-04", USD: 1}, {Month: "2026-05", USD: 5}}}
@@ -1471,5 +1543,11 @@ func TestMeCharts(t *testing.T) {
 	c = meCharts(&data.Me{Month: "2026-05", PrevMonth: "2026-04", PrevDays: m.PrevDays}, now)
 	if len(c.Series) != 2 || c.Series[0].Daily != nil || c.Forecast != nil || c.Limit != nil {
 		t.Errorf("pending = %+v", c)
+	}
+	// A past month: it against the month before, no forecast, and no limit line, as the app keeps
+	// no past limits; the trend still runs to the current month, the picked month highlighted.
+	c = meCharts(&data.Me{Month: "2026-04", Tracked: true, LimitUSD: 50, PrevMonth: "2026-03", Days: m.PrevDays, Months: m.Months}, now)
+	if len(c.Series) != 1 || c.Series[0].Month != "2026-04" || c.Forecast != nil || c.Limit != nil || c.TrendForecast != nil || c.Month != "2026-04" || len(c.Trend) != 2 {
+		t.Errorf("past = %+v", c)
 	}
 }

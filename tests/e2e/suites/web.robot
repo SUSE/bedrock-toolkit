@@ -950,6 +950,45 @@ My Usage Draws The Dashboard's Charts
     Take Screenshot    me-charts
     No Browser Errors Except Status Pages
 
+My Usage Shows A Past Month
+    [Documentation]    My usage has the admin pages' Month picker: a past month drives the cards, the
+    ...    spend chart and the models, marks its trend row, and carries to the other pages; a trend
+    ...    month links to itself, and Back to current month drops the month again.
+    Sign In With AWS    user-month    aws    AKIDUSER
+    @{months}=    Option Values    select[name="month"]
+    Should Be True    len(${months}) >= 6    the user's months, newest first
+    ${start}=    Run JavaScript    document.querySelector('select[name="month"]').value
+    ${now}=    Get Text    \#me-kpis .kpi .val >> nth=0
+    ${older}=    Set Variable    ${months}[2]
+    Select And Wait For Navigation    select[name="month"]    ${older}
+    ${path}=    Current Path
+    Should Contain    ${path}    month=${older}
+    ${cards}=    Get Text    \#me-kpis
+    Should Contain    ${cards}    Days with usage
+    Should Contain    ${cards}    Status now
+    Should Not Contain    ${cards}    forecast
+    ${then}=    Get Text    \#me-kpis .kpi .val >> nth=0
+    Should Not Be Equal    ${then}    ${now}    the spend card follows the month
+    ${models}=    Get Text    \#me-models h3
+    Should Not Contain    ${models}    this month
+    ${limit}=    Count Elements    \#me-data-spend .plot text:has-text("limit $")
+    Should Be Equal As Integers    ${limit}    0    a past month has no limit line
+    ${sel}=    Get Attribute    \#me-data-trend tbody tr.sel a    href
+    Should End With    ${sel}    month=${older}
+    ${profile}=    Get Attribute    .acct .menu a.item[href^="/profile"]    href
+    Should Contain    ${profile}    month=${older}    the month carries to the other pages
+    Click    \#me-data-trend .seg[data-view] button[data-v=table]
+    Click And Wait For Navigation    \#me-data-trend tbody a[href$="month=${months}[1]"]
+    ${shown}=    Run JavaScript    document.querySelector('select[name="month"]').value
+    Should Be Equal    ${shown}    ${months}[1]    a trend month opens itself
+    Click And Wait For Navigation    a.backcur
+    ${path}=    Current Path
+    Should Not Contain    ${path}    month=
+    ${shown}=    Run JavaScript    document.querySelector('select[name="month"]').value
+    Should Be Equal    ${shown}    ${start}    the month a fresh visit shows
+    Take Screenshot    me-month
+    No Browser Errors Except Status Pages
+
 Your Profile Explains The AWS Identity And Its Access
     [Documentation]    Your profile shows the identity STS confirmed (the SSO permission set, role,
     ...    session and ARN) and each mapping it matched, and never a credential.

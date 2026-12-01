@@ -226,6 +226,7 @@ th[aria-sort=ascending]::after{content:" ▲";font-size:9px}th[aria-sort=descend
 th a.sorter{color:inherit}th a.sorter:hover{color:var(--text);text-decoration:none}th[aria-sort]{color:var(--text)}
 td{padding:9px 8px;border-bottom:1px solid var(--line2);vertical-align:top}
 tbody tr:hover td{background:var(--panel2)}
+tbody tr.sel td{background:var(--panel2);font-weight:600}
 tfoot td{font-weight:600;border-top:1px solid var(--line)}
 .n,td.num,th.num{text-align:right;white-space:nowrap}
 td.key{white-space:nowrap;max-width:28ch;overflow:hidden;text-overflow:ellipsis}

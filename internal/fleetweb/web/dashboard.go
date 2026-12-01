@@ -189,6 +189,17 @@ func breakRows(cur, prev []fleet.SliceUsage, compare bool) []breakRow {
 	return out
 }
 
+// monthLink is the request's URL without its month, ready for "month=…" to be appended: the
+// trend chart's links to a month.
+func monthLink(u *url.URL) string {
+	q := u.Query()
+	q.Del("month")
+	if len(q) == 0 {
+		return u.Path + "?"
+	}
+	return u.Path + "?" + q.Encode() + "&"
+}
+
 // series is a line or bar series of a chart: one value per day (nil where there is none yet).
 type series struct {
 	Name   string     `json:"name"`
@@ -265,6 +276,10 @@ type chartData struct {
 	TrendForecast *float64           `json:"trend_forecast,omitempty"`
 	// Limit is the person's monthly limit on My usage, a reference line on the cumulative chart.
 	Limit *float64 `json:"limit,omitempty"`
+	// Month is the month the page shows, the trend's highlighted bar; MonthHref is the page's URL
+	// for a link to another month (monthLink), the trend's bars and rows.
+	Month     string `json:"month,omitempty"`
+	MonthHref string `json:"-"`
 	// Monthly ranks the models in the last 6 months; Daily in the days of the month.
 	Monthly fleet.Ranking `json:"monthly"`
 	Daily   fleet.Ranking `json:"daily"`
@@ -570,6 +585,10 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	}
 	d.Charts.Forecast = forecastOf(main, q.Month, d.Summary.ForecastUSD, now)
 	d.Charts.Trend = fleet.UsageByMonth(byMonth, months, pick, now)
+	d.Charts.Month = q.Month
+	if q.url != nil {
+		d.Charts.MonthHref = monthLink(q.url)
+	}
 	if q.Month == cm {
 		d.Charts.TrendForecast = d.Summary.ForecastUSD
 	}
