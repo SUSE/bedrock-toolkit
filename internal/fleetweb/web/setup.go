@@ -50,6 +50,10 @@ type setupPage struct {
 	// NoRegion is the onboarded users without a region this month: no calls yet, or a report from
 	// apply, which doesn't read the cost export.
 	NoRegion int `json:"no_region"`
+	// RegionsUnsplit and ModelsUnsplit are set when the setup's spend isn't split by region called
+	// from or by model: the cards say so rather than show one unknown row.
+	RegionsUnsplit bool `json:"regions_unsplit,omitempty"`
+	ModelsUnsplit  bool `json:"models_unsplit,omitempty"`
 	// Active is the users who spent at least $0.01 in the month.
 	Active int `json:"active_users"`
 
@@ -149,6 +153,12 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 	through := fleet.Through(one(prev), fleet.CompareDay(q.Month, now))
 	p.Regions = breakRows(p.Detail.Regions, fleet.UsageByRegion(through, ""), compare != "")
 	p.Models = breakRows(p.Detail.Models, fleet.UsageByModel(through, ""), compare != "")
+	if onlyUnknown(p.Detail.Regions, "region") {
+		p.Regions, p.RegionsUnsplit = nil, true
+	}
+	if onlyUnknown(p.Detail.Models, "model") {
+		p.Models, p.ModelsUnsplit = nil, true
+	}
 	var ps, pp []fleet.SliceUsage
 	for _, x := range p.Detail.Products {
 		ps = append(ps, fleet.SliceUsage{Key: x.Product, ActiveUsers: x.ActiveUsers, TrackedUSD: x.TrackedUSD})
@@ -181,6 +191,11 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 			apply = ", or a report from apply,"
 		}
 		p.Notices = append(p.Notices, info(fmt.Sprintf("%d users with no calls this month%s have no region yet: Where users call from leaves them out.", p.NoRegion, apply)))
+	}
+	if st := fleet.StoppedExports([]fleet.Report{r}, one(cur)); len(st) > 0 {
+		t, _ := time.Parse(time.RFC3339, st[0].AsOf)
+		p.Notices = append(p.Notices, warn(fmt.Sprintf("Its cost export stopped updating on %s, so its spend after that date is missing. Run bedrock-admin doctor in account %s to check the export.",
+			t.UTC().Format("Jan 2 15:04 UTC"), r.Account)))
 	}
 	if p.Detail.NotListed != "" {
 		p.Notices = append(p.Notices, warn("Its users aren't listed: "+p.Detail.NotListed+"."))

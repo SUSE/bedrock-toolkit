@@ -1020,6 +1020,19 @@ func TestUsageNotices(t *testing.T) {
 	if strings.Count(body, "<summary>Which") != 2 {
 		t.Errorf("want one disclosure per cause")
 	}
+	// Alone in view, b1 is checked against its own report.
+	_, body, _ = a.get(t, "/models?account=444455556666", c)
+	if !strings.Contains(body, "444455556666/b1: billing data stops on May 17 10:00 UTC") {
+		t.Errorf("a stopped export alone in view isn't flagged")
+	}
+	_, body, _ = a.get(t, "/setups/444455556666/b1", c)
+	if !strings.Contains(body, "Its cost export stopped updating on May 17 10:00 UTC") {
+		t.Errorf("the setup's page doesn't say its export stopped")
+	}
+	_, body, _ = a.get(t, "/setups/111122223333/a1", c)
+	if strings.Contains(body, "cost export stopped") || !strings.Contains(body, "Not split by model: released bedrock-admin versions") {
+		t.Errorf("a1's page: an export flagged as stopped, or no word that it isn't split by model")
+	}
 }
 
 func TestMyUsageOnTheFirst(t *testing.T) {

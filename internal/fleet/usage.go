@@ -264,8 +264,9 @@ type Stopped struct {
 	AsOf    string `json:"as_of"`
 }
 
-// StoppedExports is the installed setups among reports whose usage file in us lags the newest by
-// more than UsageFreshness, oldest first.
+// StoppedExports is the installed setups among reports whose usage file in us lags by more than
+// UsageFreshness, oldest first: behind the newest file, or behind the setup's own last report (up
+// to the end of the file's month), so one setup alone in view is checked too.
 func StoppedExports(reports []Report, us map[string]*usage.FleetUsage) []Stopped {
 	newest := ""
 	for _, u := range us {
@@ -273,17 +274,22 @@ func StoppedExports(reports []Report, us map[string]*usage.FleetUsage) []Stopped
 			newest = u.AsOf
 		}
 	}
-	t, err := time.Parse(time.RFC3339, newest)
-	if err != nil {
-		return nil
-	}
+	t, _ := time.Parse(time.RFC3339, newest)
 	var out []Stopped
 	for _, r := range reports {
 		u := us[Key(r.Account, r.ID)]
 		if r.Status != StatusActive || u == nil {
 			continue
 		}
-		if a, err := time.Parse(time.RFC3339, u.AsOf); err == nil && t.Sub(a) > UsageFreshness {
+		a, err := time.Parse(time.RFC3339, u.AsOf)
+		if err != nil {
+			continue
+		}
+		ref := t
+		if end, err := time.Parse("2006-01", u.Month); err == nil && !r.ReportedAt.IsZero() {
+			ref = maxTime(ref, minTime(r.ReportedAt, end.AddDate(0, 1, 0)))
+		}
+		if ref.Sub(a) > UsageFreshness {
 			out = append(out, Stopped{Account: r.Account, ID: r.ID, AsOf: u.AsOf})
 		}
 	}
@@ -337,4 +343,18 @@ func LastMonths(last string, n int) []string {
 		out[n-1-i] = t.AddDate(0, -i, 0).Format("2006-01")
 	}
 	return out
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }

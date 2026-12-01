@@ -41,9 +41,9 @@
 </div>
 <div class="card">
 <div class="chead"><div><h3>Where users call from</h3><div class="hint">Billing region · spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div></div>
-{{range $i, $x := $p.Regions}}{{template "hb" (dict "Row" $x "Class" (color $i) "Right" (or (and $cmp "change") "users"))}}{{else}}<p class="empty">No calls with a known region this month.</p>{{end}}
+{{range $i, $x := $p.Regions}}{{template "hb" (dict "Row" $x "Class" (color $i) "Right" (or (and $cmp "change") "users"))}}{{else}}<p class="empty">{{if $p.RegionsUnsplit}}Not split by region called from: {{lowerFirst (unsplitWhy)}}{{else}}No calls with a known region this month.{{end}}</p>{{end}}
 <h3 class="sp">By model</h3>
-{{range $p.Models}}{{template "hb" (dict "Row" . "Class" "" "Right" "share")}}{{else}}<p class="empty">No model usage this month.</p>{{end}}
+{{range $p.Models}}{{template "hb" (dict "Row" . "Class" "" "Right" "share")}}{{else}}<p class="empty">{{if $p.ModelsUnsplit}}Not split by model: {{lowerFirst (unsplitWhy)}}{{else}}No model usage this month.{{end}}</p>{{end}}
 </div>
 </div>
 </section>

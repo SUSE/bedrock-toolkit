@@ -187,6 +187,7 @@ func (s *Server) funcs() template.FuncMap {
 		},
 		"short":      shortMonth,
 		"unsplitWhy": func() string { return unsplitWhy },
+		"lowerFirst": lowerFirst,
 		"long":       longMonth,
 		"change":     change,
 		"deref": func(p *float64) float64 {

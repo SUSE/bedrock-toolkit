@@ -150,4 +150,19 @@ func TestUsageAsOfSkipsStoppedExports(t *testing.T) {
 	if got := StoppedExports(rs, us); len(got) != 0 {
 		t.Errorf("a moved setup's export isn't stopped: %+v", got)
 	}
+	// Alone in view, a setup is checked against its own report, up to the end of the file's month.
+	alone := map[string]*usage.FleetUsage{Key("2", "c"): us[Key("2", "c")]}
+	r := Report{Account: "2", ID: "c", Status: StatusActive, ReportedAt: time.Date(2026, 5, 20, 7, 0, 0, 0, time.UTC)}
+	if got := StoppedExports([]Report{r}, alone); len(got) != 1 {
+		t.Errorf("a stopped export alone in view isn't found: %+v", got)
+	}
+	r.ReportedAt = time.Date(2026, 5, 4, 7, 0, 0, 0, time.UTC)
+	if got := StoppedExports([]Report{r}, alone); len(got) != 0 {
+		t.Errorf("an export a day behind its report is stopped: %+v", got)
+	}
+	r.ReportedAt = time.Date(2026, 7, 1, 7, 0, 0, 0, time.UTC)
+	done := map[string]*usage.FleetUsage{Key("2", "c"): fleetUsage("2", "c", "2026-05-31T18:00:00Z", nil)}
+	if got := StoppedExports([]Report{r}, done); len(got) != 0 {
+		t.Errorf("a past month's file is stopped because the setup reported since: %+v", got)
+	}
 }
