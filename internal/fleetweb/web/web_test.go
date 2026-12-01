@@ -602,11 +602,15 @@ func TestDashboardDropsBadFilters(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
 	for _, tc := range []struct{ path, note, compare string }{
-		{"/?month=2026-04&compare=2026-04", "April 2026 can&#39;t be compared with itself. Compared with March 2026 instead.", "2026-03"},
+		{"/?month=2026-05&compare=2026-05", "May 2026 can&#39;t be compared with itself. Compared with April 2026 instead.", "2026-04"},
+		{"/?month=2026-04&compare=2026-04", "April 2026 can&#39;t be compared with itself.", ""},
 		{"/?month=2026-04&compare=none", "", ""},
-		{"/?month=2026-04&compare=2026-03", "", "2026-03"},
-		{"/?month=2026-04&compare=2025-01", "", "2025-01"},
-		{"/?month=2026-04&compare=2026-04&compare=2026-02", "April 2026 can&#39;t be compared with itself.", "2026-02"},
+		{"/?month=2026-05&compare=2026-04", "", "2026-04"},
+		{"/?month=2026-04&compare=2026-03", "Not compared with March 2026: no setup here sent usage for it", ""},
+		{"/?month=2026-04", "", ""},
+		{"/?month=2026-04&compare=2025-01", "Not compared with January 2025", ""},
+		{"/?month=2026-04&compare=2026-04&compare=2026-02", "April 2026 can&#39;t be compared with itself.", ""},
+		{"/?account=444455556666", "", ""},
 		{"/?compare=2027-01", "Not compared with &#34;2027-01&#34;: not in the future. Compared with April 2026 instead.", "2026-04"},
 		{"/?month=2026-13", "Can&#39;t show month &#34;2026-13&#34; (use YYYY-MM), so this is May 2026.", "2026-04"},
 		{"/?call_region=nowhere", "No usage called from nowhere in these months, so every region is shown.", "2026-04"},
@@ -618,6 +622,9 @@ func TestDashboardDropsBadFilters(t *testing.T) {
 		}
 		if tc.note != "" && !strings.Contains(body, tc.note) {
 			t.Errorf("%s: no note %q", tc.path, tc.note)
+		}
+		if tc.compare == "" && strings.Contains(body, " instead.") {
+			t.Errorf("%s: says it compared with another month, but compares with nothing", tc.path)
 		}
 		sel := `<option value="none" selected>Nothing</option>`
 		if tc.compare != "" {
@@ -1076,6 +1083,13 @@ func TestDashboardPastMonth(t *testing.T) {
 	}
 	if strings.Contains(body, "Spend to date") {
 		t.Errorf("a past month's spend isn't to date")
+	}
+	if strings.Contains(body, `<th class="num sortable">Forecast</th>`) {
+		t.Errorf("a past month has no forecast column: it would repeat the spend")
+	}
+	_, body, _ = a.get(t, "/", signIn(t, "idp-admins"))
+	if !strings.Contains(body, `<th class="num sortable">Forecast</th>`) {
+		t.Errorf("the current month lost its forecast column")
 	}
 }
 

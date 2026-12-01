@@ -456,7 +456,8 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
 - **Spend, month over month**: the month's spend by day of month, cumulative or daily, with the
   forecast dashed to the month's end and a line for each compare month (up to 12; the first is the
   one the cards and breakdowns compare with, the previous month by default, `compare=none` for
-  none).
+  none). A compare month no setup in view sent usage for is skipped rather than drawn as $0, and
+  a past month's setups table has no forecast column.
 - **Monthly trend**: the last 12 months, the current one with its forecast remainder outlined.
 - **Model ranking over time**: each model's rank by spend per month or per day, as a bump chart, or
   its share or spend; hover for its spend, share and users. The charts run oldest to newest; their

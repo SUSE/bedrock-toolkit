@@ -39,6 +39,9 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	var d dashboard
 	if err == nil {
 		d, err = buildDashboard(v, q, now)
+		for _, m := range d.uncompared {
+			notes = notInstead(notes, m)
+		}
 		for _, n := range notes {
 			d.Notices = append(d.Notices, info(n))
 		}

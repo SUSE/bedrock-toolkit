@@ -47,6 +47,16 @@ func (q dashQuery) CompareTo() string {
 	return q.Compare[0]
 }
 
+// notInstead is notes without "Compared with m instead.": the month parseDash fell back to, which
+// had no usage to compare with.
+func notInstead(notes []string, m string) []string {
+	out := make([]string, 0, len(notes))
+	for _, n := range notes {
+		out = append(out, strings.Replace(n, fmt.Sprintf(" Compared with %s instead.", longMonth(m)), "", 1))
+	}
+	return out
+}
+
 // monthOptions is the 13 months up to cur and any older month chosen, newest first.
 func monthOptions(cur string, chosen ...string) []string {
 	m := fleet.LastMonths(cur, 13)
@@ -301,8 +311,10 @@ type topModel struct {
 
 // dashboard is the dashboard page and /api/dashboard.
 type dashboard struct {
-	Query   dashQuery     `json:"query"`
-	Summary fleet.Summary `json:"summary"`
+	// uncompared is the compare months dropped because no setup in view sent usage for them.
+	uncompared []string
+	Query      dashQuery     `json:"query"`
+	Summary    fleet.Summary `json:"summary"`
 	// AsOf is when the oldest usage file's cost export was read.
 	AsOf      string     `json:"as_of,omitempty"`
 	Charts    chartData  `json:"charts"`
@@ -466,6 +478,20 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 			}
 		}
 	}
+	// A month no setup here sent usage for isn't a $0 month: there's nothing to compare with.
+	var dropped *notice
+	var uncompared []string
+	q.Compare = slices.DeleteFunc(slices.Clone(q.Compare), func(m string) bool {
+		if len(usageOf(v.Usage[m], reports)) > 0 {
+			return false
+		}
+		uncompared = append(uncompared, m)
+		if !q.CompareAuto {
+			n := info(fmt.Sprintf("Not compared with %s: no setup here sent usage for it (not installed yet, or reporting was off).", longMonth(m)))
+			dropped = &n
+		}
+		return true
+	})
 	compare := q.CompareTo()
 	cur, prev := usageOf(v.Usage[q.Month], reports), usageOf(v.Usage[compare], reports)
 	d := dashboard{Query: q, Regions: []breakRow{}, Products: []breakRow{}, Groups: []breakRow{}, TopModels: []topModel{}, Setups: []setupRow{}}
@@ -489,6 +515,10 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	if settled != nil {
 		d.Notices = append(d.Notices, *settled)
 	}
+	if dropped != nil {
+		d.Notices = append(d.Notices, *dropped)
+	}
+	d.uncompared = uncompared
 	d.ProductOptions, d.RegionOptions = slices.Sorted(maps.Keys(products)), slices.Sorted(maps.Keys(regions))
 	for _, g := range v.Groups {
 		d.GroupOptions = append(d.GroupOptions, g.Name)
