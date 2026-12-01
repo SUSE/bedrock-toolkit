@@ -331,7 +331,7 @@ func (a *Auth) handleCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sealed == "" || a.open("login-code:"+codeID(code), sealed, &p) != nil {
-		Error(w, http.StatusBadRequest, "This sign-in link was used already or has expired. Run web login again.")
+		ErrorTitled(w, http.StatusBadRequest, "Sign-in link expired", "This sign-in link was used already or has expired. Run web login again.")
 		return
 	}
 	a.signIn(w, r, p, "/")
@@ -514,6 +514,11 @@ func random() string {
 
 // Error writes a plain error page.
 func Error(w http.ResponseWriter, code int, msg string) {
+	ErrorTitled(w, code, http.StatusText(code), msg)
+}
+
+// ErrorTitled writes a plain error page with its own heading.
+func ErrorTitled(w http.ResponseWriter, code int, title, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
@@ -522,5 +527,5 @@ func Error(w http.ResponseWriter, code int, msg string) {
 		`<body><main class="plain"><a class="logo" href="/"><img class="on-light" src="/static/suse-chameleon-light.svg" alt="SUSE" width="42" height="22">`+
 		`<img class="on-dark" src="/static/suse-chameleon-dark.svg" alt="SUSE" width="42" height="22">Bedrock Fleet</a><div class="card"><h1>%s</h1><p>%s</p>`+
 		`<p><a class="btn" href="/">Back to the fleet</a></p></div></main></body></html>`,
-		code, http.StatusText(code), http.StatusText(code), html.EscapeString(msg))
+		code, http.StatusText(code), html.EscapeString(title), html.EscapeString(msg))
 }

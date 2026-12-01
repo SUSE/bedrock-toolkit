@@ -231,6 +231,15 @@ func TestAWSSignInAndOut(t *testing.T) {
 	if p := me(t, client(), res.URL); p != nil {
 		t.Fatal("code reused")
 	}
+	if r, err := client().Get(res.URL); err != nil {
+		t.Fatal(err)
+	} else {
+		b, _ := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusBadRequest || !strings.Contains(string(b), "<h1>Sign-in link expired</h1>") {
+			t.Errorf("reused code: %d\n%s", r.StatusCode, b)
+		}
+	}
 	p := me(t, c, ap.srv.URL+"/")
 	if p == nil {
 		t.Fatal("no session")
