@@ -240,6 +240,9 @@ type Summary struct {
 	// ActiveUsers spent at least $0.01 this month; CompareActiveUsers in the whole compare month.
 	ActiveUsers        int  `json:"active_users"`
 	CompareActiveUsers *int `json:"compare_active_users,omitempty"`
+	// ActiveOf is the users onboarded in the month's usage files, as fleet report --by month counts
+	// them: unlike Onboarded, it includes setups since uninstalled or moved.
+	ActiveOf int `json:"active_of"`
 	// Onboarded, Paused and NearLimit count the installed setups' users now, from their reports.
 	Onboarded int `json:"onboarded"`
 	Paused    int `json:"paused"`
@@ -285,8 +288,12 @@ func SummarizeFleet(reports []Report, cur, prev map[string]*usage.FleetUsage, mo
 	}
 	s.Accounts = len(accounts)
 	days := UsageByDay(cur, month, pick, now)
-	for _, d := range days {
-		s.SpendUSD += d.TrackedUSD
+	// Each setup's month total, as the setups table and fleet report sum it: the files round
+	// every day, so the days can add up a few cents apart.
+	for _, u := range cur {
+		if u != nil && u.Month == month {
+			s.SpendUSD += Tracked(u, pick)
+		}
 	}
 	s.SpendUSD = cents(s.SpendUSD)
 	if s.NoUsage < s.Setups {
@@ -294,6 +301,7 @@ func SummarizeFleet(reports []Report, cur, prev map[string]*usage.FleetUsage, mo
 	}
 	for _, p := range UsageByProduct(cur, pick) {
 		s.ActiveUsers += p.ActiveUsers
+		s.ActiveOf += p.Onboarded
 	}
 	for _, r := range UsageByRegion(cur, pick.Product) {
 		if r.Key != usage.UnknownRegion && r.TrackedUSD > 0 && (pick.CallRegion == "" || r.Key == pick.CallRegion) {

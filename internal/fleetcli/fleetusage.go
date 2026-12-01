@@ -79,7 +79,7 @@ func writeFleetUsage(a *App, q fleetQuery, reports []fleet.Report, us, prev map[
 	title := "Fleet usage in " + monthName(month) + q.titleFilters()
 	asOf := "no daily data"
 	if t, err := time.Parse(time.RFC3339, out.AsOf); err == nil {
-		asOf = "cost export as of " + t.UTC().Format("Jan 2 15:04 MST")
+		asOf = "AWS billing data up to " + t.UTC().Format("Jan 2 15:04 MST")
 	}
 	if a.sharing() {
 		return writeFleetUsageShare(a, q, title, asOf, out)

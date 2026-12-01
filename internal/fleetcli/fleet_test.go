@@ -140,7 +140,8 @@ func TestWriteFleetByUser(t *testing.T) {
 		"222222222222  b   achen@example.com  longhorn  iam-user  no      yes     -                    0.00         -            -\n" +
 		"222222222222  b   zoe@example.com    rancher   sso       yes     no      -                    0.00         -            -\n" +
 		"\n3 users.\n" + userNotes +
-		"333333333333/c: 3 onboarded, not listed (it has include_emails: false).\n"
+		"1 setup (3 onboarded users) sends counts only, so its users aren't listed: include_emails is off: set include_emails: true under report: in its bedrock.yaml and run bedrock-admin apply.\n" +
+		"  333333333333/c (3 onboarded)\n"
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -251,7 +252,7 @@ func TestWriteFleetUsage(t *testing.T) {
 		want        []string
 		not         []string
 	}{
-		{"product", "", []string{"Fleet usage in May 2026 (2 setups, cost export as of May 13 20:00 UTC)",
+		{"product", "", []string{"Fleet usage in May 2026 (2 setups, AWS billing data up to May 13 20:00 UTC)",
 			"PRODUCT  SETUPS  ACTIVE  SPEND (USD)\nrancher       2     3/4        15.00  ████████████████████████\nsuma          1     1/1         1.00  █▋\ntotal         2     4/5        16.00\n",
 			"No daily data from 2/b"}, []string{"3/gone"}},
 		{"product", "suma", []string{", product suma", "suma          1     1/1         1.00"}, []string{"rancher", "total"}},

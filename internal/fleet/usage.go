@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -180,16 +181,13 @@ func UsageByProduct(us map[string]*usage.FleetUsage, pick Pick) []ProductUsage {
 }
 
 // UsageByDay sums the setups per day of month, through today, of the usage pick keeps. Days from
-// the oldest setup's export time on are partial in the current month.
+// UsageAsOf on are partial in the current month.
 func UsageByDay(us map[string]*usage.FleetUsage, month string, pick Pick, now time.Time) []DayUsage {
 	by := map[string]*DayUsage{}
-	var oldest time.Time
+	oldest, _ := time.Parse(time.RFC3339, UsageAsOf(us))
 	for _, u := range us {
 		if u == nil {
 			continue
-		}
-		if t, err := time.Parse(time.RFC3339, u.AsOf); err == nil && (oldest.IsZero() || t.Before(oldest)) {
-			oldest = t
 		}
 		for _, d := range u.Days {
 			t := by[d.Date]
@@ -235,15 +233,64 @@ func UsageProducts(us map[string]*usage.FleetUsage) []string {
 	return slices.Sorted(maps.Keys(set))
 }
 
-// UsageAsOf is the oldest export time of the setups, or "".
+// UsageAsOf is the oldest export time of the setups whose export is current, or "": a file more
+// than UsageFreshness behind the newest one (an export that stopped, or a setup that moved) doesn't
+// hold the others back; StoppedExports names those.
 func UsageAsOf(us map[string]*usage.FleetUsage) string {
-	oldest := ""
+	newest := ""
 	for _, u := range us {
-		if u.AsOf != "" && (oldest == "" || u.AsOf < oldest) {
+		if u != nil && u.AsOf > newest {
+			newest = u.AsOf
+		}
+	}
+	t, err := time.Parse(time.RFC3339, newest)
+	if err != nil {
+		return ""
+	}
+	oldest := newest
+	for _, u := range us {
+		if a, err := time.Parse(time.RFC3339, u.AsOf); err == nil && t.Sub(a) <= UsageFreshness && u.AsOf < oldest {
 			oldest = u.AsOf
 		}
 	}
 	return oldest
+}
+
+// Stopped is an installed setup whose cost export stopped: its usage file of the month was last
+// read at AsOf, more than UsageFreshness before the other setups' files.
+type Stopped struct {
+	Account string `json:"account"`
+	ID      string `json:"id"`
+	AsOf    string `json:"as_of"`
+}
+
+// StoppedExports is the installed setups among reports whose usage file in us lags the newest by
+// more than UsageFreshness, oldest first.
+func StoppedExports(reports []Report, us map[string]*usage.FleetUsage) []Stopped {
+	newest := ""
+	for _, u := range us {
+		if u != nil && u.AsOf > newest {
+			newest = u.AsOf
+		}
+	}
+	t, err := time.Parse(time.RFC3339, newest)
+	if err != nil {
+		return nil
+	}
+	var out []Stopped
+	for _, r := range reports {
+		u := us[Key(r.Account, r.ID)]
+		if r.Status != StatusActive || u == nil {
+			continue
+		}
+		if a, err := time.Parse(time.RFC3339, u.AsOf); err == nil && t.Sub(a) > UsageFreshness {
+			out = append(out, Stopped{Account: r.Account, ID: r.ID, AsOf: u.AsOf})
+		}
+	}
+	slices.SortFunc(out, func(a, b Stopped) int {
+		return cmp.Or(cmp.Compare(a.AsOf, b.AsOf), cmp.Compare(a.Account, b.Account), cmp.Compare(a.ID, b.ID))
+	})
+	return out
 }
 
 // MonthUsage is one month across setups.

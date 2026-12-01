@@ -242,8 +242,10 @@ SPEND is the user's budget's this month; FORECAST the end of the month at the pa
 `apply` shows `-` until the next daily run). It is where the models were called, as billed: with
 cross-region inference that is the region the user called, not where the model ran.
 
-A setup that sends counts only gets one line saying why: `include_emails: false`, or an older
-`bedrock-admin` (ask the team to upgrade and apply). `--json` prints the same as `users` (and
+Setups that send counts only are listed after the table, grouped by why, with what to do: in most
+cases set `include_emails: true` under `report:` in the setup's `bedrock.yaml` and run
+`bedrock-admin apply` (versions before 1.1.0 need an upgrade first). The web app shows one notice
+per reason, with the setups behind a disclosure. `--json` prints the same as `users` (and
 `not_listed`); `--json` without `--by` has every report's `people`, for scripts. `--by user` can't
 be used with `--format`: csv and `markdown` never list users or emails, as they are for sharing.
 
@@ -255,7 +257,7 @@ take `--product` to keep one team, and `--month YYYY-MM` for an earlier month:
 
 ```text
 $ bedrock-fleet report --by product
-Fleet usage in October 2026 (2 setups, cost export as of Oct 21 05:00 UTC)
+Fleet usage in October 2026 (2 setups, AWS billing data up to Oct 21 05:00 UTC)
 PRODUCT    SETUPS  ACTIVE  SPEND (USD)
 longhorn        1    6/22       380.00  ████████████████████████
 rancher         1    2/12        57.10  ███▋
@@ -264,7 +266,7 @@ total           2   10/37       469.40
 ACTIVE: users who spent at least $0.01 in the month, of those onboarded. SPEND is tracked spend of personal roles.
 
 $ bedrock-fleet report --by day --product longhorn
-Fleet usage in October 2026, product longhorn (2 setups, cost export as of Oct 21 05:00 UTC)
+Fleet usage in October 2026, product longhorn (2 setups, AWS billing data up to Oct 21 05:00 UTC)
 DATE        ACTIVE  SPEND (USD)
 2026-10-01       3        12.40   ███████▊
 ...

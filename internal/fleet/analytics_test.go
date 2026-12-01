@@ -207,3 +207,21 @@ func TestThrough(t *testing.T) {
 		t.Fatalf("day 0: %+v", got)
 	}
 }
+
+// The headline spend and onboarded users are fleet report's: each setup's month total, even when
+// the rounded days add up a few cents apart, and the users of setups since moved.
+func TestSummarizeFleetMatchesReport(t *testing.T) {
+	now := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	reports := []Report{{Account: "111122223333", ID: "p", Status: StatusActive, ReportedAt: now, Users: Counts{Onboarded: 4}}}
+	day := func(d string, usd float64) usage.FleetDay { return usage.FleetDay{Date: d, TrackedUSD: usd, ActiveUsers: 1} }
+	cur := map[string]*usage.FleetUsage{
+		Key("111122223333", "p"): {Month: "2026-05", Days: []usage.FleetDay{day("2026-05-01", 0.33), day("2026-05-02", 0.33)},
+			Products: []usage.FleetProduct{{Product: "web", Onboarded: 4, ActiveUsers: 1, TrackedUSD: 0.67}}},
+		Key("444455556666", "moved"): {Month: "2026-05", Days: []usage.FleetDay{day("2026-05-01", 1)},
+			Products: []usage.FleetProduct{{Product: "web", Onboarded: 3, ActiveUsers: 2, TrackedUSD: 1}}},
+	}
+	s := SummarizeFleet(reports, cur, nil, "2026-05", "", Pick{}, now)
+	if s.SpendUSD != 1.67 || s.ActiveUsers != 3 || s.ActiveOf != 7 || s.Onboarded != 4 {
+		t.Fatalf("%+v", s)
+	}
+}

@@ -130,3 +130,24 @@ func TestUseTrackedSpend(t *testing.T) {
 		t.Errorf("without a current usage file of the report's month, budgets' spend stays: %+v", reports[2:])
 	}
 }
+
+func TestUsageAsOfSkipsStoppedExports(t *testing.T) {
+	us := map[string]*usage.FleetUsage{
+		Key("1", "a"): fleetUsage("1", "a", "2026-05-20T10:00:00Z", nil),
+		Key("1", "b"): fleetUsage("1", "b", "2026-05-20T04:00:00Z", nil),
+		Key("2", "c"): fleetUsage("2", "c", "2026-05-03T18:00:00Z", nil), // stopped
+		Key("2", "d"): fleetUsage("2", "d", "", nil),                     // not billed yet
+	}
+	if got := UsageAsOf(us); got != "2026-05-20T04:00:00Z" {
+		t.Errorf("UsageAsOf = %q", got)
+	}
+	rs := []Report{{Account: "1", ID: "a", Status: StatusActive}, {Account: "1", ID: "b", Status: StatusActive},
+		{Account: "2", ID: "c", Status: StatusActive}, {Account: "2", ID: "d", Status: StatusActive}}
+	if got := StoppedExports(rs, us); len(got) != 1 || got[0].ID != "c" {
+		t.Errorf("StoppedExports = %+v", got)
+	}
+	rs[2].Status = StatusMoved
+	if got := StoppedExports(rs, us); len(got) != 0 {
+		t.Errorf("a moved setup's export isn't stopped: %+v", got)
+	}
+}

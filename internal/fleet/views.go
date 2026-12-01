@@ -209,6 +209,16 @@ type UserList struct {
 	Users []UserRow `json:"users"`
 	// NotListed are the installed setups with users that send counts only, and why.
 	NotListed []string `json:"not_listed,omitempty"`
+	// CountsOnly are the same setups, grouped by why.
+	CountsOnly []CountsOnly `json:"counts_only,omitempty"`
+}
+
+// CountsOnly is the setups that send counts only for one reason (Why, with what to do), and their
+// onboarded users.
+type CountsOnly struct {
+	Why       string   `json:"why"`
+	Setups    []string `json:"setups"`
+	Onboarded int      `json:"onboarded"`
 }
 
 // ListUsers lists the users of the installed setups of reports, by account, id and email; product
@@ -228,7 +238,14 @@ func ListUsers(reports []Report, product string, names map[string]string) UserLi
 		}
 		if len(r.People) == 0 {
 			if product == "" || slices.ContainsFunc(ReportProducts(r), func(p ProductSummary) bool { return p.Product == product }) {
-				out.NotListed = append(out.NotListed, fmt.Sprintf("%s/%s: %d onboarded, not listed (%s)", r.Account, r.ID, r.Users.Onboarded, NoPeopleWhy(r)))
+				why := NoPeopleWhy(r)
+				out.NotListed = append(out.NotListed, fmt.Sprintf("%s/%s: %d onboarded, not listed (%s)", r.Account, r.ID, r.Users.Onboarded, why))
+				i := slices.IndexFunc(out.CountsOnly, func(c CountsOnly) bool { return c.Why == why })
+				if i < 0 {
+					out.CountsOnly, i = append(out.CountsOnly, CountsOnly{Why: why}), len(out.CountsOnly)
+				}
+				c := &out.CountsOnly[i]
+				c.Setups, c.Onboarded = append(c.Setups, fmt.Sprintf("%s/%s (%d onboarded)", r.Account, r.ID, r.Users.Onboarded)), c.Onboarded+r.Users.Onboarded
 			}
 			continue
 		}
@@ -244,10 +261,21 @@ func ListUsers(reports []Report, product string, names map[string]string) UserLi
 	return out
 }
 
-// NoPeopleWhy is why a report with users lists none.
+// NoPeopleWhy is why a report with users lists none, and what to do. Released versions send
+// include_emails only when it's true, so a missing one means off, or a version before EmailsSince.
 func NoPeopleWhy(r Report) string {
-	if r.IncludeEmails == nil {
-		return fmt.Sprintf("bedrock-admin %s sends counts only; upgrade it and apply", r.Version)
+	if VersionBefore(r.Version, EmailsSince) {
+		return fmt.Sprintf("bedrock-admin %s can't list users: upgrade to %s or later, set include_emails: true under report: in bedrock.yaml and apply", r.Version, EmailsSince)
 	}
-	return "it has include_emails: false"
+	return "include_emails is off: set include_emails: true under report: in its bedrock.yaml and run bedrock-admin apply"
+}
+
+// Summary is one line on the setups: "18 setups (215 onboarded users) send counts only, so their
+// users aren't listed: <why>".
+func (c CountsOnly) Summary() string {
+	n, them := fmt.Sprintf("%d setups (%d onboarded users) send", len(c.Setups), c.Onboarded), "their"
+	if len(c.Setups) == 1 {
+		n, them = fmt.Sprintf("1 setup (%d onboarded users) sends", c.Onboarded), "its"
+	}
+	return fmt.Sprintf("%s counts only, so %s users aren't listed: %s", n, them, c.Why)
 }

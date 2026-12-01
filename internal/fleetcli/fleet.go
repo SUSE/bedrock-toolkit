@@ -462,7 +462,7 @@ spend lags up to a day. fleet show <account>/<id> shows one setup in full.
 --by user lists the users of the installed setups in the --account accounts (required: one
 account's users at a time, not the whole fleet's): one line per user with id, email, product, kind,
 set up, paused, the regions they called from, their budget's spend and limit, and their forecast. It takes --id and --product to narrow it. A setup with include_emails: false, or
-on an older bedrock-admin without include_emails: true, sends counts only; a line says which.
+without include_emails: true (off unless set), sends counts only; a line says why and what to do.
 ACTIVE is the users who spent at least $0.01 this month, of those onboarded, from the setup's daily
 usage file ("-" when the setup doesn't send one yet). SPEND is that file's tracked spend of the
 setup's own personal roles; without the file, or when its cost export is more than 2 days older
@@ -902,8 +902,11 @@ func writeFleetByUser(a *App, reports []fleet.Report, product string, names map[
 		a.Printf("CALLED FROM: the regions the user called models from this month, as billed (the daily report only), the most spend first.\n" +
 			"SPEND is the user's budget's this month; FORECAST the end of the month at the pace so far.\n")
 	}
-	for _, n := range out.NotListed {
-		a.Printf("%s.\n", n)
+	for _, c := range out.CountsOnly {
+		a.Printf("%s.\n", c.Summary())
+		for _, x := range c.Setups {
+			a.Printf("  %s\n", x)
+		}
 	}
 	return nil
 }
