@@ -7,13 +7,13 @@
 <div class="card"><div class="chead"><div><h3>Group admins</h3><div class="hint">Each fleet group's IAM readers: the web app and, through its access point, the CLI</div></div></div>
 <div class="scroll"><table id="access-groups" data-table><thead><tr><th class="sortable">Group</th><th class="sortable">Members</th><th class="sortable">IAM readers</th></tr></thead><tbody>
 {{range $a.Groups}}<tr><td class="key" title="{{.Name}}"><a href="/?group={{.Name}}">{{.Name}}</a></td><td class="chips">{{range .Members}}<code title="{{acct .}}">{{acct .}}</code>{{else}}<span class="hint">none</span>{{end}}</td><td class="chips">{{range .Readers}}<code title="{{.}}">{{.}}</code>{{else}}<span class="hint">none</span>{{end}}</td></tr>
-{{else}}<tr><td colspan="4" class="empty">No groups yet: <code>bedrock-fleet group add</code> makes one.</td></tr>{{end}}
+{{else}}<tr><td colspan="4" class="empty"><span>No groups yet: <code>bedrock-fleet group add</code> makes one.</span></td></tr>{{end}}
 </tbody></table></div></div>
 </div>
 <div class="grid"><div class="card"><div class="chead"><div><h3>Account admins</h3><div class="hint">IAM roles that see one account's setups, or one setup, and their users (web app only)</div></div></div>
 <div class="scroll"><table id="access-accounts" data-table><thead><tr><th class="sortable">Account</th><th class="sortable">Roles (whole account)</th><th>Single setups</th></tr></thead><tbody>
 {{range $a.Accounts}}{{$m := .}}<tr><td class="key" title="{{acct .Account}}"><a href="/setups?account={{.Account}}">{{acct .Account}}</a></td><td class="chips">{{range .Roles}}<code title="{{.}}">{{.}}</code>{{else}}<span class="muted">–</span>{{end}}</td><td class="chips">{{range .SetupIDs}}<span class="nowrap"><a href="/setups/{{$m.Account}}/{{.}}">{{.}}</a>: {{range (index $m.Setups .).Roles}}<code title="{{.}}">{{.}}</code>{{end}}</span> {{else}}<span class="muted">–</span>{{end}}</td></tr>
-{{else}}<tr><td colspan="3" class="empty">No account admins yet: <code>bedrock-fleet account set</code> adds one.</td></tr>{{end}}
+{{else}}<tr><td colspan="3" class="empty"><span>No account admins yet: <code>bedrock-fleet account set</code> adds one.</span></td></tr>{{end}}
 </tbody></table></div></div>
 </div>
 <div class="card"><div class="chead"><div><h3>People</h3><div class="hint">Everyone who has signed in or been refused, with their last attempt; every event under <a href="/audit">Sign-ins</a></div></div></div>

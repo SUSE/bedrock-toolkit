@@ -62,7 +62,7 @@
 <div class="chead"><div><h3>Top models · {{short $d.Query.Month}}</h3><div class="hint">Spend · rank change vs the month before</div></div><a href="/models?month={{$d.Query.Month}}">View all</a></div>
 <table class="fit"><thead><tr><th>#</th><th>Model</th><th class="num">Spend</th><th class="num opt">Users</th><th class="num">Δ rank</th></tr></thead><tbody>
 {{range $d.TopModels}}<tr><td>{{.Rank}}</td><td class="key" title="{{.Model}}">{{.Model}}</td><td class="num">${{dollars .USD}}</td><td class="num opt">{{.Users}}</td><td class="num delta">{{if .Change}}{{$c := derefi .Change}}{{if gt $c 0}}<span class="good">▲ {{$c}}</span>{{else if lt $c 0}}<span class="bad">▼ {{mul -1 $c}}</span>{{else}}<span class="flat">—</span>{{end}}{{else}}<span class="flat">new</span>{{end}}</td></tr>
-{{else}}<tr><td colspan="5" class="empty">{{if $d.ModelsUnsplit}}Not split by model yet: see Models.{{else}}No model usage this month yet.{{end}}</td></tr>{{end}}
+{{else}}<tr><td colspan="5" class="empty"><span>{{if $d.ModelsUnsplit}}Not split by model yet: see Models.{{else}}No model usage this month yet.{{end}}</span></td></tr>{{end}}
 </tbody></table>
 </div>
 </div>
@@ -93,6 +93,6 @@
 
 {{/* ranktable: a model ranking as a table, newest period first, rows by the newest period's rank; one per period and metric, the chart's choice shown. */}}
 {{define "ranktable"}}{{$r := .R}}{{$m := .Metric}}{{$n := len $r.Periods}}<table class="ranktable" data-table data-for="{{.Period}}-{{$m}}"{{if not (and (eq .Period "monthly") (eq $m "rank"))}} hidden{{end}}><thead><tr><th class="sortable">Model</th>{{range $k, $i := newest $n}}<th class="sortable num"{{if eq $k 0}} aria-sort="{{if eq $m "rank"}}ascending{{else}}descending{{end}}"{{end}}>{{if eq $.Period "daily"}}{{index $r.Periods $i}}{{else}}{{short (index $r.Periods $i)}}{{end}}</th>{{end}}</tr></thead><tbody>
-{{range $r.Models}}{{$ps := .Periods}}<tr><td>{{.Model}}</td>{{range newest $n}}{{$x := index $ps .}}<td class="num">{{if not $x.Rank}}—{{else if eq $m "rank"}}#{{$x.Rank}}{{else if eq $m "share"}}{{printf "%.1f" $x.SharePercent}}%{{else}}${{money $x.TrackedUSD}}{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty">No model usage yet.</td></tr>{{end}}
+{{range $r.Models}}{{$ps := .Periods}}<tr><td>{{.Model}}</td>{{range newest $n}}{{$x := index $ps .}}<td class="num">{{if not $x.Rank}}—{{else if eq $m "rank"}}#{{$x.Rank}}{{else if eq $m "share"}}{{printf "%.1f" $x.SharePercent}}%{{else}}${{money $x.TrackedUSD}}{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty"><span>No model usage yet.</span></td></tr>{{end}}
 </tbody></table>{{end}}
 {{define "charttable"}}<span class="seg" data-view><button type="button" data-v="chart" aria-pressed="true">Chart</button><button type="button" data-v="table" aria-pressed="false">Table</button></span>{{end}}

@@ -739,6 +739,10 @@ Sign-Ins Filter And Page
     Should Be Equal    ${path}    /audit?event=denied&role=group
     ${empty}=    Get Text    table#audit-t tbody td.empty
     Should Be Equal    ${empty}    No sign-ins match these filters.
+    Set Viewport Size    390    800
+    ${off}=    Run JavaScript    (() => { const m = document.querySelector('table#audit-t td.empty > span').getBoundingClientRect(), b = document.querySelector('table#audit-t').closest('.scroll').getBoundingClientRect(); return m.left < b.left - 1 || m.right > b.right + 1; })()
+    Should Not Be True    ${off}    in a narrow window, an empty table's message stays in view
+    Set Viewport Size    1440    900
     Go To    /audit?role=group
     @{emails}=    Get Texts    table#audit-t tbody td:nth-child(3)
     Should Not Be Empty    ${emails}

@@ -213,9 +213,11 @@ select{padding-right:28px}
 .hb.c0 rect{fill:var(--c0)}.hb.c1 rect{fill:var(--c1)}.hb.c2 rect{fill:var(--c2)}.hb.c3 rect{fill:var(--c3)}.hb.c4 rect{fill:var(--c4)}.hb.c5 rect{fill:var(--c5)}.hb.c6 rect{fill:var(--c6)}.hb.c7 rect{fill:var(--c7)}
 .empty{color:var(--muted);font-size:13px;padding:20px 8px;text-align:center}
 td.empty{border-bottom:0}
+/* In a table wider than its box, the message stays in view rather than centred off-screen. */
+td.empty>span{display:block;position:sticky;left:8px;width:calc(100cqw - 16px);max-width:100%}
 
 /* Tables */
-.scroll{overflow-x:auto}
+.scroll{overflow-x:auto;container-type:inline-size}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;color:var(--muted);font-weight:500;font-size:12px;padding:8px;border-bottom:1px solid var(--line);background:var(--panel2);white-space:nowrap;position:sticky;top:0}
 th.sortable{cursor:pointer;user-select:none}th.sortable:hover{color:var(--text)}

@@ -58,7 +58,7 @@
 <td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.SpendUSD}}">${{money .SpendUSD}}</td>
 <td class="num" data-v="{{with .LimitPercent}}{{.}}{{end}}">{{with .LimitPercent}}{{pct .}}{{else}}—{{end}}</td>
 <td class="num" data-v="{{with .ForecastUSD}}{{.}}{{end}}">{{with .ForecastUSD}}${{money .}}{{else}}—{{end}}</td></tr>
-{{else}}<tr><td colspan="7" class="empty">No users listed.</td></tr>{{end}}
+{{else}}<tr><td colspan="7" class="empty"><span>No users listed.</span></td></tr>{{end}}
 </tbody></table></div>
 </section>
 </div>
