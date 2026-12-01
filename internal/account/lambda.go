@@ -112,12 +112,17 @@ func mergeKeys(a, b map[string]string) map[string]bool {
 
 func (e *Env) monthlyLambda(ctx context.Context) ([]*plan.Item, error) {
 	region, account := e.Cfg.Region, e.C.Account
-	lr, err := e.roleItem(ctx, "1.4", "Lambda role "+policy.LambdaRole(e.Cfg.ID),
-		LambdaRoleSpec(region, account, e.Cfg.ID, e.Cfg.CostExport.Bucket, e.Cfg.CostExport.SnapshotPrefix, e.Cfg.ExportPrefix(), e.Cfg.Report.Bucket))
+	// The Lambda and its roles carry cost_export.tags too, so an org cleanup job that spares the
+	// bucket spares the daily run as well.
+	ls := LambdaRoleSpec(region, account, e.Cfg.ID, e.Cfg.CostExport.Bucket, e.Cfg.CostExport.SnapshotPrefix, e.Cfg.ExportPrefix(), e.Cfg.Report.Bucket)
+	ls.Tags = e.keptTags()
+	lr, err := e.roleItem(ctx, "1.4", "Lambda role "+policy.LambdaRole(e.Cfg.ID), ls)
 	if err != nil {
 		return nil, err
 	}
-	sr, err := e.roleItem(ctx, "1.4", "scheduler role "+policy.SchedulerRole(e.Cfg.ID), SchedulerRoleSpec(region, account, e.Cfg.ID))
+	ss := SchedulerRoleSpec(region, account, e.Cfg.ID)
+	ss.Tags = e.keptTags()
+	sr, err := e.roleItem(ctx, "1.4", "scheduler role "+policy.SchedulerRole(e.Cfg.ID), ss)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +170,7 @@ func (e *Env) function(ctx context.Context) (*plan.Item, error) {
 				Architectures: []ltypes.Architecture{ltypes.ArchitectureArm64},
 				Code:          &ltypes.FunctionCode{ZipFile: zip}, Timeout: aws.Int32(300), MemorySize: aws.Int32(LambdaMemoryMB),
 				Description: aws.String(lambdaDescription),
-				Environment: &ltypes.Environment{Variables: env}, Tags: e.tags()}
+				Environment: &ltypes.Environment{Variables: env}, Tags: e.keptTags()}
 			// A new role can't be assumed by Lambda for a few seconds.
 			err := iamrole.Retry(ctx, 90*time.Second, func(err error) bool {
 				var ip *ltypes.InvalidParameterValueException
@@ -197,15 +202,23 @@ func (e *Env) function(ctx context.Context) (*plan.Item, error) {
 		change = strings.TrimPrefix(change+fmt.Sprintf("; memory %d → %d MB", aws.ToInt32(c.MemorySize), LambdaMemoryMB), "; ")
 	}
 	envChanged := change != ""
+	addTags, tagDetails := lambdaTags(got.Tags, e.Cfg.CostExport.Tags)
+	tagsChanged := len(addTags) > 0
 	if codeChanged {
 		it.Details = append(it.Details, "update code (deployed code differs from this bedrock-admin's)")
 	}
 	if envChanged {
 		it.Details = append(it.Details, change)
 	}
-	if codeChanged || envChanged {
+	it.Details = append(it.Details, tagDetails...)
+	if codeChanged || envChanged || tagsChanged {
 		it.Op = plan.Update
 		it.Apply = func(ctx context.Context) error {
+			if tagsChanged {
+				if _, err := e.C.Lambda.TagResource(ctx, &lambda.TagResourceInput{Resource: c.FunctionArn, Tags: addTags}); err != nil {
+					return fmt.Errorf("tagging Lambda %s: %w", policy.LambdaName(e.Cfg.ID), err)
+				}
+			}
 			w := lambda.NewFunctionUpdatedV2Waiter(e.C.Lambda)
 			get := &lambda.GetFunctionInput{FunctionName: aws.String(policy.LambdaName(e.Cfg.ID))}
 			if codeChanged {
@@ -230,6 +243,22 @@ func (e *Env) function(ctx context.Context) (*plan.Item, error) {
 		}
 	}
 	return it, nil
+}
+
+// lambdaTags are the tags of want that have lacks or has with another value, for TagResource, which
+// only adds: tags not in want are never removed. details say why, for the plan.
+func lambdaTags(have, want map[string]string) (map[string]string, []string) {
+	merged, details := tagUpdate(have, want)
+	if merged == nil {
+		return nil, nil
+	}
+	add := map[string]string{}
+	for k, v := range want {
+		if have[k] != v {
+			add[k] = v
+		}
+	}
+	return add, details
 }
 
 // ScheduleID reads the bedrock-admin id from a schedule's description (schedules have no tags).

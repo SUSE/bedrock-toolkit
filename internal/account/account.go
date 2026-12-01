@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
@@ -50,6 +51,17 @@ func (e *Env) owned(it *plan.Item, id string) bool {
 }
 
 func (e *Env) tags() map[string]string { return map[string]string{policy.IDTag: e.Cfg.ID} }
+
+// keptTags are the tags of the resources an org cleanup job must leave alone: cost_export.tags and
+// bedrock-admin:id.
+func (e *Env) keptTags() map[string]string {
+	t := maps.Clone(e.Cfg.CostExport.Tags)
+	if t == nil {
+		t = map[string]string{}
+	}
+	maps.Copy(t, e.tags())
+	return t
+}
 
 // Plan observes every step and returns its items, each with an Apply func when it's a change.
 func (e *Env) Plan(ctx context.Context) ([]*plan.Item, error) {

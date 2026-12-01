@@ -375,7 +375,7 @@ defaults:
 cost_export:                    # optional; these are the defaults
   bucket: bedrock-cur-111122223333-acmeprod
   prefix: cur
-  tags: {}                      # extra bucket tags, such as one your org's cleanup job requires
+  tags: {}                      # extra tags on the bucket and the daily-run Lambda, such as one your org's cleanup job requires
 
 web_search:                     # optional, see step 10
   enabled: false
@@ -414,7 +414,7 @@ users:                          # or: users: !include users.yaml
 | `cost_export.name` | Export name. Default `bedrock-cur-<id>` (the `shared_with` id when set). |
 | `cost_export.shared_with` | Optional, for a new setup only. The id of another setup in the account whose cost export and bucket this setup reads instead of making its own; see [More than five setups in one account](#more-than-five-setups-in-one-account). Not with `cost_export.tags`. |
 | `cost_export.snapshot_prefix` | Where the Lambda writes snapshots in the bucket. Default `bedrock-admin/snapshots`, or `bedrock-admin/snapshots-<id>` with `shared_with`. |
-| `cost_export.tags` | Optional. Extra tags on the cost export bucket, as a map. Use it when a cleanup job in your org deletes buckets without a certain tag, for example `tags: {pcw_ignore: "1"}`. `apply` sets them when it creates the bucket and adds missing or changed ones later; it never removes tags. At most 49 (S3 allows 50 tags per bucket and bedrock-admin uses one for `bedrock-admin:id`); keys may not start with `aws:` or be `bedrock-admin:id`. |
+| `cost_export.tags` | Optional. Extra tags, as a map, on the cost export bucket and on the resources of the daily run: the Lambda `bedrock-monthly-unpause-<id>` and its two roles (`bedrock-monthly-unpause-<id>` and `bedrock-monthly-unpause-scheduler-<id>`). Use it when a cleanup job in your org deletes resources without a certain tag, for example `tags: {pcw_ignore: "1"}`; without the Lambda, usage stops reaching the central report. `apply` sets them when it creates each resource and adds missing or changed ones later (shown in `plan`); it never removes tags. The EventBridge Scheduler schedules can't be tagged (they're in the default group), so a cleaner that deletes untagged schedules still removes them; `apply` recreates them. At most 49 (S3 allows 50 tags per bucket and bedrock-admin uses one for `bedrock-admin:id`); keys may not start with `aws:` or be `bedrock-admin:id`. |
 | `report.bucket`, `report.region` | Optional. The central report bucket and its region, from your central admin; see [Central reporting](#central-reporting-optional). Both or neither. |
 | `report.include_emails` | Default true: the report lists each user's email, kind, product, set up and paused. False sends counts only. |
 

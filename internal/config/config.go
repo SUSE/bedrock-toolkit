@@ -78,8 +78,8 @@ type CostExport struct {
 	// SharedWith is the id of another setup in the account whose cost export this setup reads
 	// instead of creating its own (AWS allows 5 exports per account); for new setups only.
 	SharedWith string `yaml:"shared_with,omitempty" json:"shared_with,omitempty"`
-	// Tags are extra tags on the bucket, such as ones an org cleanup job requires; apply adds or
-	// corrects them and never removes tags.
+	// Tags are extra tags on the bucket, the daily-run Lambda and its two roles, such as ones an org
+	// cleanup job requires; apply adds or corrects them and never removes tags.
 	Tags map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
 }
 

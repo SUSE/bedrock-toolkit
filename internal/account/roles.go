@@ -103,7 +103,9 @@ func newPolicyVersion(ctx context.Context, c *iam.Client, arn, doc string) error
 // roleItem plans one account-level role.
 func (e *Env) roleItem(ctx context.Context, step, label string, s iamrole.Spec) (*plan.Item, error) {
 	it := e.item(step, label)
-	s.Tags = e.tags()
+	if s.Tags == nil {
+		s.Tags = e.tags()
+	}
 	st, err := iamrole.Observe(ctx, e.C.IAM, s)
 	if err != nil {
 		return nil, err
