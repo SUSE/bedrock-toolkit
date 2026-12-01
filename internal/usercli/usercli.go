@@ -23,6 +23,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/sso"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 	"github.com/SUSE/bedrock-toolkit/internal/users"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 // DefaultProfile is the profile setup writes.
@@ -69,6 +70,8 @@ type App struct {
 	Now func() time.Time
 	// Login signs in for the login command; nil means the real sign-in.
 	Login *sso.Login
+	// Web signs in to the fleet web app for web login; nil means the real one.
+	Web *weblogin.Command
 }
 
 // New returns the CLI with the real AWS calls and the process streams.
@@ -105,6 +108,7 @@ monthly budget, and checks that it works.
   bedrock setup
   bedrock claude       (tests Claude Code, prints its settings)
   bedrock usage        (this month's spend against your budget)
+  bedrock web login    (opens your usage in the fleet web app, when your company runs one)
 
 Exit codes: 0 ok, 1 error, 2 a check failed.`,
 		Version: a.Version,
@@ -112,7 +116,7 @@ Exit codes: 0 ok, 1 error, 2 a check failed.`,
 	root.SetIn(a.In)
 	root.SetOut(a.Out)
 	root.SetErr(a.Err)
-	root.AddCommand(a.configureCmd(), a.loginCmd(), a.setupCmd(), a.doctorCmd(), a.claudeCmd(), a.usageCmd(), a.modelsCmd(), a.whoamiCmd())
+	root.AddCommand(a.configureCmd(), a.loginCmd(), a.setupCmd(), a.doctorCmd(), a.claudeCmd(), a.usageCmd(), a.modelsCmd(), a.whoamiCmd(), a.webCmd())
 	return root
 }
 

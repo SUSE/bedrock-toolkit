@@ -9,6 +9,7 @@ import (
 
 	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/cliapp"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 // App holds the global flags, the streams and fleet report's state.
@@ -25,6 +26,8 @@ type App struct {
 	// GroupsFile is where fleet group use saves groups; "" means
 	// ~/.config/bedrock-admin/fleet-groups.json.
 	GroupsFile string
+	// Web signs in to the fleet web app for web login; nil means the real one.
+	Web *weblogin.Command
 }
 
 // New returns an App on the process's streams.
@@ -45,6 +48,7 @@ and for the admins who may read some of them.
   bedrock-fleet show      show one setup: its configuration, usage and users
   bedrock-fleet group     let a group admin read a team's setups (add, remove, list, show, use)
   bedrock-fleet account   let account admins see their accounts in the web app (set, remove, list)
+  bedrock-fleet web login sign in to the fleet web app (bedrock-fleet-web) with your AWS identity
 
 Admins of the setups then add the report: section that fleet init prints to their bedrock.yaml and
 run bedrock-admin apply. They can write their own account's reports only, and not read the

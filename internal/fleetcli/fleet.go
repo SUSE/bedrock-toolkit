@@ -33,7 +33,7 @@ var (
 
 // commands are the fleet commands, bedrock-fleet's subcommands.
 func (a *App) commands() []*cobra.Command {
-	return []*cobra.Command{a.fleetInitCmd(), a.fleetReportCmd(), a.fleetShowCmd(), a.fleetGroupCmd(), a.fleetAccountCmd()}
+	return []*cobra.Command{a.fleetInitCmd(), a.fleetReportCmd(), a.fleetShowCmd(), a.fleetGroupCmd(), a.fleetAccountCmd(), a.webCmd()}
 }
 
 // reportBucket is a central report bucket and its region.
