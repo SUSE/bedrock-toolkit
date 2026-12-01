@@ -132,6 +132,26 @@ go run ./cmd/bedrock-fleet-web
 Open <http://localhost:8080>. With `BEDROCK_FLEET_DEV_ROLE` set to one of `team-a`'s readers instead
 you see what `team-a`'s admins see, and with a `bedrock-user-<id>-<name>` role, a user's My usage.
 
+### On your machine, against a real bucket
+
+To check the app against a real fleet without deploying it, sign in to the central account and run:
+
+```bash
+make web-local PROFILE=central-admin
+```
+
+It builds the binaries and serves <http://localhost:8080> in pull mode, read-only: it lists and
+reads the report bucket (`bedrock-reports-<account>`, or `BUCKET=`) and never writes to it. The
+copy lives in SQLite under `~/.cache/bedrock-fleet-web/`, and the role you're signed in as is the
+global admin (`GLOBAL_ROLES=` to change it). Sign in with real AWS sign-in:
+
+```bash
+bedrock-fleet web login http://localhost:8080 --profile central-admin
+```
+
+`PORT=` picks another port. `NOW=2026-12-01T09:00:00Z` sets the app's clock, to see a date such as
+the first of a month; see [`BEDROCK_FLEET_NOW`](#settings).
+
 To look around without AWS, `tests/e2e/run.sh web-preview` serves a year of sample data from a fake
 bucket: a global admin on <http://127.0.0.1:8088> and a group admin on <http://localhost:8089>.
 
@@ -349,6 +369,7 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | `BEDROCK_FLEET_RESYNC_INTERVAL` (`resync_interval`) | `1h` | Event mode's safety re-read; at least `5m` |
 | `BEDROCK_FLEET_LISTEN` (`listen`) | `:8080` | |
 | `BEDROCK_FLEET_DEV_ROLE` (`dev_role`) | | Local sign-in as this role or IAM user ARN, instead of AWS sign-in; loopback only |
+| `BEDROCK_FLEET_NOW` | | For tests only: the app's clock starts at this time (`2026-12-01T09:00:00Z` or `2026-12-01`, UTC) and logs a warning. Sign-in keeps the real clock. `bedrock-fleet` reads it too |
 | `BEDROCK_FLEET_ACCOUNT_NAMES`, `_FILE` (`account_names`) | | Names shown next to account IDs, as `111122223333=Production,444455556666=Dev` (a file may put one per line, with `#` comments) |
 
 Changing a group's readers or an account mapping takes effect within seconds in event mode

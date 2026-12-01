@@ -38,6 +38,7 @@ You need Go (the version in `go.mod`) and, for linting, `golangci-lint`.
 | `make test` | `go test ./...` |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
+| `make web-local PROFILE=<profile>` | Serves `bedrock-fleet-web` on localhost against that account's real report bucket, read-only, with SQLite (`PORT=`, `BUCKET=`, `NOW=`) |
 | `make e2e SUITE=<suite>` | `tests/e2e/run.sh <suite>` |
 | `make clean` | Removes `bin/`, `dist/` and the generated Lambda package |
 

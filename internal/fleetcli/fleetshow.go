@@ -30,7 +30,7 @@ configuration and users are always the latest report's.`,
   bedrock-fleet show 111122223333/team-a --json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, now := cmd.Context(), time.Now().UTC()
+			ctx, now := cmd.Context(), a.Time().UTC()
 			account, id, ok := strings.Cut(args[0], "/")
 			if !ok || account == "" || id == "" {
 				return fmt.Errorf("%q: want <account>/<id>, such as 111122223333/team-a", args[0])

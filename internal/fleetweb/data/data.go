@@ -263,6 +263,8 @@ type Loader struct {
 	// Interval is how often the generation is checked (default 15s).
 	Interval time.Duration
 	Log      *slog.Logger
+	// Now is the clock that picks the months to load; nil means time.Now.
+	Now func() time.Time
 
 	cur  atomic.Pointer[Snapshot]
 	mu   sync.Mutex
@@ -314,6 +316,9 @@ func (l *Loader) load(ctx context.Context) error {
 		return nil
 	}
 	now := time.Now().UTC()
+	if l.Now != nil {
+		now = l.Now().UTC()
+	}
 	from := fleet.LastMonths(now.Format("2006-01"), Months)[0]
 	objs, err := l.Store.Load(ctx, from)
 	if err != nil {

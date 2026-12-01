@@ -4,11 +4,15 @@ package fleetcli
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/cliapp"
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
@@ -72,6 +76,15 @@ Exit codes: 0 ok, 1 error, 2 ran fine but found a problem (a --dry-run that woul
 
 // Main runs the CLI and returns the exit code.
 func (a *App) Main(ctx context.Context, args []string) int {
+	clock, err := fleet.EnvClock(os.Getenv)
+	if err != nil {
+		_, _ = fmt.Fprintln(a.Err, "Error:", err)
+		return 1
+	}
+	if clock != nil {
+		a.Now = clock
+		_, _ = fmt.Fprintf(a.Err, "Warning: %s is set: the clock reads %s, for tests only.\n", fleet.NowEnv, clock().UTC().Format(time.RFC3339))
+	}
 	root := a.Root()
 	root.SetArgs(args)
 	return cli.Run(ctx, root, a.Err)

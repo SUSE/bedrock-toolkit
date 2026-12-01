@@ -230,7 +230,14 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		}
 	})
 
-	loader := &data.Loader{Store: st, Log: log}
+	clock, err := fleet.EnvClock(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if clock != nil {
+		log.Warn("test clock: the reports are read as of a set time, not now", "env", fleet.NowEnv, "now", clock().UTC().Format(time.RFC3339))
+	}
+	loader := &data.Loader{Store: st, Log: log, Now: clock}
 	in := &ingest.Ingester{S3: s3c, Bucket: cfg.Bucket, Store: st, OnChange: loader.Kick}
 	ctl := &ingest.Controller{In: in, SQS: sqsc, QueueURL: cfg.QueueURL, Discover: *cfg.DiscoverQueue,
 		PullInterval: cfg.PullInterval, ResyncInterval: cfg.ResyncInterval, Log: log}
@@ -266,7 +273,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		log.Warn("sign-in requests go to a test STS endpoint, not AWS", "endpoint", cfg.STSEndpoint)
 	}
 	srv := &web.Server{Auth: au, Data: loader, Ingest: ctl, Store: st, GlobalRoles: cfg.GlobalRoles, AccountNames: cfg.AccountNames, Version: version, Log: log,
-		AuditRetention: cfg.AuditRetention}
+		AuditRetention: cfg.AuditRetention, Now: clock}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

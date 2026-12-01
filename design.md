@@ -758,7 +758,9 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   Sign-ins, denials and sign-outs are audited with the role ARN and session name. A local sign-in
   as a fixed role (`BEDROCK_FLEET_DEV_ROLE`) replaces AWS sign-in for development and refuses a
   non-loopback listen address; `BEDROCK_FLEET_STS_ENDPOINT` (tests only, logged as a warning)
-  points the check at a fake STS.
+  points the check at a fake STS. `BEDROCK_FLEET_NOW` (tests only, logged as a warning) starts the
+  app's and `bedrock-fleet`'s clock at a fixed time, for month-boundary tests; sign-in and sessions
+  keep the real clock.
 - **Authorization** (`data.Resolve`, `Snapshot.For`): roles come from the session's role ARN,
   matched exactly or by a glob (`*`, in the role name only) by `fleet.MatchRole`: a role in
   `BEDROCK_FLEET_GLOBAL_ROLES` makes a global admin, a group's `readers` a group admin, an account
