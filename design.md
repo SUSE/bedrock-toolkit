@@ -894,19 +894,24 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   service account token on other clusters (the chart's `aws.webIdentity`), IAM Roles Anywhere's
   signing helper as a loopback metadata sidecar (the image has no shell, so `credential_process`
   can't run), and a static key only as a last resort.
-- **Deployment** (`deploy/`): `docker/Dockerfile`; `aws/bedrock-fleet-web-ecs.yaml`, ECS Express Mode
-  (`AWS::ECS::ExpressGatewayService`) on Fargate with RDS PostgreSQL, the secrets in Secrets
-  Manager (a generated database password rather than RDS's managed one, which rotates under
-  running tasks) and the least-privilege task role (App Runner is closed to new customers from
-  2026-04-30); `helm/bedrock-fleet-web`, with probes, an Ingress, an IRSA-ready service account,
-  secrets from an existing Secret, a web identity, extra volumes and sidecars, and an optional
-  throwaway PostgreSQL. Express Mode assigns the
-  URL, so the first deploy runs with a placeholder base URL until the stack is updated with it,
-  unless a custom domain is given: then the stack adds its ACM certificate to the Express Mode
-  listener (`AWS::ElasticLoadBalancingV2::ListenerCertificate`), a custom resource adds the name to
-  the host condition of the Express-managed listener rule (rather than a rule of its own, which
-  Express Mode's deployments wouldn't move between target groups), and an optional Route 53 alias
-  points at the load balancer. `DatabaseAuth=iam` runs `db setup-iam` in a one-off Fargate task
+- **Deployment** (`deploy/`): `docker/Dockerfile`; `aws/bedrock-fleet-web-ecs.yaml`, an ECS
+  service on Fargate behind an internet-facing network load balancer with Elastic IPs, with RDS
+  PostgreSQL, the secrets in Secrets Manager (a generated database password rather than RDS's
+  managed one, which rotates under running tasks) and the least-privilege task role (App Runner is
+  closed to new customers from 2026-04-30); `helm/bedrock-fleet-web`, with probes, an Ingress, an
+  IRSA-ready service account, secrets from an existing Secret, a web identity, extra volumes and
+  sidecars, and an optional throwaway PostgreSQL. The ECS stack first used ECS Express Mode, but
+  its URL and addresses change and can't be allow-listed, and every deploy took about ten
+  minutes. Fixed IPs let IT add plain A records and firewall rules: one Elastic IP by default, a
+  second zone and IP with `SecondIp=true`; each Elastic IP is its own resource with deletion
+  policy `Retain` (or an existing allocation), so adding or removing a zone updates the load
+  balancer's subnet mappings in place and keeps the first IP. The load balancer terminates TLS
+  with an ACM certificate (TLS 1.3/1.2 policy), or forwards plain TCP on port 80 for a test
+  before DNS exists, and preserves the client's IP towards IP targets, so the audit log needs no
+  trusted proxy. Its security group admits `AllowedCidr` only and may reach the tasks on 8080
+  only; the tasks accept only that security group, and run in public subnets with a public IP so
+  that no NAT gateway is needed. Deploys are rolling (100% minimum, 200% maximum) with the
+  deployment circuit breaker. `DatabaseAuth=iam` runs `db setup-iam` in a one-off Fargate task
   from a custom resource before the service starts.
 - **Database IAM authentication** (`BEDROCK_FLEET_DATABASE_IAM_AUTH`): on RDS or Aurora the app
   makes a 15-minute IAM token for each new connection (pgx `BeforeConnect`, signed in the

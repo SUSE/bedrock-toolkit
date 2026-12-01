@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  bedrock-fleet-web, the fleet web app of bedrock-toolkit, on ECS Express Mode (Fargate behind an HTTPS
-  load balancer) with RDS PostgreSQL. Deploy it in the report bucket's account and region. See
-  fleet-web-guide.md.
+  bedrock-fleet-web, the fleet web app of bedrock-toolkit, on ECS Fargate behind a network load
+  balancer with fixed public IPs (Elastic IPs), with RDS PostgreSQL. Deploy it in the report bucket's
+  account and region. See fleet-web-guide.md.
 
 Parameters:
   Image:
@@ -15,25 +15,27 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      The app's https URL, the one people pass to web login (sign-in requests are signed for it).
-      Leave it empty with DomainName (it becomes https://DomainName). Without either, deploy once,
-      then update the stack with the Endpoint output.
+      The app's URL, the one people pass to web login (sign-in requests are signed for it). Leave it
+      empty with DomainName (it becomes https://DomainName). Without a certificate, http works only
+      on localhost: see the guide for testing through a local forward before DNS is set up.
   DomainName:
     Type: String
     Default: ""
     Description: >-
-      Optional custom domain, for example fleet.example.com, so the URL is known on the first
-      deploy. Needs CertificateArn.
+      Optional domain, for example fleet.example.com, pointed at the PublicIps output (A records)
+      or, with HostedZoneId, by the stack. Needs CertificateArn.
   CertificateArn:
     Type: String
     Default: ""
-    Description: With DomainName, an ACM certificate for it in this region
+    Description: >-
+      An ACM certificate in this region for DomainName: the load balancer then terminates TLS on
+      port 443. Without it, it forwards plain TCP on port 80, for testing before DNS is set up.
   HostedZoneId:
     Type: String
     Default: ""
     Description: >-
       Optional Route 53 hosted zone of DomainName, for an alias record to the load balancer.
-      Without it, point DomainName at the DnsTarget output yourself.
+      Without it, point DomainName at the PublicIps output yourself (one A record per IP).
   GlobalRoles:
     Type: String
     AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$"
@@ -50,7 +52,7 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: >-
-      Create an STS interface endpoint (private DNS) in ServiceSubnetIds (at most one subnet per
+      Create an STS interface endpoint (private DNS) in PublicSubnetIds (at most one subnet per
       zone), so sign-in checks for this region's STS stay in the VPC. Leave false if the VPC has one
       already. Sign-ins signed for another region's STS or the global one still need internet access.
   AccountNames:
@@ -64,13 +66,36 @@ Parameters:
     Description: How long the Sign-ins page keeps events, in days such as 365d; 0 keeps them forever
   VpcId:
     Type: AWS::EC2::VPC::Id
-  VpcCidr:
-    Type: String
-    AllowedPattern: "^[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}$"
-    Description: The VPC's CIDR (aws ec2 describe-vpcs --vpc-ids <id> --query 'Vpcs[0].CidrBlock'). Express Mode's load balancer has its addresses there, so the app believes its X-Forwarded-For and logs the client's IP.
-  ServiceSubnetIds:
+  PublicSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: Subnets of the tasks, which pull the image from ghcr.io - public subnets (the tasks get a public IP) or private subnets with a NAT gateway. Express Mode puts the load balancer in public subnets of this VPC.
+    Description: >-
+      Public subnets (a route to an internet gateway), in different zones. The load balancer gets
+      an Elastic IP in the first one, and with SecondIp=true in the second one too. The tasks run
+      in the same subnets with a public IP, to pull the image and reach S3 and STS without a NAT
+      gateway; only the load balancer may connect to them.
+  SecondIp:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Add a second zone with a second Elastic IP, so the app stays reachable when a zone fails.
+      Turning it on or off later keeps the first IP; turning it off keeps the second Elastic IP
+      too (release it, or pass it back as SecondIpAllocationId).
+  IpAllocationId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(eipalloc-[0-9a-f]+)?$"
+    Description: Optional existing Elastic IP (its allocation ID) for the first zone, instead of a new one
+  SecondIpAllocationId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(eipalloc-[0-9a-f]+)?$"
+    Description: With SecondIp=true, an optional existing Elastic IP for the second zone
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    AllowedPattern: "^[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}$"
+    Description: Who may connect to the load balancer, for example your office's range, or your own /32 while testing
   DatabaseSubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
     Description: At least two private subnets, in different zones, for the database
@@ -84,10 +109,13 @@ Parameters:
     Description: >-
       How the app signs in to the database: a password from Secrets Manager, or IAM tokens (the
       stack then runs bedrock-fleet-web db setup-iam once in a task to create the fleet_app user).
-  MaxTasks:
+  TaskCount:
     Type: Number
-    Default: 2
+    Default: 1
     MinValue: 1
+    Description: >-
+      How many tasks run. One is enough for most fleets; deploys start the new task before
+      stopping the old one, so there is no downtime either way.
 
 Rules:
   DomainNeedsCertificate:
@@ -107,6 +135,10 @@ Conditions:
   HasDomain: !Not [!Equals [!Ref DomainName, ""]]
   HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
   UseIAM: !Equals [!Ref DatabaseAuth, iam]
+  HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
+  TwoIps: !Equals [!Ref SecondIp, "true"]
+  NewIp: !Equals [!Ref IpAllocationId, ""]
+  NewSecondIp: !And [!Condition TwoIps, !Equals [!Ref SecondIpAllocationId, ""]]
 
 Resources:
   # Least privilege: read the bucket, and receive and delete its events. No writes.
@@ -171,18 +203,6 @@ Resources:
                 Action: secretsmanager:GetSecretValue
                 Resource: [!Ref DatabaseSecret, !Ref SessionSecret]
 
-  InfrastructureRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: {Service: ecs.amazonaws.com}
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices
-
   # Not RDS's managed password: it rotates every 7 days, and the tasks read it only when they start.
   DatabaseSecret:
     Type: AWS::SecretsManager::Secret
@@ -202,11 +222,39 @@ Resources:
         PasswordLength: 48
         ExcludePunctuation: true
 
+  # The load balancer keeps the client's IP (client IP preservation), so the tasks see it as the
+  # peer address and the Sign-ins page logs it without trusting any X-Forwarded-For. The tasks
+  # still accept connections only from the load balancer's security group.
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: bedrock-fleet-web load balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: !If [HasCertificate, 443, 80]
+          ToPort: !If [HasCertificate, 443, 80]
+          CidrIp: !Ref AllowedCidr
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          DestinationSecurityGroupId: !Ref TaskSecurityGroup
+
   TaskSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: bedrock-fleet-web tasks
       VpcId: !Ref VpcId
+
+  LoadBalancerIntoTasks:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref TaskSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
 
   # Sign-in checks call STS with the person's signed request: the task role needs no STS rights.
   StsEndpointSecurityGroup:
@@ -229,7 +277,7 @@ Resources:
       ServiceName: !Sub com.amazonaws.${AWS::Region}.sts
       VpcEndpointType: Interface
       PrivateDnsEnabled: true
-      SubnetIds: !Ref ServiceSubnetIds
+      SubnetIds: !Ref PublicSubnetIds
       SecurityGroupIds: [!Ref StsEndpointSecurityGroup]
 
   DatabaseSecurityGroup:
@@ -272,9 +320,8 @@ Resources:
 
   # IAM authentication: run "bedrock-fleet-web db setup-iam" once, as the master user, in a task in
   # the tasks' subnets, before the service starts. It creates the tables and the fleet_app user.
-  SetupCluster:
+  Cluster:
     Type: AWS::ECS::Cluster
-    Condition: UseIAM
 
   SetupLogs:
     Type: AWS::Logs::LogGroup
@@ -328,10 +375,10 @@ Resources:
                 Action: ecs:RunTask
                 Resource: !Ref SetupTask
                 Condition:
-                  ArnEquals: {ecs:cluster: !GetAtt SetupCluster.Arn}
+                  ArnEquals: {ecs:cluster: !GetAtt Cluster.Arn}
               - Effect: Allow
                 Action: ecs:DescribeTasks
-                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${SetupCluster}/*
+                Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${Cluster}/*
               - Effect: Allow
                 Action: iam:PassRole
                 Resource: !GetAtt ExecutionRole.Arn
@@ -370,7 +417,7 @@ Resources:
 
           def run(p, context):
               subnets = p["Subnets"]
-              # Like Express Mode: a public IP in public subnets (a default route to an internet
+              # Like the service: a public IP in public subnets (a default route to an internet
               # gateway), to pull the image from ghcr.io. Private subnets need a NAT gateway.
               public = any(is_public(s) for s in ec2.describe_subnets(SubnetIds=subnets)["Subnets"])
               out = ecs.run_task(cluster=p["Cluster"], taskDefinition=p["TaskDefinition"], launchType="FARGATE", count=1,
@@ -406,155 +453,151 @@ Resources:
     Properties:
       ServiceToken: !GetAtt SetupFunction.Arn
       User: fleet_app
-      Cluster: !Ref SetupCluster
+      Cluster: !Ref Cluster
       TaskDefinition: !Ref SetupTask
-      Subnets: !Ref ServiceSubnetIds
+      Subnets: !Ref PublicSubnetIds
       SecurityGroup: !Ref TaskSecurityGroup
       LogGroup: !Ref SetupLogs
 
-  Service:
-    Type: AWS::ECS::ExpressGatewayService
+  # Retained when the stack or the load balancer goes, so the IPs your DNS points at survive.
+  Ip:
+    Type: AWS::EC2::EIP
+    Condition: NewIp
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
-      ServiceName: bedrock-fleet-web
+      Domain: vpc
+      Tags: [{Key: Name, Value: bedrock-fleet-web}]
+
+  SecondIpAddress:
+    Type: AWS::EC2::EIP
+    Condition: NewSecondIp
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Domain: vpc
+      Tags: [{Key: Name, Value: bedrock-fleet-web-2}]
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: network
+      Scheme: internet-facing
+      SecurityGroups: [!Ref LoadBalancerSecurityGroup]
+      SubnetMappings:
+        - SubnetId: !Select [0, !Ref PublicSubnetIds]
+          AllocationId: !If [NewIp, !GetAtt Ip.AllocationId, !Ref IpAllocationId]
+        - !If
+          - TwoIps
+          - SubnetId: !Select [1, !Ref PublicSubnetIds]
+            AllocationId: !If [NewSecondIp, !GetAtt SecondIpAddress.AllocationId, !Ref SecondIpAllocationId]
+          - !Ref AWS::NoValue
+      LoadBalancerAttributes:
+        - {Key: load_balancing.cross_zone.enabled, Value: "true"}
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Protocol: TCP
+      Port: 8080
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /readyz
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - {Key: preserve_client_ip.enabled, Value: "true"}
+        # Requests take milliseconds; a long drain only slows deploys down.
+        - {Key: deregistration_delay.timeout_seconds, Value: "20"}
+
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: !If [HasCertificate, TLS, TCP]
+      Port: !If [HasCertificate, 443, 80]
+      Certificates: !If [HasCertificate, [{CertificateArn: !Ref CertificateArn}], !Ref AWS::NoValue]
+      SslPolicy: !If [HasCertificate, ELBSecurityPolicy-TLS13-1-2-2021-06, !Ref AWS::NoValue]
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
       Cpu: "512"
       Memory: "1024"
+      RuntimePlatform: {CpuArchitecture: X86_64, OperatingSystemFamily: LINUX}
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
-      InfrastructureRoleArn: !GetAtt InfrastructureRole.Arn
       TaskRoleArn: !GetAtt TaskRole.Arn
-      HealthCheckPath: /readyz
+      ContainerDefinitions:
+        - Name: app
+          Image: !Ref Image
+          Command: [serve]
+          PortMappings: [{ContainerPort: 8080, Protocol: tcp}]
+          # The app stops taking requests and finishes the ones in flight on SIGTERM.
+          StopTimeout: 30
+          Environment:
+            # Until BaseUrl is set, web login is refused (it signs for the URL); the ingest still runs.
+            - Name: BEDROCK_FLEET_BASE_URL
+              Value: !If [HasBaseUrl, !Ref BaseUrl, !If [HasDomain, !Sub "https://${DomainName}", "https://set-base-url.invalid"]]
+            - {Name: BEDROCK_FLEET_BUCKET, Value: !Ref Bucket}
+            - {Name: BEDROCK_FLEET_REGION, Value: !Ref AWS::Region}
+            # With IAM, the user comes from DatabaseSetup, so the service starts after it.
+            - Name: BEDROCK_FLEET_DATABASE_URL
+              Value: !Sub
+                - postgres://${User}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
+                - User: !If [UseIAM, !GetAtt DatabaseSetup.User, fleet]
+            - !If [UseIAM, {Name: BEDROCK_FLEET_DATABASE_IAM_AUTH, Value: "true"}, !Ref AWS::NoValue]
+            - {Name: BEDROCK_FLEET_GLOBAL_ROLES, Value: !Ref GlobalRoles}
+            - {Name: BEDROCK_FLEET_SESSION_TTL, Value: !Ref SessionTTL}
+            - {Name: BEDROCK_FLEET_ACCOUNT_NAMES, Value: !Ref AccountNames}
+            - {Name: BEDROCK_FLEET_AUDIT_RETENTION, Value: !Ref AuditRetention}
+          Secrets:
+            - !If [UseIAM, !Ref AWS::NoValue, {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}]
+            - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+
+  # Rolling deploys: the new task starts and turns healthy before the old one stops; a task that
+  # never turns healthy rolls the deploy back.
+  # Not "Service": that was the Express Mode service of earlier versions, and a resource can't change type.
+  AppService:
+    Type: AWS::ECS::Service
+    DependsOn: Listener
+    Properties:
+      ServiceName: bedrock-fleet-web
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      TaskDefinition: !Ref TaskDefinition
+      DesiredCount: !Ref TaskCount
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker: {Enable: true, Rollback: true}
       NetworkConfiguration:
-        Subnets: !Ref ServiceSubnetIds
-        SecurityGroups: [!Ref TaskSecurityGroup]
-      ScalingTarget:
-        MinTaskCount: 1
-        MaxTaskCount: !Ref MaxTasks
-      PrimaryContainer:
-        Image: !Ref Image
-        ContainerPort: 8080
-        Command: [serve]
-        Environment:
-          # Until BaseUrl is set, web login is refused (it signs for the URL); the ingest still runs.
-          - Name: BEDROCK_FLEET_BASE_URL
-            Value: !If [HasBaseUrl, !Ref BaseUrl, !If [HasDomain, !Sub "https://${DomainName}", "https://set-base-url.invalid"]]
-          - {Name: BEDROCK_FLEET_BUCKET, Value: !Ref Bucket}
-          - {Name: BEDROCK_FLEET_REGION, Value: !Ref AWS::Region}
-          # With IAM, the user comes from DatabaseSetup, so the service starts after it.
-          - Name: BEDROCK_FLEET_DATABASE_URL
-            Value: !Sub
-              - postgres://${User}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
-              - User: !If [UseIAM, !GetAtt DatabaseSetup.User, fleet]
-          - !If [UseIAM, {Name: BEDROCK_FLEET_DATABASE_IAM_AUTH, Value: "true"}, !Ref AWS::NoValue]
-          - {Name: BEDROCK_FLEET_GLOBAL_ROLES, Value: !Ref GlobalRoles}
-          - {Name: BEDROCK_FLEET_SESSION_TTL, Value: !Ref SessionTTL}
-          - {Name: BEDROCK_FLEET_ACCOUNT_NAMES, Value: !Ref AccountNames}
-          - {Name: BEDROCK_FLEET_AUDIT_RETENTION, Value: !Ref AuditRetention}
-          - {Name: BEDROCK_FLEET_TRUSTED_PROXIES, Value: !Ref VpcCidr}
-        Secrets:
-          - !If [UseIAM, !Ref AWS::NoValue, {Name: BEDROCK_FLEET_DATABASE_PASSWORD, ValueFrom: !Sub "${DatabaseSecret}:password::"}]
-          - {Name: BEDROCK_FLEET_SESSION_SECRET, ValueFrom: !Ref SessionSecret}
-
-  # A custom domain: its certificate on Express Mode's HTTPS listener, and its name as a host of
-  # the service's listener rule (Express Mode owns the rule; a custom resource adds the host).
-  DomainCertificate:
-    Type: AWS::ElasticLoadBalancingV2::ListenerCertificate
-    Condition: HasDomain
-    Properties:
-      ListenerArn: !GetAtt Service.ECSManagedResourceArns.IngressPath.ListenerArn
-      Certificates:
-        - CertificateArn: !Ref CertificateArn
-
-  DomainFunctionRole:
-    Type: AWS::IAM::Role
-    Condition: HasDomain
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: {Service: lambda.amazonaws.com}
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-      Policies:
-        - PolicyName: add-host
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: elasticloadbalancing:ModifyRule
-                Resource: !GetAtt Service.ECSManagedResourceArns.IngressPath.ListenerRuleArn
-              - Effect: Allow
-                Action: [elasticloadbalancing:DescribeRules, elasticloadbalancing:DescribeLoadBalancers]
-                Resource: "*"
-
-  DomainFunction:
-    Type: AWS::Lambda::Function
-    Condition: HasDomain
-    Properties:
-      Description: bedrock-fleet-web, adds the custom domain to the Express Mode listener rule
-      Runtime: python3.13
-      Handler: index.handler
-      Timeout: 60
-      Role: !GetAtt DomainFunctionRole.Arn
-      Code:
-        ZipFile: |
-          import boto3
-          import cfnresponse
-
-          elb = boto3.client("elbv2")
-
-          def handler(event, context):
-              p = event["ResourceProperties"]
-              old = event.get("OldResourceProperties", {})
-              data = {}
-              try:
-                  if event["RequestType"] == "Delete":
-                      edit(p["RuleArn"], remove=p["DomainName"])
-                  else:
-                      if old and (old["DomainName"] != p["DomainName"] or old["RuleArn"] != p["RuleArn"]):
-                          edit(old["RuleArn"], remove=old["DomainName"])
-                      edit(p["RuleArn"], add=p["DomainName"])
-                      lb = elb.describe_load_balancers(LoadBalancerArns=[p["LoadBalancerArn"]])["LoadBalancers"][0]
-                      data = {"DNSName": lb["DNSName"], "CanonicalHostedZoneID": lb["CanonicalHostedZoneId"]}
-                  cfnresponse.send(event, context, cfnresponse.SUCCESS, data, p["DomainName"])
-              except Exception as e:
-                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, event.get("PhysicalResourceId", p["DomainName"]), reason=str(e)[:900])
-
-          def edit(rule, add=None, remove=None):
-              try:
-                  r = elb.describe_rules(RuleArns=[rule])["Rules"][0]
-              except elb.exceptions.RuleNotFoundException:
-                  if remove:
-                      return
-                  raise
-              conds, changed = [], False
-              for c in r["Conditions"]:
-                  c = dict(c)
-                  if any(k.endswith("Config") for k in c):
-                      c.pop("Values", None)  # ModifyRule takes the values or the config, not both
-                  if c["Field"] == "host-header":
-                      values = c["HostHeaderConfig"]["Values"]
-                      keep = [v for v in values if not remove or v.lower() != remove.lower()]
-                      if add and add.lower() not in [v.lower() for v in keep]:
-                          keep.append(add)
-                      changed = keep != values
-                      c["HostHeaderConfig"] = {"Values": keep}
-                  conds.append(c)
-              # A rule without a host condition already matches every name.
-              if changed:
-                  elb.modify_rule(RuleArn=rule, Conditions=conds)
-
-  DomainHost:
-    Type: Custom::BedrockFleetDomain
-    Condition: HasDomain
-    DependsOn: DomainCertificate
-    Properties:
-      ServiceToken: !GetAtt DomainFunction.Arn
-      DomainName: !Ref DomainName
-      RuleArn: !GetAtt Service.ECSManagedResourceArns.IngressPath.ListenerRuleArn
-      LoadBalancerArn: !GetAtt Service.ECSManagedResourceArns.IngressPath.LoadBalancerArn
-      # Run again on each deploy, in case Express Mode rewrote the rule.
-      Image: !Ref Image
+        AwsvpcConfiguration:
+          Subnets: !If [TwoIps, !Ref PublicSubnetIds, [!Select [0, !Ref PublicSubnetIds]]]
+          SecurityGroups: [!Ref TaskSecurityGroup]
+          AssignPublicIp: ENABLED
+      LoadBalancers:
+        - ContainerName: app
+          ContainerPort: 8080
+          TargetGroupArn: !Ref TargetGroup
 
   DomainRecord:
     Type: AWS::Route53::RecordSet
@@ -564,17 +607,24 @@ Resources:
       Name: !Ref DomainName
       Type: A
       AliasTarget:
-        DNSName: !GetAtt DomainHost.DNSName
-        HostedZoneId: !GetAtt DomainHost.CanonicalHostedZoneID
+        DNSName: !GetAtt LoadBalancer.DNSName
+        HostedZoneId: !GetAtt LoadBalancer.CanonicalHostedZoneID
 
 Outputs:
+  PublicIps:
+    Description: >-
+      The load balancer's fixed IPs (or the allocation IDs you passed). Point DomainName at them, one
+      A record each, unless HostedZoneId did it
+    Value: !If
+      - TwoIps
+      - !Join [",", [!If [NewIp, !Ref Ip, !Ref IpAllocationId], !If [NewSecondIp, !Ref SecondIpAddress, !Ref SecondIpAllocationId]]]
+      - !If [NewIp, !Ref Ip, !Ref IpAllocationId]
+  LoadBalancerDnsName:
+    Description: The load balancer's own name, which resolves to the same IPs
+    Value: !GetAtt LoadBalancer.DNSName
   Endpoint:
-    Description: The app's URL. Set BaseUrl to it (or use your domain); people sign in with bedrock-fleet web login <BaseUrl> or bedrock web login <BaseUrl>.
-    Value: !GetAtt Service.Endpoint
-  DnsTarget:
-    Condition: HasDomain
-    Description: Point DomainName at this name (an alias or CNAME), unless HostedZoneId did it
-    Value: !GetAtt DomainHost.DNSName
+    Description: The URL people pass to bedrock-fleet web login or bedrock web login
+    Value: !If [HasBaseUrl, !Ref BaseUrl, !If [HasDomain, !Sub "https://${DomainName}", "set BaseUrl or DomainName"]]
   TaskRoleArn:
     Description: The app's identity; it may only read the bucket and receive its events
     Value: !GetAtt TaskRole.Arn

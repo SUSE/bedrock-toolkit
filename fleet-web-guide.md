@@ -107,7 +107,7 @@ sha256:<digest>
 ```
 
 Then use `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest>`. Where the app runs
-needs egress to `ghcr.io`; on AWS, see [ECS Express Mode](#on-aws-ecs-express-mode). Any registry
+needs egress to `ghcr.io`; on AWS, see [ECS with fixed IPs](#on-aws-ecs-with-fixed-ips). Any registry
 the platform can pull from works too, if you copy the image there. To build it yourself:
 `make image` (the tag `bedrock-fleet-web`).
 
@@ -152,15 +152,15 @@ docker run -p 8080:8080 \
 With SQLite, mount a volume and use `sqlite:/data/fleet.db`; run one instance only. For the AWS
 credentials, see [AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs).
 
-### On AWS: ECS Express Mode
+### On AWS: ECS with fixed IPs
 
 [`deploy/aws/bedrock-fleet-web-ecs.yaml`](deploy/aws/bedrock-fleet-web-ecs.yaml) runs the app on Fargate
-behind an HTTPS load balancer with ECS Express Mode, with RDS PostgreSQL in private subnets. The
+behind a network load balancer with a fixed public IP (an Elastic IP), with RDS PostgreSQL in
+private subnets. The load balancer terminates TLS with your ACM certificate. The
 database password and the session key are generated into Secrets Manager. The task role may only
-read the bucket and receive its events. The tasks pull the image from `ghcr.io`, which has no VPC
-endpoint: give the stack public `ServiceSubnetIds` (the tasks, and the one-off `db setup-iam` task,
-then get a public IP) or private subnets with a NAT gateway. They need that egress for STS too,
-unless you add `StsVpcEndpoint=true` (an STS interface endpoint in the VPC, for this region's
+read the bucket and receive its events. The tasks run in the public subnets with a public IP, to
+pull the image from `ghcr.io` and reach S3 and STS without a NAT gateway; only the load balancer may
+connect to them. Add `StsVpcEndpoint=true` for an STS interface endpoint in the VPC (this region's
 STS). In the bucket's account and region:
 
 ```text
@@ -168,24 +168,73 @@ $ aws cloudformation deploy --stack-name bedrock-fleet-web --template-file deplo
     --capabilities CAPABILITY_IAM --parameter-overrides \
     Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest> \
     Bucket=bedrock-reports-111122223333 \
-    'GlobalRoles=arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*' VpcId=vpc-0abc VpcCidr=10.0.0.0/16 ServiceSubnetIds=subnet-0a,subnet-0b \
-    DatabaseSubnetIds=subnet-0c,subnet-0d
+    'GlobalRoles=arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*' \
+    DomainName=fleet.example.com CertificateArn=arn:aws:acm:us-east-1:111122223333:certificate/<id> \
+    VpcId=vpc-0abc PublicSubnetIds=subnet-0a,subnet-0b DatabaseSubnetIds=subnet-0c,subnet-0d
 $ aws cloudformation describe-stacks --stack-name bedrock-fleet-web --query 'Stacks[0].Outputs'
 ```
 
-`VpcCidr` is the VPC's CIDR (`aws ec2 describe-vpcs --vpc-ids vpc-0abc --query 'Vpcs[0].CidrBlock'`):
-the load balancer's addresses are in it, so the app believes the `X-Forwarded-For` it adds and the
-Sign-ins page shows each client's IP. `AuditRetention` (default `365d`, `0` for forever) is how
-long sign-ins are kept.
+| Parameter | Default | |
+| --- | --- | --- |
+| `DomainName`, `CertificateArn` | | The app's name and an ACM certificate for it in this region. The URL becomes `https://<DomainName>` |
+| `HostedZoneId` | | A Route 53 zone of `DomainName`: the stack adds an alias record. Without it, ask for A records (below) |
+| `BaseUrl` | `https://<DomainName>` | Only to override the URL, for example for a test through a local forward |
+| `PublicSubnetIds` | | Public subnets in different zones. The load balancer's IP is in the first one |
+| `SecondIp` | `false` | `true` adds the second subnet's zone with a second IP, so a zone failure doesn't take the app down. Turning it on or off keeps the first IP |
+| `IpAllocationId`, `SecondIpAllocationId` | | Existing Elastic IPs to use instead of new ones, for example ones IT already allow-listed |
+| `AllowedCidr` | `0.0.0.0/0` | Who may connect, for example your VPN's range |
+| `TaskCount` | `1` | Tasks to run. Deploys start the new task before stopping the old one, so one task has no downtime on deploys |
+| `AuditRetention` | `365d` | How long sign-ins are kept; `0` keeps them forever |
 
-Without a domain, the service's URL is known only once it exists: deploy again with
-`BaseUrl=https://<Endpoint>`; until then `web login` is refused. With your own domain, the URL is
-known up front: add `DomainName=fleet.example.com` and `CertificateArn=` an ACM certificate for it
-in the region. The stack adds
-the certificate to the Express Mode listener and the name to the service's listener rule, and, with
-`HostedZoneId`, an alias record in that Route 53 zone; otherwise point the name at the `DnsTarget`
-output. Express Mode owns that rule; the stack adds the name again on each deploy, but an Express
-Mode change made outside the stack can drop it.
+The Elastic IPs are kept when the stack is updated or deleted (deletion policy `Retain`), so an
+allow-list or DNS record that uses them stays right; release one with `aws ec2 release-address`
+once it's no longer needed. After `SecondIp=true`, the second IP serves within a few minutes; wait
+for it before turning it off again, or the update fails and rolls back.
+
+The load balancer keeps each client's IP (client IP preservation), so the Sign-ins page shows it
+without trusting any `X-Forwarded-For`. A deploy takes about two minutes (rolling, with a circuit
+breaker that rolls back a task that never becomes ready).
+
+#### What to ask IT
+
+1. A certificate, which you request in the stack's account and region:
+
+   ```text
+   $ aws acm request-certificate --domain-name fleet.example.com --validation-method DNS
+   $ aws acm describe-certificate --certificate-arn <arn> \
+       --query 'Certificate.DomainValidationOptions[0].ResourceRecord'
+   ```
+
+   Then ask: "Please add the CNAME record `<Name>` with the value `<Value>` to the `example.com`
+   zone, to validate an AWS certificate for fleet.example.com." Once ACM says `ISSUED`, deploy
+   with `CertificateArn`.
+2. After the deploy: "Please add an A record `fleet.example.com` pointing to `<PublicIps>` (one
+   record per IP). These IPs are fixed." Without your own domain, `LoadBalancerDnsName` resolves
+   to the same IPs, but a certificate can't be issued for it.
+
+Before DNS and the certificate exist, test with `CertificateArn` empty (plain TCP on port 80),
+`AllowedCidr=<your IP>/32` and `BaseUrl=http://localhost:18080`. Forward that port to the IP, for
+example `socat TCP-LISTEN:18080,fork,reuseaddr TCP:<PublicIps>:80`, and run
+`bedrock-fleet web login http://localhost:18080`: sign-in over http is allowed on localhost only.
+
+#### Cost
+
+About 55 USD a month in us-east-1 with one IP and one task, before data transfer:
+
+| Item | USD/month |
+| --- | --- |
+| Network load balancer (plus a few cents of NLCU for this traffic) | 16.4 |
+| Public IPv4 addresses: the Elastic IP and the task's public IP, 3.65 each | 7.3 |
+| Fargate, 0.5 vCPU and 1 GB | 18 |
+| RDS `db.t4g.micro` and 20 GB gp3 | 14.3 |
+
+`SecondIp=true` adds 3.65. Each extra task adds 18 plus 3.65 for its public IP.
+
+**Upgrading from the ECS Express Mode template:** the parameters `VpcCidr`, `ServiceSubnetIds`
+and `MaxTasks` are gone; pass `PublicSubnetIds` (the same public subnets) instead. The update keeps
+the database and its data, adds the load balancer, and deletes the Express Mode service, so its
+`*.ecs.<region>.on.aws` URL stops working: set up the domain first and tell people the new URL for
+`web login`.
 
 `SessionTTL` (default `8h`) is how long a sign-in lasts. `AccountNames` sets the account names. `DatabaseAuth=iam` signs the app in to the database with
 IAM tokens instead of a password: the stack turns on IAM authentication, runs `bedrock-fleet-web db
@@ -224,7 +273,7 @@ renewed by themselves; the app holds no AWS secret.
 
 | Where | How | Set up |
 | --- | --- | --- |
-| ECS, Fargate | The task role | The [ECS stack](#on-aws-ecs-express-mode) makes it |
+| ECS, Fargate | The task role | The [ECS stack](#on-aws-ecs-with-fixed-ips) makes it |
 | EKS | EKS Pod Identity, or IRSA | A pod identity association for the service account, or the annotation `eks.amazonaws.com/role-arn` in `serviceAccount.annotations` |
 | EC2 | The instance profile | IMDSv2, with a hop limit of 2 for a container |
 | Another Kubernetes cluster | A web identity: the pod's service account token | Register the cluster's service account issuer as an IAM OIDC identity provider, trust it in the role for `system:serviceaccount:<namespace>:<service account>`, and set `aws.webIdentity.roleArn` |
@@ -350,8 +399,8 @@ and CSV answer 403.
 ### First deployment, step by step
 
 1. Pick the URL (for example `https://fleet.example.com`), and get a certificate and DNS name for
-   it: an ACM certificate with the ECS stack's `DomainName`, or your ingress controller's TLS
-   (for example cert-manager) with Helm.
+   it: an ACM certificate with the ECS stack's `DomainName` (see [What to ask IT](#what-to-ask-it)),
+   or your ingress controller's TLS (for example cert-manager) with Helm.
 2. Pick the global admins' role, for example the role of an Identity Center permission set
    `FleetAdmin` in the bucket's account: `arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*`.
 3. Deploy with that URL as `BaseUrl` (ECS) or `config.baseURL` (Helm), and the role as
@@ -533,8 +582,9 @@ Health, for load balancers and monitoring, without signing in:
   and the raw addresses (the peer and any `X-Forwarded-For`) in the IP's tooltip. `X-Forwarded-For`
   is believed only when the peer is in `BEDROCK_FLEET_TRUSTED_PROXIES`, and then the app takes the
   rightmost address that isn't a trusted proxy: a client can prepend addresses but not replace the
-  one your proxy added. Set it to your load balancer's addresses (the ECS template sets the VPC's
-  CIDR); left empty, the IP is the peer's, which behind a proxy is the proxy's. Sign-ins are kept for
+  one your proxy added. Set it to your load balancer's addresses; left empty, the IP is the peer's,
+  which behind a proxy is the proxy's. The ECS template leaves it empty: its load balancer keeps
+  the client's IP. Sign-ins are kept for
   `BEDROCK_FLEET_AUDIT_RETENTION` (a year by default).
 
 ## Troubleshooting
@@ -548,4 +598,6 @@ Health, for load balancers and monitoring, without signing in:
 | `/healthz` says `pull` with `fallback: true` | The queue is configured or tagged but the app can't read it: check the task role's SQS rights |
 | `/healthz` says `degraded` | The database or the bucket can't be read; the app serves the last data it has. See the logs |
 | The ECS stack fails with "Unable to assume the service linked role" | It's the account's first ECS use, so the role isn't ready yet. Run `aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com` once, then deploy again |
+| The ECS stack update fails with "cannot be removed while it is in the process of being added" | `SecondIp` was turned off before the second zone was ready. Wait a few minutes and deploy again |
+| `https://` to the IPs or `LoadBalancerDnsName` fails the certificate check | Use the domain name; the certificate is for it only |
 | A failed first create ends in `ROLLBACK_FAILED` on the database | The database has deletion protection. Turn it off (`aws rds modify-db-instance --db-instance-identifier <id> --no-deletion-protection --apply-immediately`), delete the stack, and delete the final snapshot it leaves |
