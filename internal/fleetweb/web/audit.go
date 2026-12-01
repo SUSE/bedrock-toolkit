@@ -64,14 +64,14 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	events, people, err := s.Store.AuditOptions(r.Context())
 	if err != nil {
 		pg.Error = "Can't read the audit log: " + err.Error()
-		s.render(w, http.StatusOK, "audit.html", pg)
+		s.render(w, r, http.StatusOK, "audit.html", pg)
 		return
 	}
 	a.Events, a.People, a.Datalist = events, people, len(people) > auditPeopleSelect
 	f, n, err := auditFilter(r.URL.Query(), a)
 	if err != nil {
 		pg.Error = err.Error()
-		s.render(w, http.StatusBadRequest, "audit.html", pg)
+		s.render(w, r, http.StatusBadRequest, "audit.html", pg)
 		return
 	}
 	// One more than a page, to know whether there's a next one.
@@ -111,7 +111,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	if more {
 		a.Next = link(n + 1)
 	}
-	s.render(w, http.StatusOK, "audit.html", pg)
+	s.render(w, r, http.StatusOK, "audit.html", pg)
 }
 
 // auditFilter reads the audit log's filters and page number from the URL, checking each one,

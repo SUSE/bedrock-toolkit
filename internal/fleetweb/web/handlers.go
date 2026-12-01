@@ -72,7 +72,7 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	if err != nil {
 		pg.Error, code = err.Error(), http.StatusBadRequest
 	}
-	s.render(w, code, "dashboard.html", pg)
+	s.render(w, r, code, "dashboard.html", pg)
 }
 
 // accessGroup is a fleet group on the Access page.
@@ -115,7 +115,7 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	}
 	a.People = people
 	pg.Access = a
-	s.render(w, http.StatusOK, "access.html", pg)
+	s.render(w, r, http.StatusOK, "access.html", pg)
 }
 
 // dollars is whole dollars with thousands separators: 12,345.

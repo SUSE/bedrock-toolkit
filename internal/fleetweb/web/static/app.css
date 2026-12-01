@@ -138,6 +138,7 @@ h2{font-size:15px;margin:22px 0 10px}
 .filters select{max-width:240px;text-overflow:ellipsis}
 /* Every filter control shares one height (--ctl) and sits on the row's bottom edge. */
 .filters label{display:flex;flex-direction:column;gap:4px;font-size:11px;line-height:14px;color:var(--muted);font-weight:500}
+.filters .backcur{display:inline-flex;align-items:center;height:var(--ctl);font-size:12px;white-space:nowrap}
 .filters label.check{flex-direction:row;align-items:center;gap:6px;height:var(--ctl);font-size:12px;color:var(--text)}
 .filters label.check input{margin:0}
 select,input[type=text],input[type=search],input[type=month],input[type=date],input[type=number],input:not([type]){font:inherit;font-size:13px;line-height:normal;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:0 10px;height:var(--ctl);margin:0}

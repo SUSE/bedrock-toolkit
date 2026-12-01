@@ -35,6 +35,8 @@ type query struct {
 	Months     int
 	// MonthAuto is true when Month is the default rather than chosen.
 	MonthAuto bool
+	// monthNote says why the month asked for isn't shown.
+	monthNote string
 	Sort      string
 	// Dir is asc or desc; empty is the column's default.
 	Dir string
@@ -97,14 +99,13 @@ func parseQuery(q url.Values, now time.Time) (query, error) {
 	if r.Month == "" {
 		r.Month, r.MonthAuto = cur, true
 	}
-	if !monthRE.MatchString(r.Month) {
-		return r, errors.New("month: use YYYY-MM")
-	}
-	if r.Month > cur {
-		return r, errors.New("month: not in the future")
-	}
-	if oldest := fleet.LastMonths(cur, data.Months)[0]; r.Month < oldest {
-		return r, fmt.Errorf("month: the app keeps usage from %s on", oldest)
+	if err := checkMonth("month", r.Month, cur); err != nil {
+		// As the dashboard: show the current month and say why, rather than refuse the page. A
+		// month carried from another page (month.go) is never invalid; a typed one may be.
+		if slices.Contains(monthViews, r.By) {
+			r.monthNote = fmt.Sprintf("Can't show month %q (%s), so this is the latest month.", r.Month, monthWhy(err))
+		}
+		r.Month, r.MonthAuto = cur, true
 	}
 	if s := q.Get("months"); s != "" {
 		n, err := strconv.Atoi(s)
@@ -333,6 +334,9 @@ func ago(now, t time.Time) string {
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
 
+// monthViews are the views with a Month picker.
+var monthViews = []string{"product", "region", "model", "day", "month"}
+
 // buildView makes the view q asks for, from what the admin may see.
 func buildView(v *data.View, q query, now time.Time) (result, error) {
 	reports, groups, err := scope(v, q)
@@ -341,10 +345,13 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 	}
 	cur := now.UTC().Format("2006-01")
 	var settled *notice
-	if q.MonthAuto && slices.Contains([]string{"product", "region", "model", "day", "month"}, q.By) {
+	if q.MonthAuto && slices.Contains(monthViews, q.By) {
 		q.Month, settled = settleMonth(v.Usage, reports, cur, q.monthHref)
 	}
 	res, err := buildMonthView(v, q, reports, groups, now)
+	if q.monthNote != "" {
+		res.Notices = append([]notice{info(q.monthNote)}, res.Notices...)
+	}
 	if settled != nil {
 		res.Notices = append([]notice{*settled}, res.Notices...)
 		res.Month = q.Month

@@ -244,7 +244,8 @@ func TestUnknownPathAndBadMonth(t *testing.T) {
 	if code, body, h := a.get(t, "/api/nope", c); code != 404 || h.Get("Content-Type") != "application/json" || !strings.Contains(body, `"error"`) {
 		t.Errorf("api: %d %s", code, body)
 	}
-	if code, body, _ := a.get(t, "/setups?month=1999-01", c); code != 400 || !strings.Contains(body, "<h1>Setups</h1>") {
+	// Setups has no Month: a month it can't show is dropped silently, not refused.
+	if code, body, _ := a.get(t, "/setups?month=1999-01", c); code != 200 || !strings.Contains(body, "<h1>Fleet report") || strings.Contains(body, "month=1999-01") {
 		t.Errorf("bad month: %d %s", code, body)
 	}
 }
@@ -483,9 +484,9 @@ func TestNoticesOneWay(t *testing.T) {
 			}
 		}
 	}
-	_, body, _ := a.get(t, "/setups?month=1999-01", c)
+	_, body, _ := a.get(t, "/setups?account=12", c)
 	if !strings.Contains(body, `<div class="notice error" role="alert">`) {
-		t.Errorf("bad month: no error notice")
+		t.Errorf("bad account: no error notice")
 	}
 	_, body, _ = a.get(t, "/users", c)
 	if !strings.Contains(body, `<div class="notice info" role="status">`) || !strings.Contains(body, "Pick an account") {
@@ -588,7 +589,7 @@ func TestAccountNames(t *testing.T) {
 func TestBadFilters(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-admins")
-	for _, path := range []string{"/products?month=2026-13", "/products?month=2027-01", "/spend?by=month&months=99", "/spend?by=week", "/products?product=nope",
+	for _, path := range []string{"/spend?by=month&months=99", "/spend?by=week", "/products?product=nope",
 		"/setups?account=12", "/api/dashboard?month=2026-13", "/api/dashboard?compare=2026-05", "/api/setups/111122223333/a1?compare=2026-05"} {
 		if code, _, _ := a.get(t, path, c); code != 400 {
 			t.Errorf("%s: %d", path, code)
@@ -1264,5 +1265,84 @@ func TestDashboardWithoutGroupsSaysHowToMakeOne(t *testing.T) {
 	_, page, _ := a.get(t, "/", c)
 	if strings.Contains(page, "(no group)") || !strings.Contains(page, "No groups yet: <code>bedrock-fleet group add</code> makes one.") {
 		t.Errorf("a fleet without groups shows (no group) rather than how to make one")
+	}
+}
+
+func TestWithMonth(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"/", "/?month=2026-03"},
+		{"/products", "/products?month=2026-03"},
+		{"/setups?sort=spend&amp;dir=asc", "/setups?sort=spend&amp;dir=asc&amp;month=2026-03"},
+		{"?page=2", "?page=2&amp;month=2026-03"},
+		{"/setups/111122223333/a1#users", "/setups/111122223333/a1?month=2026-03#users"},
+		{"/products?month=2026-01", "/products?month=2026-01"},
+		{"/static/app.css", "/static/app.css"},
+		{"/api/search", "/api/search"},
+		{"//example.com/x", "//example.com/x"},
+		{"/logout", "/logout"},
+	} {
+		if got := withMonth(c.in, "2026-03"); got != c.want {
+			t.Errorf("withMonth(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	page := []byte(`<a href="/users">u</a><a data-month="reset" href="/products">back</a><a href="https://aws.amazon.com/">aws</a>`)
+	want := `<a href="/users?month=2026-03">u</a><a data-month="reset" href="/products">back</a><a href="https://aws.amazon.com/">aws</a>`
+	if got := string(carryMonth(page, "2026-03")); got != want {
+		t.Errorf("carryMonth = %s", got)
+	}
+	if got := string(carryMonth(page, "")); got != string(page) {
+		t.Errorf("no month: %s", got)
+	}
+	now := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+	for m, want := range map[string]string{"2026-03": "2026-03", "2026-05": "2026-05", "": "", "2026-13": "", "2027-01": "", "1999-01": ""} {
+		if got := carriedMonth(&url.URL{RawQuery: "month=" + m}, now); got != want {
+			t.Errorf("carriedMonth(%q) = %q", m, got)
+		}
+	}
+	if got := backToCurrent(&url.URL{Path: "/", RawQuery: "month=2026-03&compare=none"}, "2026-03", now); got != "/?compare=none" {
+		t.Errorf("backToCurrent = %q", got)
+	}
+	if got := backToCurrent(&url.URL{Path: "/"}, "2026-05", now); got != "" {
+		t.Errorf("backToCurrent of the current month = %q", got)
+	}
+}
+
+// A month picked on one page stays in every link, so the next page shows it; a page without a
+// Month passes it on, and Back to current month drops it.
+func TestMonthCarries(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	_, body, _ := a.get(t, "/?month=2026-04", c)
+	for _, want := range []string{`href="/products?month=2026-04"`, `href="/setups?month=2026-04"`, `href="/users?month=2026-04"`,
+		`href="/setups/111122223333/a1?month=2026-04"`, `<a class="backcur" data-month="reset" href="/">Back to current month</a>`, `<meta name="fleet-month" content="2026-04">`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard: no %s", want)
+		}
+	}
+	if strings.Contains(body, "app.css?month") || strings.Contains(body, `.css&amp;month`) {
+		t.Errorf("dashboard: an asset carries the month")
+	}
+	_, body, _ = a.get(t, "/setups?month=2026-04", c)
+	if !strings.Contains(body, `<input type="hidden" name="month" value="2026-04">`) || !strings.Contains(body, `href="/products?month=2026-04"`) || strings.Contains(body, "backcur") {
+		t.Errorf("setups: the month isn't passed on")
+	}
+	_, body, _ = a.get(t, "/products?month=2026-04", c)
+	if !strings.Contains(body, `<option value="2026-04" selected>`) || strings.Contains(body, `<input type="hidden" name="month"`) || !strings.Contains(body, `href="/products">Back to current month`) {
+		t.Errorf("products: not April")
+	}
+	_, body, _ = a.get(t, "/setups/111122223333/a1?month=2026-04", c)
+	if !strings.Contains(body, `<option value="2026-04" selected>`) || !strings.Contains(body, "Back to current month") {
+		t.Errorf("setup: not April")
+	}
+	// The current month, or none, has no Back link and carries nothing new.
+	if _, body, _ = a.get(t, "/products", c); strings.Contains(body, "backcur") || strings.Contains(body, "fleet-month") {
+		t.Errorf("products: carries a month it wasn't given")
+	}
+	// A month the app can't show is dropped, with a note, rather than refused.
+	for _, path := range []string{"/products?month=2026-13", "/products?month=2027-01"} {
+		code, body, _ := a.get(t, path, c)
+		if code != 200 || !strings.Contains(body, "Can&#39;t show month") || strings.Contains(body, "month=2026-13") || strings.Contains(body, "month=2027-01") {
+			t.Errorf("%s: %d, not dropped", path, code)
+		}
 	}
 }

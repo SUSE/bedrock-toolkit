@@ -115,6 +115,32 @@ Choosing A Month Keeps The Dashboard Whole
     ${path}=    Current Path
     Should Not Contain    ${path}    compare=${months}[2]    changing the month drops a compare equal to it
 
+The Picked Month Follows To Every Page
+    [Documentation]    A month picked on the dashboard stays picked on Products, through Users (no
+    ...    Month of its own) and on a setup's page; Back to current month drops it again.
+    Sign In As    global
+    @{months}=    Option Values    select[name="month"]
+    ${older}=    Set Variable    ${months}[2]
+    Select And Wait For Navigation    select[name="month"]    ${older}
+    Click And Wait For Navigation    nav a[title="Products"]
+    ${shown}=    Run JavaScript    document.querySelector('select[name="month"]').value
+    Should Be Equal    ${shown}    ${older}    Products
+    Click And Wait For Navigation    nav a[title="Users"]
+    ${path}=    Current Path
+    Should Contain    ${path}    month=${older}    Users passes the month on
+    Click And Wait For Navigation    nav a[title="Setups"]
+    Click And Wait For Navigation    table#t0 tbody a[href^="/setups/"] >> nth=0
+    ${shown}=    Run JavaScript    document.querySelector('select[name="month"]').value
+    Should Be Equal    ${shown}    ${older}    a setup's page
+    Click And Wait For Navigation    a.backcur
+    ${path}=    Current Path
+    Should Not Contain    ${path}    month=
+    ${count}=    Count Elements    a.backcur
+    Should Be Equal As Integers    ${count}    0
+    Click And Wait For Navigation    nav a[title="Products"]
+    ${path}=    Current Path
+    Should Not Contain    ${path}    month=    the current month carries nothing
+
 Filters Stay In The URL
     Sign In As    global
     Select And Wait For Navigation    select[name="call_region"]    us-east-1
@@ -371,7 +397,7 @@ Notices Look The Same On Every Page
     Go To    /users
     ${kinds}=    Notices Should Be Shared
     Should Contain    ${kinds}    info
-    Go To    /setups?month=1999-01
+    Go To    /setups?account=12
     ${kinds}=    Notices Should Be Shared
     Should Contain    ${kinds}    error
     Go To    /groups

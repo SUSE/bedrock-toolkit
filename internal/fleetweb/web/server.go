@@ -202,7 +202,7 @@ func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, api bool) (*
 		case access.Self.Role != "":
 			http.Redirect(w, r, "/me", http.StatusFound)
 		default:
-			s.noAccess(w, p)
+			s.noAccess(w, r, p)
 		}
 		return nil, nil, false
 	}
@@ -310,6 +310,10 @@ type page struct {
 	NoAccess *noAccessPage
 	// Origin is the app's URL, for the web login commands.
 	Origin string
+	// Carry is the month the page's links carry (month.go); BackToCurrent links to the page
+	// without it, when it isn't the current month.
+	Carry         string
+	BackToCurrent string
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -365,7 +369,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		if pg.Result.Title == "" {
 			pg.Result.Title = pg.Title
 		}
-		s.render(w, http.StatusBadRequest, "report.html", pg)
+		s.render(w, r, http.StatusBadRequest, "report.html", pg)
 		return
 	}
 	if vals.Get("format") == "csv" {
@@ -376,7 +380,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		writeCSV(w, "fleet-"+q.By+"-"+now.Format("2006-01-02")+".csv", pg.Result)
 		return
 	}
-	s.render(w, http.StatusOK, "report.html", pg)
+	s.render(w, r, http.StatusOK, "report.html", pg)
 }
 
 // notFound is the page, or for the API the JSON, of an unknown path.
@@ -506,7 +510,10 @@ func (pg page) notices() []notice {
 	return out
 }
 
-func (s *Server) render(w http.ResponseWriter, code int, name string, pg page) {
+func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name string, pg page) {
+	now := s.Now()
+	pg.Carry = carriedMonth(r.URL, now)
+	pg.BackToCurrent = backToCurrent(r.URL, pg.Carry, now)
 	// Render whole before writing, so that a failed page is a clean error, not half a page.
 	var buf bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&buf, name, pg); err != nil {
@@ -517,7 +524,7 @@ func (s *Server) render(w http.ResponseWriter, code int, name string, pg page) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_, _ = buf.WriteTo(w)
+	_, _ = w.Write(carryMonth(buf.Bytes(), pg.Carry))
 }
 
 // writeCSV writes the main table. A cell that a spreadsheet would read as a formula is quoted.
@@ -550,7 +557,7 @@ func isNumber(s string) bool {
 }
 
 func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
-	s.render(w, http.StatusOK, "signed-out.html", page{Title: "Signed out", Origin: s.Auth.Origin()})
+	s.render(w, r, http.StatusOK, "signed-out.html", page{Title: "Signed out", Origin: s.Auth.Origin()})
 }
 
 // login is the sign-in page: people sign in from a terminal, with their AWS credentials.
@@ -559,7 +566,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	s.render(w, http.StatusOK, "login.html", page{Title: "Sign in", Origin: s.Auth.Origin()})
+	s.render(w, r, http.StatusOK, "login.html", page{Title: "Sign in", Origin: s.Auth.Origin()})
 }
 
 // noAccessPage is who the person is signed in as, and the account their role is in.
@@ -571,11 +578,11 @@ type noAccessPage struct {
 }
 
 // noAccess is the page of a person signed in without access: who they are and how to get access.
-func (s *Server) noAccess(w http.ResponseWriter, p *auth.Principal) {
+func (s *Server) noAccess(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	c := p.Caller()
 	pg := page{Title: "No access", CSRF: p.CSRF, Origin: s.Auth.Origin(),
 		NoAccess: &noAccessPage{ARN: c.ARN, Account: c.Account, Personal: strings.HasPrefix(c.Name, "bedrock-user-")}}
-	s.render(w, http.StatusForbidden, "noaccess.html", pg)
+	s.render(w, r, http.StatusForbidden, "noaccess.html", pg)
 }
 
 // Health is /healthz: the app answers while degraded, serving the last reports it loaded. It is

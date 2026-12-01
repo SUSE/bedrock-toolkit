@@ -583,6 +583,15 @@ text box that suggests the values as you type. A filter applies as soon as it ch
 when you leave it or press Enter); without JavaScript, a **Show** button applies them. The URL
 parameters are unchanged, so links and bookmarks with several accounts (`account=a,b`) still work.
 Filters left at **All** stay out of the URL (`/audit?event=denied`, not `?event=denied&role=`).
+
+The month you pick follows you: it stays in the URL (`?month=2026-10`), and every link to another
+page carries it, from the sidebar, the cards, the tables, the search and **Needs attention**, so
+Products, Spend over time and a setup's page open on the same month. Pages without a month (Setups,
+Users, Groups, Access, Sign-ins) pass it on to the next one. Only the month carries; compare
+months, Day or Month and the other filters stay with their page. Next to the Month list, **Back to
+current month** drops it. Nothing is stored: a new visit, or a link without `month`, shows the
+current month (or the month before on the 1st, as above). A month the app can't show (not
+`YYYY-MM`, in the future, or older than it keeps) is dropped with a note, not refused.
 The pages have no download button; `fleet report --format csv` is the main export. For scripts,
 adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
 same filters and order, for the signed-in user.

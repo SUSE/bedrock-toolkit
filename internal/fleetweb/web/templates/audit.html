@@ -6,7 +6,7 @@
 <label>Person{{if $a.Datalist}}<input name="person" value="{{$a.Person}}" list="person-values" placeholder="All" autocomplete="off"><datalist id="person-values">{{range $a.People}}<option value="{{.}}">{{end}}</datalist>{{else}}<select name="person"><option value="">All</option>{{range $a.People}}<option{{if eq . $a.Person}} selected{{end}}>{{.}}</option>{{end}}</select>{{end}}</label>
 <label>From<input type="date" name="from" value="{{$a.From}}"></label>
 <label>To<input type="date" name="to" value="{{$a.To}}"></label>
-<noscript><button class="btn ghost" type="submit">Show</button></noscript>
+{{template "carry" .}}<noscript><button class="btn ghost" type="submit">Show</button></noscript>
 </form>
 </div>
 {{template "notices" .}}

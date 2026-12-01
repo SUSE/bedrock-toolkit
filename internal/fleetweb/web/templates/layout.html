@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Bedrock fleet</title>
+{{with .Carry}}<meta name="fleet-month" content="{{.}}">
+{{end}}<title>{{.Title}} · Bedrock fleet</title>
 <link rel="icon" type="image/svg+xml" href="{{asset "suse-chameleon-light.svg"}}">
 <link rel="stylesheet" href="{{asset "app.css"}}">
 <script src="{{asset "theme.js"}}"></script>
@@ -69,6 +70,12 @@
 {{end}}
 
 {{define "navlink"}}{{$v := index . 2}}<a href="{{index . 0}}" title="{{index . 1}}"{{if eq $v (index . 3)}} aria-current="page"{{end}}>{{template "icon" $v}}<span class="lbl">{{index . 1}}</span>{{if index . 4}} <span class="count">{{index . 4}}</span>{{end}}</a>{{end}}
+
+{{/* carry: a GET form without a Month keeps the month the page carries (month.go). */}}
+{{define "carry"}}{{with .Carry}}<input type="hidden" name="month" value="{{.}}">{{end}}{{end}}
+
+{{/* backcur: Back to current month, next to a Month picker; it keeps no month. */}}
+{{define "backcur"}}{{with .BackToCurrent}}<a class="backcur" data-month="reset" href="{{.}}">Back to current month</a>{{end}}{{end}}
 
 {{/* notices: the one notice component, under a page's filters and above its tables. */}}
 {{define "notices"}}{{range .Hints}}<p class="monthhint" role="status">{{template "icon" "info"}}<span>{{.Text}}{{if .Href}} <a href="{{.Href}}">{{.Link}}</a>{{end}}</span></p>{{end}}{{with .Notices}}<div class="notices">{{range .}}<div class="notice {{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{template "icon" .Kind}}<div>{{.Text}}{{if .Href}} <a href="{{.Href}}">{{.Link}}</a>{{end}}{{if .Details}}<details><summary>{{or .More "Show them"}} ({{len .Details}})</summary><ul class="notice-list">{{range .Details}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</div></div>{{end}}</div>{{end}}{{end}}

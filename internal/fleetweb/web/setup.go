@@ -286,5 +286,5 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 	pg.Title, pg.Nav, pg.Setup, pg.Dash = rep.ID, "setup", &sp, &dashboard{Query: q}
 	sp.MonthOptions = monthOptions(now.UTC().Format("2006-01"), append([]string{q.Month}, q.Compare...)...)
 	pg.Crumbs = []crumb{{"Fleet", "/"}, {"Setups", "/setups"}, {rep.ID, ""}}
-	s.render(w, http.StatusOK, "setup.html", pg)
+	s.render(w, r, http.StatusOK, "setup.html", pg)
 }

@@ -34,7 +34,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		if access.Admin() {
 			http.Redirect(w, r, "/", http.StatusFound)
 		} else {
-			s.noAccess(w, p)
+			s.noAccess(w, r, p)
 		}
 		return
 	}
@@ -72,7 +72,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		pg.Info = "Your setup sends the fleet counts only, not each person's usage, so only your budget's spend is shown. Your setup's admin decides what it sends."
 	}
 	pg.MyUsage = mp
-	s.render(w, http.StatusOK, "me.html", pg)
+	s.render(w, r, http.StatusOK, "me.html", pg)
 }
 
 // bars are n rows of key and spend, with bars sized to the largest and shares of the total.

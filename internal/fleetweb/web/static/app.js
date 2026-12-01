@@ -5,6 +5,14 @@
   var root = document.documentElement;
 
   function css(name) { return getComputedStyle(root).getPropertyValue(name).trim(); }
+  // withMonth is a link to one of the app's pages with the month the page carries (month.go), unless it sets one.
+  function withMonth(href) {
+    var meta = document.querySelector('meta[name="fleet-month"]');
+    if (!meta || !href || href.charAt(0) !== "/" || href.charAt(1) === "/") return href;
+    var u = new URL(href, location.origin);
+    if (!u.searchParams.has("month")) u.searchParams.set("month", meta.content);
+    return u.pathname + u.search + u.hash;
+  }
   function palette() { return ["--c0", "--c2", "--c7", "--c3", "--c4", "--c5", "--c6", "--c1"].map(css); }
   function usd(v, d) {
     if (v == null) return "—";
@@ -389,7 +397,7 @@
           "Nothing in your scope matches.";
     }
     function go(i) {
-      var to = hits[i].href;
+      var to = withMonth(hits[i].href);
       dlg.close();
       location.href = to;
     }
