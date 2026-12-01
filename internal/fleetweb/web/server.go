@@ -223,7 +223,12 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, api bool) (*au
 	}
 	snap := s.Data.Current()
 	if snap == nil {
-		s.fail(w, api, http.StatusServiceUnavailable, "The app is still loading the reports. Try again in a minute.")
+		w.Header().Set("Retry-After", "30")
+		if !api {
+			auth.ErrorTitled(w, http.StatusServiceUnavailable, "Still loading", "The app is still loading the reports. Try again in a minute.")
+		} else {
+			s.fail(w, api, http.StatusServiceUnavailable, "The app is still loading the reports. Try again in a minute.")
+		}
 		return nil, nil, data.Access{}, false
 	}
 	return p, snap, data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports), true

@@ -624,6 +624,10 @@ func TestHealth(t *testing.T) {
 	if code, _, _ := a.get(t, "/readyz", nil); code != 503 {
 		t.Errorf("not ready: %d", code)
 	}
+	code, body, hd := a.get(t, "/setups", signIn(t, "idp-admins"))
+	if code != 503 || hd.Get("Retry-After") == "" || !strings.Contains(body, "<h1>Still loading</h1>") {
+		t.Errorf("loading page: %d %q\n%s", code, hd.Get("Retry-After"), body)
+	}
 }
 
 func TestLogoutNeedsCSRF(t *testing.T) {
