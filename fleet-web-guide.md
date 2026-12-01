@@ -19,6 +19,7 @@ login <url>` for Bedrock users. Each sees what the CLI would show them:
   and models, and nobody else's.
 
 Anyone else gets a "No access" page that shows the role they signed in as and how to get access.
+Everyone signed in, with or without access, can open [Your profile](#your-profile) to see why.
 Access is worked out again on every request from the current settings and mappings, so a change
 applies without signing in again.
 
@@ -417,6 +418,22 @@ role must be their personal `bedrock-user-<id>-<name>` role, in an account whose
 reports to the fleet. They see nothing else: other pages send them to `/me`, and `/api/…`, search,
 and CSV answer 403.
 
+### Your profile
+
+**Your profile** (`/profile`, in the account menu) shows the AWS identity you signed in with, as
+STS confirmed it: the account (with its fleet name when it has one), the role or IAM user, the IAM
+Identity Center permission set for an SSO role (`AWSReservedSSO_FleetAdmin_<hash>` reads
+**FleetAdmin**), the session name, and the full ARN with a **Copy** button. **Session** shows when
+you signed in and when the session expires, with **Sign out**.
+
+**Your access** lists each mapping your identity matches, what it grants and why: for example
+**Group admin** of `platform-team` because `arn:aws:iam::111122223333:role/fleet-platform` is a
+reader of that group, or **Bedrock user** of setup `dev` because the role name starts with
+`bedrock-user-dev-`. A global admin has one line, since it covers everything. Mappings are compared
+with the role's IAM ARN (account and role name, not its path or session), which the page shows too.
+Use it when someone can't see a setup: they send you their profile, and you see which mapping is
+missing. It shows only your own identity, and never credentials or session tokens.
+
 ### First deployment, step by step
 
 1. Pick the URL (for example `https://fleet.example.com`), and get a certificate and DNS name for
@@ -508,7 +525,7 @@ account: who you are (the session name, else the role) and your role (**Global a
 **Account admin:** and your accounts, as "name (ID)" when they have a name, or `ID/setup` for one
 setup). Click
 it, or press Enter on it, for the account menu: the theme (**Light**, **Dark**, or **System** to
-follow the browser), **Docs** (this guide), the version, and **Sign out**. Esc or a click outside
+follow the browser), **Your profile**, **Docs** (this guide), the version, and **Sign out**. Esc or a click outside
 closes the menu. The button next to the logo collapses the sidebar to icons; the app remembers it
 in this browser. The rail keeps the freshness icon (amber when stale) and your initials, which
 open the same menu.
@@ -662,7 +679,7 @@ Health, for load balancers and monitoring, without signing in:
 
 | Symptom | Cause |
 | --- | --- |
-| "No access" after sign-in | The role it shows isn't in `BEDROCK_FLEET_GLOBAL_ROLES`, a group's readers or an account mapping, and isn't a Bedrock user's personal role of a setup that reports. Check that you signed in with the intended profile |
+| "No access" after sign-in | The role it shows isn't in `BEDROCK_FLEET_GLOBAL_ROLES`, a group's readers or an account mapping, and isn't a Bedrock user's personal role of a setup that reports. Check that you signed in with the intended profile; **Your profile** shows the identity and what it matched |
 | `web login` says the app refused the sign-in for another URL | Use the app's exact `BEDROCK_FLEET_BASE_URL` (scheme, host and port) |
 | `web login` says AWS STS can't be reached | The app has no route to STS: open outbound https, or add an STS VPC endpoint |
 | `web login` says the link expired | Open the printed link within 60 seconds, or run `web login` again |

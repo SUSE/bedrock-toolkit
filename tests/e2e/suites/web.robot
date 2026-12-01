@@ -926,6 +926,34 @@ My Usage Shows Only The User's Own Spend
     Take Screenshot    me
     No Browser Errors Except Status Pages
 
+Your Profile Explains The AWS Identity And Its Access
+    [Documentation]    Your profile shows the identity STS confirmed (the SSO permission set, role,
+    ...    session and ARN) and each mapping it matched, and never a credential.
+    Sign In With AWS    profile    aws    AKIDGLOBAL
+    Click    .acct summary
+    Click And Wait For Navigation    .menu a[href="/profile"]
+    ${h1}=    Get Text    h1
+    Should Be Equal    ${h1}    Your profile
+    ${set}=    Get Text    \#pf-permset
+    Should Start With    ${set}    FleetAdmin
+    ${arn}=    Get Text    \#pf-arn
+    Should Be Equal    ${arn}    arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_FleetAdmin_0a1b2c/achen@example.com
+    ${session}=    Get Text    \#pf-session
+    Should Be Equal    ${session}    achen@example.com
+    ${access}=    Get Text    \#pf-access tbody
+    Should Contain    ${access}    Global admin
+    Should Contain    ${access}    global admin roles
+    ${body}=    Get Text    main
+    Should Not Contain    ${body}    AKIDGLOBAL
+    Should Not Match Regexp    ${body}    (AKIA|ASIA)[A-Z0-9]{12}
+    Sign In With AWS    profile-user    aws    AKIDUSER
+    Go To    /profile
+    ${access}=    Get Text    \#pf-access tbody
+    Should Contain    ${access}    Bedrock user
+    Should Contain    ${access}    bedrock-user-dev-*
+    Take Screenshot    profile
+    No Browser Errors Except Status Pages
+
 Sign Out Ends The Session
     [Documentation]    Sign out (a CSRF-checked POST) drops the session cookie. With the dev sign-in,
     ...    the next page signs in again at once; with the AWS sign-in it would need web login.

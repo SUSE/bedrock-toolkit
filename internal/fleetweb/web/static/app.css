@@ -313,3 +313,11 @@ pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:norm
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .section{margin-bottom:16px}.barcell{width:22%;min-width:90px;vertical-align:middle}.barcell .meter{margin:0}
+/* Your profile */
+.kv{display:grid;grid-template-columns:minmax(110px,max-content) 1fr;gap:10px 16px;margin:0 0 16px}
+.kv dt{color:var(--muted);font-size:13px}
+.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.kv .arn{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.kv .arn code,code.wrap{overflow-wrap:anywhere;word-break:break-all;white-space:normal}
+.btn.sm{height:26px;padding:0 10px;font-size:12px}
+@media (max-width:520px){.kv{grid-template-columns:1fr;gap:2px}.kv dd{margin-bottom:10px}}

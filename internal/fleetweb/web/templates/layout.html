@@ -40,6 +40,7 @@
 <summary class="me" title="{{.User}} · {{$role}}" aria-label="Account menu: {{.User}}, {{$role}}"><span class="avatar" aria-hidden="true">{{initials .User}}</span><span class="lbl"><span class="user">{{.User}}</span><span class="role">{{$role}}</span></span><span class="more lbl" aria-hidden="true">{{template "icon" "more"}}</span></summary>
 <div class="menu">
 <div class="menu-theme" id="theme" hidden><span>Theme</span><div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-pick="light" aria-pressed="false">Light</button><button type="button" data-theme-pick="dark" aria-pressed="false">Dark</button><button type="button" data-theme-pick="system" aria-pressed="false">System</button></div></div>
+<a class="item" href="/profile"{{if eq .Nav "profile"}} aria-current="page"{{end}}>{{template "icon" "user"}}Your profile</a>
 <a class="item" href="https://github.com/SUSE/bedrock-toolkit/blob/main/fleet-web-guide.md">{{template "icon" "docs"}}Docs</a>
 <span class="ver">{{if .Version}}Version {{.Version}}{{else}}Development build{{end}}</span>
 <hr>

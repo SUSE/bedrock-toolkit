@@ -721,7 +721,7 @@ role to the account (`fleet account set`, below).
 
 `cmd/bedrock-fleet-web` serves the views of `fleet report` on the web, with AWS sign-in
 ([fleet-web-guide.md](fleet-web-guide.md)). It has four roles: global admins, group admins,
-account admins and Bedrock users (My usage, `/me`). A setup's admin uses `bedrock-admin usage`; for a web view
+account admins and Bedrock users (My usage, `/me`). Everyone signed in can open `/profile`, which shows the STS-verified identity and lists each mapping it matched (from the same `data.Explain` that decides access), so "why can't I see Z" is answerable without logs. A setup's admin uses `bedrock-admin usage`; for a web view
 of their account, or of one setup in it (an account can host several), the central admin maps
 their IAM role to it with `bedrock-fleet account set <account>[/<id>] --role <arn>
 [--name <n>]`, stored as one file per account, `_accounts/<account>.json`, in the report bucket

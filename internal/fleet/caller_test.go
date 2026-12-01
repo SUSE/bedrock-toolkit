@@ -85,3 +85,21 @@ func TestPersonalSetup(t *testing.T) {
 		}
 	}
 }
+
+func TestPermissionSet(t *testing.T) {
+	for arn, want := range map[string]string{
+		"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_AdministratorAccess_1a2b3c4d5e6f7a8b/achen@example.com": "AdministratorAccess",
+		"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Fleet_Read_Only_0a1b2c/achen@example.com":               "Fleet_Read_Only",
+		"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_NoHash/achen@example.com":                               "",
+		"arn:aws:sts::111122223333:assumed-role/fleet-admins/achen@example.com":                                        "",
+		"arn:aws:iam::111122223333:user/AWSReservedSSO_Admin_0a1b2c":                                                   "",
+	} {
+		c, err := ParseCaller(arn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.PermissionSet(); got != want {
+			t.Errorf("%s: %q, want %q", arn, got, want)
+		}
+	}
+}

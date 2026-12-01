@@ -827,7 +827,7 @@ func TestMyUsage(t *testing.T) {
 		}
 	}
 	// Nothing of the fleet: no other person, setup or admin page.
-	for _, leak := range []string{"achen@example.com", "bsmith@example.com", "a1", `href="/setups"`, `href="/users"`, `id="find-open"`, "$20"} {
+	for _, leak := range []string{"achen@example.com", "bsmith@example.com", ">a1<", "/a1", `href="/setups"`, `href="/users"`, `id="find-open"`, "$20"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("/me shows %q", leak)
 		}
@@ -1343,6 +1343,62 @@ func TestMonthCarries(t *testing.T) {
 		code, body, _ := a.get(t, path, c)
 		if code != 200 || !strings.Contains(body, "Can&#39;t show month") || strings.Contains(body, "month=2026-13") || strings.Contains(body, "month=2027-01") {
 			t.Errorf("%s: %d, not dropped", path, code)
+		}
+	}
+}
+
+func TestProfile(t *testing.T) {
+	a := newApp(t)
+	for name, c := range map[string]struct {
+		roles     []string
+		want, not []string
+	}{
+		"global": {[]string{"idp-admins"}, []string{"<h1>Your profile</h1>", "Global admin", "The whole fleet", "*idp-admins*", "the app&#39;s global admin roles"}, []string{"Group admin"}},
+		"group and account": {[]string{"idp-team-a", "idp-acct-b"},
+			[]string{"Group admin", `href="/?group=team-a"`, "Account admin", `href="/setups?account=444455556666"`, "*idp-acct-b*", "is an admin role of account 444455556666"},
+			[]string{"Global admin", "<b>Setup admin</b>"}},
+		"setup": {[]string{"idp-setup-b1"}, []string{"<b>Setup admin</b>", `href="/setups/444455556666/b1"`}, []string{"<b>Account admin</b>"}},
+		"none":  {[]string{"nobody"}, []string{`id="pf-none"`, "No access.", "Send the ARN above"}, []string{`<aside`, "Your access</h3>\n<div class=\"scroll\">"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ck := signIn(t, c.roles...)
+			code, body, _ := a.get(t, "/profile", ck)
+			if code != http.StatusOK {
+				t.Fatalf("%d %s", code, body)
+			}
+			arn := "arn:aws:sts::444455556666:assumed-role/" + strings.Join(c.roles, "&#43;") + "/dev@localhost"
+			for _, w := range append(c.want, `<code id="pf-arn">`+arn+`</code>`, `<dd id="pf-session">dev@localhost</dd>`, `action="/logout"`, `id="pf-expires"`) {
+				if !strings.Contains(body, w) {
+					t.Errorf("missing %q", w)
+				}
+			}
+			for _, w := range append(c.not, ck.Value, "AKIA", "ASIA", "Security-Token") {
+				if strings.Contains(body, w) {
+					t.Errorf("shows %q", w)
+				}
+			}
+		})
+	}
+	if code, _, h := a.get(t, "/profile", nil); code != http.StatusFound || !strings.HasPrefix(h.Get("Location"), "/login") {
+		t.Fatalf("signed out: %d", code)
+	}
+}
+
+func TestProfileOf(t *testing.T) {
+	arn := "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_FleetAdmin_0a1b2c3d4e5f6a7b/achen@example.com"
+	c, _ := fleet.ParseCaller(arn)
+	p := &auth.Principal{ARN: arn, IssuedAt: now.Add(-time.Hour).Unix(), Expires: now.Add(7*time.Hour + 12*time.Minute).Unix()}
+	pp := profileOf(p, c, []data.Grant{{Tier: data.TierUser, Scope: "111122223333/dev", Rule: "bedrock-user-dev-"}}, map[string]string{"111122223333": "platform"}, now)
+	if pp.PermissionSet != "FleetAdmin" || pp.Account != "platform (111122223333)" || pp.Kind != "IAM role" || pp.Session != "achen@example.com" ||
+		pp.MatchARN != "arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_0a1b2c3d4e5f6a7b" || pp.ExpiresIn != "7 h 12 min" || pp.SignedIn == "" {
+		t.Fatalf("%+v", pp)
+	}
+	if g := pp.Grants[0]; g.Tier != "Bedrock user" || g.Href != "/me" || g.Rule != "bedrock-user-dev-*" {
+		t.Fatalf("%+v", g)
+	}
+	for d, want := range map[time.Duration]string{0: "expired", 30 * time.Second: "less than a minute", 5 * time.Minute: "5 min", 2 * time.Hour: "2 h"} {
+		if got := left(d); got != want {
+			t.Errorf("%v: %q", d, got)
 		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+	"github.com/SUSE/bedrock-toolkit/internal/policy"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
 
@@ -156,17 +157,63 @@ func (a Access) Roles() string {
 // on every request against the current groups, accounts and reports, so a removed mapping takes
 // effect at once.
 func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report) Access {
-	if fleet.MatchAnyRole(globalRoles, c) {
-		return Access{Global: true}
-	}
 	var a Access
+	for _, g := range Explain(c, globalRoles, groups, accounts, reports) {
+		switch g.Tier {
+		case TierGlobal:
+			return Access{Global: true}
+		case TierGroup:
+			a.Groups = append(a.Groups, g.Scope)
+		case TierAccount, TierSetup:
+			a.Accounts = append(a.Accounts, g.Scope)
+		case TierUser:
+			id := strings.TrimPrefix(g.Scope, c.Account+"/")
+			a.Self = Self{Account: c.Account, ID: id, Role: c.Name}
+		}
+	}
+	return a
+}
+
+// Tiers of a Grant.
+const (
+	TierGlobal  = "global"
+	TierGroup   = "group"
+	TierAccount = "account"
+	TierSetup   = "setup"
+	TierUser    = "user"
+)
+
+// Grant is one reason a caller has access: the tier, what it covers and the mapping that matched.
+type Grant struct {
+	Tier string
+	// Scope is the group name for a group, the account for an account, account/id for a setup or
+	// a Bedrock user's own setup, and "" for global.
+	Scope string
+	// Rule is the role mapping that matched: a global role, a group's reader, an account's or a
+	// setup's admin role; for a Bedrock user, the personal role name prefix (bedrock-user-<id>-).
+	Rule string
+}
+
+// Explain is why the caller has the access Resolve gives it, one Grant per group, account, setup
+// and own setup, in Resolve's order. A global admin has one Grant: it covers everything.
+func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report) []Grant {
+	if r := fleet.MatchingRole(globalRoles, c); r != "" {
+		return []Grant{{Tier: TierGlobal, Rule: r}}
+	}
+	var out []Grant
 	for _, g := range groups {
-		if fleet.MatchAnyRole(g.Readers, c) {
-			a.Groups = append(a.Groups, g.Name)
+		if r := fleet.MatchingRole(g.Readers, c); r != "" {
+			out = append(out, Grant{Tier: TierGroup, Scope: g.Name, Rule: r})
 		}
 	}
 	for _, m := range accounts {
-		a.Accounts = append(a.Accounts, m.Grants(c)...)
+		for _, t := range m.Matches(c) {
+			tier := TierAccount
+			if strings.Contains(t.Target, "/") {
+				tier = TierSetup
+			}
+			out = append(out, Grant{Tier: tier, Scope: t.Target, Rule: t.Role})
+		}
 	}
 	if c.Kind == "role" {
 		var ids []string
@@ -176,10 +223,10 @@ func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 			}
 		}
 		if id := fleet.PersonalSetup(c.Name, ids); id != "" {
-			a.Self = Self{Account: c.Account, ID: id, Role: c.Name}
+			out = append(out, Grant{Tier: TierUser, Scope: c.Account + "/" + id, Rule: policy.UserRoleName(id, "")})
 		}
 	}
-	return a
+	return out
 }
 
 // View is the part of a snapshot an admin may see. Every page is built from a View, never from

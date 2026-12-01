@@ -1,0 +1,29 @@
+{{define "profile.html"}}{{template "head" .}}{{$p := .Profile}}
+<div class="titlebar"><div><h1>Your profile</h1><div class="sub">The AWS identity you signed in with, and what it lets you see</div></div></div>
+<div class="grid c2 even profile">
+<section class="card" id="pf-identity" aria-labelledby="pf-identity-h"><div class="chead"><div><h3 id="pf-identity-h">AWS identity</h3><div class="hint">As AWS STS confirmed it at sign-in</div></div></div>
+<dl class="kv">
+<dt>Account</dt><dd id="pf-account">{{$p.Account}}</dd>
+<dt>Type</dt><dd>{{$p.Kind}}</dd>
+{{with $p.PermissionSet}}<dt>Permission set</dt><dd id="pf-permset">{{.}} <span class="hint">IAM Identity Center</span></dd>{{end}}
+{{with $p.Name}}<dt>{{if eq $p.Kind "IAM user"}}User{{else}}Role{{end}}</dt><dd id="pf-role"><code>{{.}}</code></dd>{{end}}
+{{with $p.Session}}<dt>Session name</dt><dd id="pf-session">{{.}}</dd>{{end}}
+<dt>ARN</dt><dd class="arn"><code id="pf-arn">{{$p.ARN}}</code><button type="button" class="btn ghost sm copy" data-copy="pf-arn" hidden>Copy</button><span class="sr-only" role="status" data-copied="pf-arn"></span></dd>
+</dl></section>
+<section class="card" id="pf-session-card" aria-labelledby="pf-session-h"><div class="chead"><div><h3 id="pf-session-h">Session</h3><div class="hint">Your sign-in to this app; access is checked again on every page</div></div></div>
+<dl class="kv">
+<dt>Signed in</dt><dd>{{or $p.SignedIn "—"}}</dd>
+<dt>Expires</dt><dd id="pf-expires">{{$p.Expires}} <span class="hint">({{if eq $p.ExpiresIn "expired"}}expired{{else}}in {{$p.ExpiresIn}}{{end}})</span></dd>
+</dl>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="btn ghost">Sign out</button></form>
+</section>
+</div>
+<section class="card" id="pf-access" aria-labelledby="pf-access-h"><div class="chead"><div><h3 id="pf-access-h">Your access</h3><div class="hint">Each mapping your identity matches, and what it grants</div></div></div>
+{{if $p.Grants}}<div class="scroll"><table><thead><tr><th scope="col">Access</th><th scope="col">Covers</th><th scope="col">Because</th></tr></thead><tbody>
+{{range $p.Grants}}<tr><td><b>{{.Tier}}</b></td><td>{{if .Href}}<a href="{{.Href}}">{{.Scope}}</a>{{else}}{{.Scope}}{{end}}</td><td><code class="wrap">{{.Rule}}</code> <span class="hint">is {{.Where}}</span></td></tr>
+{{end}}</tbody></table></div>
+<p class="hint" id="pf-match">Mappings are compared with <code class="wrap">{{$p.MatchARN}}</code>: the account and the role name, not its path or session.</p>
+{{else}}<p id="pf-none"><b>No access.</b> This identity matches no mapping in this fleet.
+{{if $p.Personal}}It looks like a personal Bedrock role, but its setup doesn't report to this fleet yet. Ask your setup admin to turn on central reporting.{{else}}Send the ARN above to a fleet admin, who can make it an account, setup or group admin, or a global admin.{{end}}</p>{{end}}
+</section>
+{{template "foot" .}}{{end}}

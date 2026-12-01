@@ -270,3 +270,31 @@ func TestMe(t *testing.T) {
 		t.Errorf("carol = %+v", m)
 	}
 }
+
+func TestExplain(t *testing.T) {
+	s := Build(objects(), 1, time.Now())
+	global := []string{"arn:aws:iam::111122223333:role/fleet-*"}
+	for role, want := range map[string][]Grant{
+		"111122223333/fleet-admins": {{TierGlobal, "", "arn:aws:iam::111122223333:role/fleet-*"}},
+		// A reader of two groups.
+		"111122223333/shared": {{TierGroup, "ops", "arn:aws:iam::111122223333:role/shared"}, {TierGroup, "sec", "arn:aws:iam::111122223333:role/shared"}},
+		// A group reader and a setup admin at once.
+		"111122223333/setup-b": {{TierGroup, "ops", "arn:aws:iam::111122223333:role/setup-b"}, {TierSetup, "111122223333/b", "arn:aws:iam::111122223333:role/setup-b"}},
+		// One role for two setups; a glob for the account.
+		"111122223333/both":                 {{TierSetup, "111122223333/b", "arn:aws:iam::111122223333:role/both"}, {TierSetup, "111122223333/zz", "arn:aws:iam::111122223333:role/both"}},
+		"444455556666/eu-ops":               {{TierGroup, "ops", "arn:aws:iam::444455556666:role/eu-ops"}, {TierAccount, "444455556666", "arn:aws:iam::444455556666:role/eu-*"}},
+		"111122223333/bedrock-user-b-alice": {{TierUser, "111122223333/b", "bedrock-user-b-"}},
+		"111122223333/nobody":               nil,
+	} {
+		c := caller(t, role)
+		got := Explain(c, global, s.Groups, s.Accounts, s.Reports)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %+v, want %+v", role, got, want)
+		}
+		// Resolve is built from Explain, so the page's reasons are the access.
+		a := Resolve(c, global, s.Groups, s.Accounts, s.Reports)
+		if (len(want) > 0) != a.Any() {
+			t.Errorf("%s: access %+v for %d grants", role, a, len(want))
+		}
+	}
+}

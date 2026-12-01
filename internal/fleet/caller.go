@@ -37,10 +37,23 @@ func (c Caller) Display() string {
 }
 
 var (
-	callerRe = regexp.MustCompile(`^arn:(aws(?:-[a-z]+)*):(sts|iam)::(\d{12}):(.+)$`)
-	nameRe   = regexp.MustCompile(`^[\w+=,.@-]{1,128}$`)
-	pathRe   = regexp.MustCompile(`^(?:/[\x21-\x7e]+?)*/$`)
+	ssoRoleRe = regexp.MustCompile(`^AWSReservedSSO_(.+)_[0-9a-f]+$`)
+	callerRe  = regexp.MustCompile(`^arn:(aws(?:-[a-z]+)*):(sts|iam)::(\d{12}):(.+)$`)
+	nameRe    = regexp.MustCompile(`^[\w+=,.@-]{1,128}$`)
+	pathRe    = regexp.MustCompile(`^(?:/[\x21-\x7e]+?)*/$`)
 )
+
+// PermissionSet is the IAM Identity Center permission set of a role that SSO created
+// (AWSReservedSSO_<permission set>_<hash>), else "".
+func (c Caller) PermissionSet() string {
+	if c.Kind != "role" {
+		return ""
+	}
+	if m := ssoRoleRe.FindStringSubmatch(c.Name); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // ParseCaller reads the Arn that sts:GetCallerIdentity returned: an assumed role
 // (arn:aws:sts::<account>:assumed-role/<role>/<session>), an IAM user
@@ -135,13 +148,16 @@ func MatchRole(p string, c Caller) bool {
 }
 
 // MatchAnyRole reports whether the caller matches one of the mappings.
-func MatchAnyRole(ps []string, c Caller) bool {
+func MatchAnyRole(ps []string, c Caller) bool { return MatchingRole(ps, c) != "" }
+
+// MatchingRole is the first of the mappings that the caller matches, or "".
+func MatchingRole(ps []string, c Caller) string {
 	for _, p := range ps {
 		if MatchRole(p, c) {
-			return true
+			return p
 		}
 	}
-	return false
+	return ""
 }
 
 // glob matches s against pattern, where * matches any run of characters.

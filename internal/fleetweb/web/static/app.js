@@ -300,6 +300,23 @@
     show();
   }
 
+  // Copy buttons: data-copy names the element whose text they copy; shown when the clipboard works.
+  function copyButtons() {
+    document.querySelectorAll("[data-copy]").forEach(function (b) {
+      if (!navigator.clipboard) return;
+      b.hidden = false;
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-copy"), src = document.getElementById(id);
+        var say = document.querySelector('[data-copied="' + id + '"]');
+        navigator.clipboard.writeText(src.textContent).then(function () {
+          b.textContent = "Copied";
+          if (say) say.textContent = "Copied to the clipboard";
+          setTimeout(function () { b.textContent = "Copy"; if (say) say.textContent = ""; }, 2000);
+        });
+      });
+    });
+  }
+
   // The theme picker in the account menu: light, dark, or the system's (no saved choice).
   function theme() {
     var box = document.getElementById("theme");
@@ -493,6 +510,7 @@
     }, true);
     find();
     theme();
+    copyButtons();
     rail();
     // The ID list follows the account: IDs of other accounts are hidden, and a chosen ID that
     // the new account lacks goes back to All, before the filters submit (registered first).

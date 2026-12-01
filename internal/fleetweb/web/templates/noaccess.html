@@ -3,7 +3,7 @@
 <h1>No access yet</h1>
 <p>You are signed in as</p>
 <pre><code id="no-access-arn">{{$n.ARN}}</code></pre>
-<p>but this identity may see nothing in this fleet.</p>
+<p>but this identity may see nothing in this fleet. <a href="/profile">See your identity and access</a>.</p>
 {{if $n.Personal}}<p>It looks like a personal Bedrock role, but its setup doesn't report to this fleet yet. Ask your setup admin to turn on central reporting.</p>
 {{else}}<p>Send the ARN above to a fleet admin, who can grant one of:</p>
 <ul>

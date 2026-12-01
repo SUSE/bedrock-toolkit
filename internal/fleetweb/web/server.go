@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /login", s.login)
 	}
 	mux.HandleFunc("GET /me", s.me)
+	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /audit", s.audit)
 	mux.HandleFunc("GET /access", s.access)
 	mux.HandleFunc("GET /{$}", s.dashboard)
@@ -304,6 +305,8 @@ type page struct {
 	HasMe bool
 	// MyUsage is the My usage page.
 	MyUsage *mePage
+	// Profile is Your profile.
+	Profile *profilePage
 	// Info is a neutral notice.
 	Info string
 	// NoAccess is the signed-in ARN on the no-access page.

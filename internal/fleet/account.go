@@ -47,19 +47,31 @@ type SetupAdmins struct {
 // ("111122223333") when an account-wide role matches, else the matching setups
 // ("111122223333/dev"), sorted. Only callers of the account itself match.
 func (a AccountAdmin) Grants(c Caller) []string {
+	var out []string
+	for _, m := range a.Matches(c) {
+		out = append(out, m.Target)
+	}
+	return out
+}
+
+// AccountMatch is one target that an account admin mapping grants a caller, and the role mapping
+// that matched.
+type AccountMatch struct{ Target, Role string }
+
+// Matches are Grants with the role mapping that matched each target.
+func (a AccountAdmin) Matches(c Caller) []AccountMatch {
 	if c.Account != a.Account {
 		return nil
 	}
-	if MatchAnyRole(a.Roles, c) {
-		return []string{a.Account}
+	if r := MatchingRole(a.Roles, c); r != "" {
+		return []AccountMatch{{a.Account, r}}
 	}
-	var out []string
-	for id, s := range a.Setups {
-		if MatchAnyRole(s.Roles, c) {
-			out = append(out, a.Account+"/"+id)
+	var out []AccountMatch
+	for _, id := range a.SetupIDs() {
+		if r := MatchingRole(a.Setups[id].Roles, c); r != "" {
+			out = append(out, AccountMatch{a.Account + "/" + id, r})
 		}
 	}
-	sort.Strings(out)
 	return out
 }
 

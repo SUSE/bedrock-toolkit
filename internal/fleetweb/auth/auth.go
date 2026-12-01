@@ -43,6 +43,8 @@ type Principal struct {
 	ARN     string `json:"arn"`
 	UserID  string `json:"uid,omitempty"`
 	Expires int64  `json:"exp"`
+	// IssuedAt is when the person signed in (0 for sessions from before it was kept).
+	IssuedAt int64 `json:"iat,omitempty"`
 	// CSRF is the session's token for forms.
 	CSRF string `json:"csrf"`
 }
@@ -358,7 +360,7 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, p Principal, next 
 		Error(w, http.StatusBadRequest, "This identity can't sign in: "+err.Error())
 		return
 	}
-	p.Expires, p.CSRF = a.now().Add(a.cfg.SessionTTL).Unix(), random()
+	p.IssuedAt, p.Expires, p.CSRF = a.now().Unix(), a.now().Add(a.cfg.SessionTTL).Unix(), random()
 	ev := a.event(r, c, p.ARN)
 	roles := a.cfg.Authorize(c)
 	v, err := a.seal(a.session, p)
