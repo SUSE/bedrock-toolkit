@@ -203,6 +203,7 @@ func (a *Auth) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+weblogin.Path, a.handleAWS)
 	mux.HandleFunc("GET /login/aws", a.handleCode)
 	mux.HandleFunc("POST /logout", a.handleLogout)
+	mux.HandleFunc("GET /logout", a.handleLogoutPage)
 	if a.Dev() {
 		mux.HandleFunc("GET /login", a.handleDev)
 	}
@@ -395,7 +396,9 @@ func (a *Auth) event(r *http.Request, c fleet.Caller, raw string) store.AuditEve
 func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if p, ok := a.Principal(r); ok {
 		if !a.CheckCSRF(r, p) {
-			Error(w, http.StatusForbidden, "The request didn't come from this app.")
+			// Usually a page from an older session (signed in again since, in another tab): ask
+			// again with this session's token rather than end on an error.
+			http.Redirect(w, r, "/logout", http.StatusSeeOther)
 			return
 		}
 		c := p.Caller()
@@ -520,19 +523,42 @@ func random() string {
 }
 
 // Error writes a plain error page.
+// handleLogoutPage asks to sign out, with the session's CSRF token: where a sign-out whose token
+// doesn't match lands.
+func (a *Auth) handleLogoutPage(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.Principal(r)
+	if !ok {
+		http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
+		return
+	}
+	who := p.Caller().Display()
+	if who == "" {
+		who = p.ARN
+	}
+	plainPage(w, http.StatusOK, "Sign out?", `<h1>Sign out?</h1><p>Sign out <strong>`+html.EscapeString(who)+`</strong> of Bedrock Fleet. `+
+		`This page was opened from an older session, so the app asks once more.</p>`+
+		`<form method="post" action="/logout" class="actions"><input type="hidden" name="csrf" value="`+html.EscapeString(p.CSRF)+`">`+
+		`<button type="submit" class="btn">Sign out</button><a class="btn ghost" href="/">Stay signed in</a></form>`)
+}
+
 func Error(w http.ResponseWriter, code int, msg string) {
 	ErrorTitled(w, code, http.StatusText(code), msg)
 }
 
 // ErrorTitled writes a plain error page with its own heading.
 func ErrorTitled(w http.ResponseWriter, code int, title, msg string) {
+	plainPage(w, code, fmt.Sprintf("%d %s", code, http.StatusText(code)), `<h1>`+html.EscapeString(title)+`</h1><p>`+html.EscapeString(msg)+`</p>`+
+		`<p><a class="btn" href="/">Back to the fleet</a></p>`)
+}
+
+// plainPage writes a standalone page: the brand over one card holding body, which is HTML.
+func plainPage(w http.ResponseWriter, code int, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`+
-		`<title>%d %s · Bedrock fleet</title><link rel="icon" type="image/svg+xml" href="/static/suse-chameleon-light.svg"><link rel="stylesheet" href="/static/app.css"><script src="/static/theme.js"></script></head>`+
+		`<title>%s · Bedrock fleet</title><link rel="icon" type="image/svg+xml" href="/static/suse-chameleon-light.svg"><link rel="stylesheet" href="/static/app.css"><script src="/static/theme.js"></script></head>`+
 		`<body><main class="plain"><a class="logo" href="/"><img class="on-light" src="/static/suse-chameleon-light.svg" alt="SUSE" width="42" height="22">`+
-		`<img class="on-dark" src="/static/suse-chameleon-dark.svg" alt="SUSE" width="42" height="22">Bedrock Fleet</a><div class="card"><h1>%s</h1><p>%s</p>`+
-		`<p><a class="btn" href="/">Back to the fleet</a></p></div></main></body></html>`,
-		code, http.StatusText(code), html.EscapeString(title), html.EscapeString(msg))
+		`<img class="on-dark" src="/static/suse-chameleon-dark.svg" alt="SUSE" width="42" height="22">Bedrock Fleet</a><div class="card">%s</div></main></body></html>`,
+		html.EscapeString(title), body)
 }

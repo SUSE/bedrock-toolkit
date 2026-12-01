@@ -244,10 +244,14 @@ func TestAWSSignInAndOut(t *testing.T) {
 	if p == nil {
 		t.Fatal("no session")
 	}
-	// Sign-out needs the session's CSRF token.
+	// Sign-out needs the session's CSRF token: one from an older session (another tab) asks again,
+	// with this session's token, and signs out nobody.
 	resp, _ := c.PostForm(ap.srv.URL+"/logout", url.Values{"csrf": {"wrong"}})
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("logout without csrf: %s", resp.Status)
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Request.URL.Path != "/logout" || !strings.Contains(string(b), `<h1>Sign out?</h1>`) ||
+		!strings.Contains(string(b), `name="csrf" value="`+p.CSRF+`"`) || me(t, c, ap.srv.URL+"/") == nil {
+		t.Fatalf("logout with a stale token: %s %s\n%s", resp.Status, resp.Request.URL, b)
 	}
 	resp, _ = c.PostForm(ap.srv.URL+"/logout", url.Values{"csrf": {p.CSRF}})
 	if resp.Request.URL.Path != "/signed-out" || me(t, c, ap.srv.URL+"/") != nil {

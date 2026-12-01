@@ -675,7 +675,7 @@ func TestLogoutNeedsCSRF(t *testing.T) {
 	i := strings.Index(body, `name="csrf" value="`)
 	tok := body[i+len(`name="csrf" value="`):]
 	tok = tok[:strings.IndexByte(tok, '"')]
-	post := func(form url.Values) int {
+	post := func(form url.Values) string {
 		req, _ := http.NewRequest("POST", a.srv.URL+"/logout", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.AddCookie(c)
@@ -684,13 +684,17 @@ func TestLogoutNeedsCSRF(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = res.Body.Close()
-		return res.StatusCode
+		if res.StatusCode != http.StatusSeeOther {
+			t.Errorf("logout: %d", res.StatusCode)
+		}
+		return res.Header.Get("Location")
 	}
-	if code := post(url.Values{"csrf": {"wrong"}}); code != 403 {
-		t.Errorf("bad token: %d", code)
+	// A bad token (a page of an older session) asks again; only the session's token signs out.
+	if to := post(url.Values{"csrf": {"wrong"}}); to != "/logout" {
+		t.Errorf("bad token: to %q", to)
 	}
-	if code := post(url.Values{"csrf": {tok}}); code != http.StatusSeeOther {
-		t.Errorf("good token: %d", code)
+	if to := post(url.Values{"csrf": {tok}}); to != "/signed-out" {
+		t.Errorf("good token: to %q", to)
 	}
 }
 

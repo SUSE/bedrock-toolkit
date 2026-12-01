@@ -677,7 +677,9 @@ Health, for load balancers and monitoring, without signing in:
   over plain http, as on a laptop, its name has the port, so local instances don't share it) holding only the caller's account, role ARN and session name. Every page, JSON and CSV is
   filtered on the server by what that role may see, worked out again on each request from the
   current roles, groups and mappings.
-- Sign-out needs a CSRF token; there's nothing else to change.
+- Sign-out needs a CSRF token; there's nothing else to change. Signing out from a tab opened
+  before you signed in again shows **Sign out?** once more instead of signing out, since that tab
+  holds the older session's token.
 - Pages send a strict Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no inline
   script or style, no other origin), `X-Frame-Options: DENY` and HSTS over https. The charts use
   [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0), built into the binary and

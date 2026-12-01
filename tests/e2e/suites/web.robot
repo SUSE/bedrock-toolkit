@@ -1044,6 +1044,27 @@ Sign Out Ends The Session
         Should Not Contain    ${after}    ${c}
     END
 
+A Sign Out From An Older Session Asks Again
+    [Documentation]    A tab opened before signing in again posts the older session's token: the
+    ...    app asks once more with the current token instead of an error, and signs out nobody until
+    ...    then. The standalone page keeps its gap between the brand and the card with the sidebar
+    ...    collapsed to a rail.
+    Sign In As    global
+    Click    .rail-toggle
+    Run JavaScript    document.querySelector('form[action="/logout"] input[name=csrf]').value = 'from-an-older-session'
+    Click    .acct summary
+    Click And Wait For Navigation    form[action="/logout"] button
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /logout
+    ${h1}=    Get Text    h1
+    Should Be Equal    ${h1}    Sign out?
+    ${gap}=    Run JavaScript    document.querySelector('.card').getBoundingClientRect().top - document.querySelector('.plain .logo').getBoundingClientRect().bottom
+    Should Be True    ${gap} >= 16    the brand sits ${gap}px above the card
+    Click And Wait For Navigation    .card button[type=submit]
+    ${path}=    Current Path
+    Should Start With    ${path}    /signed-out
+    Run JavaScript    localStorage.removeItem('sidebar')
+
 
 *** Keywords ***
 Start The Fleet
