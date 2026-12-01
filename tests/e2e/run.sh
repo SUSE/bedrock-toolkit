@@ -5,7 +5,8 @@
 #       suites: cli account users user-access iam-user usage web-search billing web, or "fast"
 #       (all but billing, web-search and web)
 #   ./run.sh web-preview the web suite's seeded app to click through, until Ctrl-C: global admin on
-#                        http://127.0.0.1:8088, group admin on http://localhost:8089
+#                        http://127.0.0.1:8088, group admin on http://localhost:8089, Bedrock
+#                        users' My usage on http://127.0.0.1:8090/me (active), :8091/me (paused)
 #   ./run.sh shell       a shell in the test container, for debugging
 #   ./run.sh build       rebuild the images
 #
@@ -76,7 +77,8 @@ if [ "$suite" = web ] || [ "$suite" = web-preview ]; then
     -v "$here/results:/work/tests/e2e/results" -e E2E_BIN=/work/tests/e2e/bin)
   if [ "$suite" = web-preview ]; then
     tty=(); [ -t 0 ] && [ -t 1 ] && tty=(-t)
-    exec "${run[@]}" ${tty[@]+"${tty[@]}"} -p 127.0.0.1:8088:8088 -p 127.0.0.1:8089:8089 -e PREVIEW_FORWARD=1 \
+    exec "${run[@]}" ${tty[@]+"${tty[@]}"} -p 127.0.0.1:8088:8088 -p 127.0.0.1:8089:8089 -p 127.0.0.1:8090:8090 -p 127.0.0.1:8091:8091 \
+      -e PREVIEW_FORWARD=1 \
       "$web_image" python3 lib/FleetWeb.py preview
   fi
   out=results/web-$(date -u +%Y%m%dT%H%M%SZ)

@@ -160,8 +160,13 @@ func New(cfg Config) (*Auth, error) {
 		return nil, err
 	}
 	a := &Auth{cfg: cfg, aead: aead, secure: u.Scheme == "https", origin: u.Scheme + "://" + u.Host, session: "bedrock-fleet"}
-	if a.secure {
+	switch {
+	case a.secure:
 		a.session = "__Host-" + a.session
+	case u.Port() != "":
+		// Cookies ignore the port: two apps on one plain-HTTP host (local runs) would sign each
+		// other out without a cookie of their own.
+		a.session += "-" + u.Port()
 	}
 	return a, nil
 }

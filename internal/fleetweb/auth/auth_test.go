@@ -428,6 +428,12 @@ func TestNewChecks(t *testing.T) {
 	if err != nil || a.session != "__Host-bedrock-fleet" || !a.secure || a.Origin() != "https://fleet.example.com" {
 		t.Fatalf("https: %v %+v", err, a)
 	}
+	// Two local apps on one host have a cookie each: cookies ignore the port.
+	for base, want := range map[string]string{"http://127.0.0.1:8088": "bedrock-fleet-8088", "http://127.0.0.1:8090": "bedrock-fleet-8090", "http://localhost": "bedrock-fleet"} {
+		if a, err := New(Config{BaseURL: base, STS: v, Tickets: st, SessionSecret: secret}); err != nil || a.session != want {
+			t.Errorf("%s: %v %+v", base, err, a)
+		}
+	}
 }
 
 func TestSessionCookieTampering(t *testing.T) {

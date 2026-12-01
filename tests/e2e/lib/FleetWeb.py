@@ -47,6 +47,9 @@ DEV_ROLES = {
     "group": role("111122223333", "fleet-platform"),
     "account": role("777788889999", "fleet-apac-admins"),
     "setup": role("444455556666", "fleet-eu-dev"),
+    # Bedrock users of the dev setup, for My usage: one active, one paused (preview only).
+    "user": role("111122223333", "bedrock-user-dev-dev-user02"),
+    "paused": role("111122223333", "bedrock-user-dev-dev-user01"),
 }
 STS_KEYS = {
     "AKIDGLOBAL": "arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_FleetAdmin_0a1b2c/achen@example.com",
@@ -873,16 +876,19 @@ async def _forward(listen_port, target_port):
 
 
 def preview():
-    """Two instances on the seeded data: a global admin and a platform-team group admin.
+    """Instances on the seeded data: a global admin, a platform-team group admin, and two Bedrock
+    users of the dev setup (My usage), one active and one paused.
 
     The dev sign-in listens on 127.0.0.1 only, so in a container (PREVIEW_FORWARD=1) each app listens
     on port+10000 and the port is forwarded to it from 0.0.0.0; run.sh publishes the ports on the
-    host's 127.0.0.1 only. The two instances use different host names, 127.0.0.1 and localhost, so
-    their session cookies don't overwrite each other in one browser.
+    host's 127.0.0.1 only. Each app's session cookie is named after its port, so the instances
+    don't sign each other out in one browser.
     """
     forward = os.environ.get("PREVIEW_FORWARD") == "1"
     apps = [("global", DEV_ROLES["global"], int(os.environ.get("PREVIEW_PORT", "8088")), "127.0.0.1"),
-            ("group", DEV_ROLES["group"], int(os.environ.get("PREVIEW_GROUP_PORT", "8089")), "localhost")]
+            ("group", DEV_ROLES["group"], int(os.environ.get("PREVIEW_GROUP_PORT", "8089")), "localhost"),
+            ("user", DEV_ROLES["user"], int(os.environ.get("PREVIEW_USER_PORT", "8090")), "127.0.0.1"),
+            ("paused", DEV_ROLES["paused"], int(os.environ.get("PREVIEW_PAUSED_PORT", "8091")), "127.0.0.1")]
     fleet = Fleet(tempfile.mkdtemp(prefix="fleet-preview-"))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -898,6 +904,8 @@ def preview():
         print(f"Seeded {n} objects into s3://{BUCKET} (moto at {fleet.endpoint}).")
         print(f"Global admin:                http://127.0.0.1:{apps[0][2]}/")
         print(f"Group admin (platform-team): http://localhost:{apps[1][2]}/")
+        print(f"Bedrock user (dev-user02):   http://127.0.0.1:{apps[2][2]}/me")
+        print(f"Paused user (dev-user01):    http://127.0.0.1:{apps[3][2]}/me")
         print("Logs and databases:", fleet.work, "  Ctrl-C stops.", flush=True)
         stop.wait()
     except KeyboardInterrupt:

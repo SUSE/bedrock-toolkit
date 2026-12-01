@@ -634,8 +634,8 @@ Health, for load balancers and monitoring, without signing in:
   the signature) equal to its own URL, signed within 5 minutes, and once: its nonce is kept until
   it expires. The one-time code that follows lasts 60 seconds and works once. No AWS secret
   reaches the app, and its own identity has no STS rights.
-- The session is an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`__Host-`, `Secure` over https)
-  holding only the caller's account, role ARN and session name. Every page, JSON and CSV is
+- The session is an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`__Host-`, `Secure` over https;
+  over plain http, as on a laptop, its name has the port, so local instances don't share it) holding only the caller's account, role ARN and session name. Every page, JSON and CSV is
   filtered on the server by what that role may see, worked out again on each request from the
   current roles, groups and mappings.
 - Sign-out needs a CSRF token; there's nothing else to change.

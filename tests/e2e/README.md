@@ -74,14 +74,16 @@ leaves it in place to look at after a failure. A run stops at its start when app
 
 ## `web-preview`
 
-`./run.sh web-preview` starts the `web` suite's fake bucket and two app instances in the web image
+`./run.sh web-preview` starts the `web` suite's fake bucket and four app instances in the web image
 and keeps them running until Ctrl-C:
 
 - global admin: <http://127.0.0.1:8088/>
 - group admin of `platform-team`: <http://localhost:8089/>
+- Bedrock user `dev-user02@example.com`, My usage only: <http://127.0.0.1:8090/me>
+- paused Bedrock user `dev-user01@example.com`: <http://127.0.0.1:8091/me>
 
-The two use different host names so their session cookies don't mix in one browser: switch role by
-switching tab. The dev sign-in signs you in at once, so Sign out only shows the signed-out page.
+Each instance has its own session cookie (named after its port), so they don't mix in one browser:
+switch role by switching tab. The dev sign-in signs you in at once, so Sign out only shows the signed-out page.
 The ports are published on the host's loopback only.
 
 ## `billing`: phased
