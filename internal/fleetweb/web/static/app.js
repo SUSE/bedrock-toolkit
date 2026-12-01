@@ -104,14 +104,18 @@
     return merge(base(), {
       legend: { show: false },
       // Month names alone, or with the year's last two digits when the bars span more than a year.
-      xAxis: { type: "category", data: d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; }) },
+      // Every month is labelled, so the month shown (the last bar) always has its name.
+      xAxis: { type: "category", axisLabel: { interval: d.trend.length > 12 ? "auto" : 0, fontSize: 11 },
+        data: d.trend.map(function (m) { var s = short(m.month).split(" "); return d.trend.length > 12 ? s[0] + " " + s[1].slice(2) : s[0]; }) },
       yAxis: money({ type: "value" }),
       tooltip: { formatter: function (ps) { return tipHTML(short(d.trend[ps[0].dataIndex].month), rowsOf(ps, function (v) { return usd(v); })); } },
+      // A past month has no forecast: an all-empty stacked series lays its labels out at NaN.
       series: [
         { name: "Spend", type: "bar", stack: "m", data: actual, barMaxWidth: 26, itemStyle: { borderRadius: [4, 4, 0, 0] } },
+      ].concat(rest.some(function (v) { return v != null; }) ? [
         { name: "Forecast remainder", type: "bar", stack: "m", data: rest, barMaxWidth: 26,
           itemStyle: { color: "transparent", borderColor: c[0], borderType: "dashed", borderWidth: 1.5, borderRadius: [4, 4, 0, 0] } },
-      ],
+      ] : []),
     });
   }
 
@@ -125,7 +129,6 @@
       return {
         name: m.model, type: "line", smooth: metric === "rank" ? 0.3 : false, symbolSize: 7, connectNulls: false,
         stack: metric === "share" ? "s" : undefined, areaStyle: metric === "share" ? { opacity: 0.35 } : undefined,
-        endLabel: metric === "rank" ? { show: true, formatter: "{a}", fontSize: 11, color: css("--text"), textBorderWidth: 0 } : undefined,
         data: m.periods.map(function (p) {
           if (!p.rank) return null;
           max = Math.max(max, p.rank);
@@ -133,12 +136,22 @@
         }),
       };
     });
+    // The bump chart names each model at its last point. ECharts' endLabel sits on the last period,
+    // and a model missing there has no place for it (NaN), so the label goes on the point itself.
+    if (metric === "rank") series.forEach(function (s) {
+      for (var i = s.data.length - 1; i >= 0; i--) {
+        if (s.data[i]) {
+          s.data[i].label = { show: true, position: "right", distance: 8, formatter: "{a}", fontSize: 11, color: css("--text"), textBorderWidth: 0 };
+          break;
+        }
+      }
+    });
     var opt = merge(base(), {
       grid: { right: metric === "rank" ? 110 : 16, top: 20, bottom: metric === "rank" ? 24 : 48 },
       legend: { show: metric !== "rank", type: "scroll" },
       xAxis: { type: "category", data: labels, boundaryGap: false, offset: metric === "rank" ? 14 : 0 },
       yAxis: metric === "rank"
-        ? { type: "value", inverse: true, min: 1, max: max, interval: 1, axisLabel: { formatter: "#{value}" } }
+        ? { type: "value", inverse: true, min: 1, max: Math.max(max, 2), interval: 1, axisLabel: { formatter: "#{value}" } }
         : metric === "share" ? { type: "value", max: 100, axisLabel: { formatter: "{value}%" } } : money({ type: "value" }),
       tooltip: {
         formatter: function (ps) {

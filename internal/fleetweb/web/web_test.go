@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1101,5 +1102,47 @@ func TestFiltersMatchAcrossPages(t *testing.T) {
 		if _, page, _ := a.get(t, path, c); strings.Contains(page, `name="call_region"`) {
 			t.Errorf("%s: Called from offered with no known region", path)
 		}
+	}
+}
+
+func TestDashboardSaysWhenNothingIsSplit(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	_, page, _ := a.get(t, "/", c)
+	if strings.Contains(page, "No setup splits its spend") {
+		t.Fatalf("split usage is said to be unsplit")
+	}
+	snap := snapshot()
+	for _, m := range snap.Usage {
+		for _, u := range m {
+			for i := range u.Products {
+				u.Products[i].Regions, u.Products[i].Models = nil, nil
+			}
+		}
+	}
+	a.data.snap = snap
+	_, page, _ = a.get(t, "/", c)
+	why := template.HTMLEscapeString(unsplitWhy)
+	for _, want := range []string{"No setup splits its spend by model. " + why, "No setup splits its spend by region called from. " + why,
+		"Not split by model yet: see Models."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if strings.Contains(page, `aria-label="Model rank per month"`) || strings.Contains(page, ">"+fleet.UnknownModel+"<") ||
+		strings.Contains(page, `data-metric`) || strings.Contains(page, "so their spend is under "+fleet.UnknownModel) {
+		t.Errorf("one (unknown) model is ranked as if it were real, with its toggles or a notice repeating the card")
+	}
+}
+
+func TestDashboardWithoutGroupsSaysHowToMakeOne(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	snap := snapshot()
+	snap.Groups = nil
+	a.data.snap = snap
+	_, page, _ := a.get(t, "/", c)
+	if strings.Contains(page, "(no group)") || !strings.Contains(page, "No groups yet: <code>bedrock-fleet group add</code>") {
+		t.Errorf("a fleet without groups shows (no group) rather than how to make one")
 	}
 }

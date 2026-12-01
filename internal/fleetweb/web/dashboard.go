@@ -312,6 +312,10 @@ type dashboard struct {
 	TopModels []topModel `json:"top_models"`
 	Setups    []setupRow `json:"setups"`
 	Notices   []notice   `json:"notices,omitempty"`
+	// ModelsUnsplit and RegionsUnsplit: no setup in the months shown splits its spend by model or
+	// by region called from, so the cards say why instead of ranking one "unknown".
+	ModelsUnsplit  bool `json:"models_unsplit,omitempty"`
+	RegionsUnsplit bool `json:"regions_unsplit,omitempty"`
 	// SpendHelp explains the setups table's Spend column, with the filters that apply.
 	SpendHelp string `json:"-"`
 	// Links are the pages behind the cards, by card; a card without one is not a link.
@@ -521,6 +525,12 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	}
 	d.Charts.Monthly = fleet.RankModels(byMonth, months[len(months)-6:], q.Product)
 	d.Charts.Daily = fleet.RankModelsByDay(cur, q.Month, q.Product, now)
+	if onlyUnknown := func(ms []fleet.ModelRank) bool {
+		return len(ms) > 0 && !slices.ContainsFunc(ms, func(m fleet.ModelRank) bool { return m.Model != fleet.UnknownModel })
+	}; onlyUnknown(d.Charts.Monthly.Models) {
+		d.ModelsUnsplit = true
+		d.Charts.Monthly.Models, d.Charts.Daily.Models = nil, nil
+	}
 	for i, m := range d.Charts.Monthly.Models {
 		last := m.Periods[len(m.Periods)-1]
 		if i == 5 || last.Rank == 0 {
@@ -536,6 +546,9 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		return slices.DeleteFunc(rs, func(r fleet.SliceUsage) bool { return q.CallRegion != "" && r.Key != q.CallRegion })
 	}
 	d.Regions = breakRows(keep(fleet.UsageByRegion(cur, q.Product)), keep(fleet.UsageByRegion(through, q.Product)), compare != "")
+	if len(d.Regions) == 1 && d.Regions[0].Key == usage.UnknownRegion {
+		d.Regions, d.RegionsUnsplit = []breakRow{}, true
+	}
 	asSlices := func(ps []fleet.ProductUsage) []fleet.SliceUsage {
 		out := make([]fleet.SliceUsage, len(ps))
 		for i, p := range ps {
@@ -591,7 +604,8 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		}
 		gcur, gprev = append(gcur, fleet.SliceUsage{Key: g.Name, TrackedUSD: cents(s[0])}), append(gprev, fleet.SliceUsage{Key: g.Name, TrackedUSD: cents(s[1])})
 	}
-	if v.Access.Global && q.Group == "" && (noGroup[0] > 0 || noGroup[1] > 0) {
+	// "(no group)" sets the groups against the rest; with no group at all, the card says how to make one.
+	if v.Access.Global && q.Group == "" && len(groups) > 0 && (noGroup[0] > 0 || noGroup[1] > 0) {
 		gcur, gprev = append(gcur, fleet.SliceUsage{Key: "(no group)", TrackedUSD: cents(noGroup[0])}), append(gprev, fleet.SliceUsage{Key: "(no group)", TrackedUSD: cents(noGroup[1])})
 	}
 	slices.SortStableFunc(gcur, func(a, b fleet.SliceUsage) int { return cmp.Compare(b.TrackedUSD, a.TrackedUSD) })
@@ -603,7 +617,8 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	if !billed(cur, reports) {
 		d.Notices = append(d.Notices, info(fmt.Sprintf("No billed usage for %s yet: AWS bills each day about a day later, and setups send it at 07:00 UTC.", longMonth(q.Month))))
 	} else {
-		if n := unsplitNote(cur, q.Product, "model"); n != nil {
+		// When nothing is split, the model cards say so themselves.
+		if n := unsplitNote(cur, q.Product, "model"); n != nil && !d.ModelsUnsplit {
 			d.Notices = append(d.Notices, *n)
 		}
 		d.Notices = append(d.Notices, usageNotices(reports, cur, q.Month, now, nil)...)

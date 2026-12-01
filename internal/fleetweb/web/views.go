@@ -824,6 +824,9 @@ func unsplit(us map[string]*usage.FleetUsage, product, by string) int {
 	return n
 }
 
+// unsplitWhy is why usage isn't split by model or by region called from, and when it will be.
+const unsplitWhy = "Released bedrock-admin versions (up to 1.6.0) don't send this split yet; it comes with the next release."
+
 // unsplitNote says how many setups of us don't split their spend by model or region (by), and why;
 // nil when all do.
 func unsplitNote(us map[string]*usage.FleetUsage, product, by string) *notice {
@@ -832,7 +835,7 @@ func unsplitNote(us map[string]*usage.FleetUsage, product, by string) *notice {
 		return nil
 	}
 	what := map[string]string{"model": "model", "region": "region called from"}[by]
-	return &notice{Kind: "info", Text: fmt.Sprintf("%s by %s, so %s spend is under %s. Released bedrock-admin versions (up to 1.6.0) don't send this split yet; it comes with the next release.",
+	return &notice{Kind: "info", Text: fmt.Sprintf("%s by %s, so %s spend is under %s. "+unsplitWhy,
 		map[bool]string{true: "1 setup doesn't split its usage", false: fmt.Sprintf("%d setups don't split their usage", n)}[n == 1], what,
 		map[bool]string{true: "its", false: "their"}[n == 1], map[string]string{"model": fleet.UnknownModel, "region": usage.UnknownRegion}[by])}
 }

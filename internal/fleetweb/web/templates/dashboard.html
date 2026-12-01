@@ -53,23 +53,23 @@
 <div class="grid c2 wide-side">
 <div class="card chart" data-chart="rank" data-src="dash-data">
 <div class="chead"><div><h3>Model ranking over time</h3><div class="hint">Rank by spend · hover for spend, share and users</div></div>
-<div class="tools"><span class="seg" data-metric><button type="button" data-v="rank" aria-pressed="true">Rank</button><button type="button" data-v="share" aria-pressed="false">Share %</button><button type="button" data-v="spend" aria-pressed="false">Spend</button></span>
-<span class="seg" data-period><button type="button" data-v="monthly" aria-pressed="true">Monthly</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
-<div class="plot" role="img" aria-label="Model rank per month"></div>
-<div class="fallback scroll">{{range $p := list "monthly" "daily"}}{{range $m := list "rank" "share" "spend"}}{{template "ranktable" (dict "R" (or (and (eq $p "daily") $d.Charts.Daily) $d.Charts.Monthly) "Period" $p "Metric" $m)}}{{end}}{{end}}</div>
+{{if not $d.ModelsUnsplit}}<div class="tools"><span class="seg" data-metric><button type="button" data-v="rank" aria-pressed="true">Rank</button><button type="button" data-v="share" aria-pressed="false">Share %</button><button type="button" data-v="spend" aria-pressed="false">Spend</button></span>
+<span class="seg" data-period><button type="button" data-v="monthly" aria-pressed="true">Monthly</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div>{{end}}</div>
+{{if $d.ModelsUnsplit}}<p class="empty">No setup splits its spend by model. {{unsplitWhy}}</p>{{else}}<div class="plot" role="img" aria-label="Model rank per month"></div>
+<div class="fallback scroll">{{range $p := list "monthly" "daily"}}{{range $m := list "rank" "share" "spend"}}{{template "ranktable" (dict "R" (or (and (eq $p "daily") $d.Charts.Daily) $d.Charts.Monthly) "Period" $p "Metric" $m)}}{{end}}{{end}}</div>{{end}}
 </div>
 <div class="card">
 <div class="chead"><div><h3>Top models · {{short $d.Query.Month}}</h3><div class="hint">Spend · rank change vs the month before</div></div><a href="/models?month={{$d.Query.Month}}">View all</a></div>
 <table class="fit"><thead><tr><th>#</th><th>Model</th><th class="num">Spend</th><th class="num opt">Users</th><th class="num">Δ rank</th></tr></thead><tbody>
 {{range $d.TopModels}}<tr><td>{{.Rank}}</td><td class="key" title="{{.Model}}">{{.Model}}</td><td class="num">${{dollars .USD}}</td><td class="num opt">{{.Users}}</td><td class="num delta">{{if .Change}}{{$c := derefi .Change}}{{if gt $c 0}}<span class="good">▲ {{$c}}</span>{{else if lt $c 0}}<span class="bad">▼ {{mul -1 $c}}</span>{{else}}<span class="flat">—</span>{{end}}{{else}}<span class="flat">new</span>{{end}}</td></tr>
-{{else}}<tr><td colspan="5" class="empty">No model usage this month yet.</td></tr>{{end}}
+{{else}}<tr><td colspan="5" class="empty">{{if $d.ModelsUnsplit}}Not split by model yet: see Models.{{else}}No model usage this month yet.{{end}}</td></tr>{{end}}
 </tbody></table>
 </div>
 </div>
 
 <div class="grid c3">
 <div class="card"><div class="chead"><div><h3>By region called from</h3><div class="hint">Billing region{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/regions?month={{$d.Query.Month}}">View all</a></div>
-{{range $i, $r := $d.Regions}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No calls with a known region yet.</p>{{end}}</div>
+{{range $i, $r := $d.Regions}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">{{if $d.RegionsUnsplit}}No setup splits its spend by region called from. {{unsplitWhy}}{{else}}No calls with a known region yet.{{end}}</p>{{end}}</div>
 <div class="card"><div class="chead"><div><h3>By product</h3><div class="hint">Spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/products?month={{$d.Query.Month}}">View all</a></div>
 {{range $d.Products}}{{template "hb" (dict "Row" . "Class" "" "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No product usage yet.</p>{{end}}</div>
 {{if .ShowGroups}}<div class="card"><div class="chead"><div><h3>By group</h3><div class="hint">Fleet groups{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/groups">View all</a></div>
