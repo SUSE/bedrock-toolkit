@@ -1241,6 +1241,22 @@ A Sign Out From An Older Session Asks Again
     Should Start With    ${path}    /signed-out
     Run JavaScript    localStorage.removeItem('sidebar')
 
+Setup ID Separators Canonicalize And Show Display Spelling
+    [Documentation]    A ?id= query with - or _ separators canonicalizes to match the setup and
+    ...    renders its display_id spelling across the overview and setups table.
+    Set Setup Display ID    research    re-search
+    Start Web App    sepcheck    global
+    Sign In As    sepcheck
+    Go To    /?id=re-search
+    Page Should Contain    re-search
+    Go To    /setups?id=re_search
+    @{ids}=    Table Column    Setup
+    Length Should Be    ${ids}    1
+    Should Contain    ${ids}[0]    re-search
+    No Browser Errors
+    [Teardown]    Run Keywords    Stop Web App    sepcheck    AND    Set Setup Display ID    research    ${EMPTY}
+
+
 
 *** Keywords ***
 Start The Fleet

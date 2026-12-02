@@ -228,7 +228,9 @@ region = us-west-2
 - `role_session_name` is set to your exact SSO email. The role only trusts that session name.
 - The region comes from your SSO profile. The command your admin sends always has `--id <id>`, the id of their setup
   (one AWS account can hold several setups; you may be in more than one, with a role in each: use
-  `--profile-name` to keep their profiles apart), or `--role-arn` when your role has a custom name. It
+  `--profile-name` to keep their profiles apart), or `--role-arn` when your role has a custom name. If
+  your admin's setup id uses `-` or `_` separators (such as `rancher-qa`), `--id` accepts either that
+  spelling or the stripped form (`rancherqa`). It
   has `--region` when Bedrock runs in another region. You need `--id` only the first time: run again,
   `bedrock setup` takes it (or the `--role-arn`) from the existing profile.
 - Before writing, it checks that you can use your personal role. If you can't (a mistyped `--id`, or

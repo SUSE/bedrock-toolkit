@@ -524,6 +524,20 @@ class FleetWeb:
         rep["source"], rep["version"] = ("apply", "1.2.0") if stale else ("lambda", "1.4.0")
         s3.put_object(Bucket=BUCKET, Key=f"{acc}/{setup}.json", Body=json.dumps(rep).encode(), ContentType="application/json")
 
+    def set_setup_display_id(self, setup, display_id=""):
+        """Sets or clears display_id on `setup`'s report object in the fake S3 bucket."""
+        import boto3
+        s3 = boto3.client("s3", region_name=REGION, endpoint_url=self.fleet.endpoint,
+                          aws_access_key_id="test", aws_secret_access_key="test")
+        acc = next(a for a, sid, *_ in SETUPS if sid == setup)
+        key = f"{acc}/{setup}.json"
+        rep = json.loads(s3.get_object(Bucket=BUCKET, Key=key)["Body"].read())
+        if display_id:
+            rep["display_id"] = display_id
+        else:
+            rep.pop("display_id", None)
+        s3.put_object(Bucket=BUCKET, Key=key, Body=json.dumps(rep).encode(), ContentType="application/json")
+
     def fleet_report(self, *args):
         """Runs bedrock-fleet report against the seeded bucket with `args`. Returns the exit code and
         the output (stdout and stderr), so a test can hold the CLI to what the web app shows."""

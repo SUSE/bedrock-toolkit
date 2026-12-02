@@ -32,3 +32,23 @@ Configure Then Plan Stops At The AWS Call
     Should Be True    $d["checks"][0]["ok"]
     Should Be Equal    ${d}[checks][1][name]    credentials
 
+Setup ID Separators Are Accepted By Admin And Fleet CLIs
+    [Documentation]    Setup IDs with - or _ separators are accepted by bedrock-admin configure/plan
+    ...    and by bedrock-fleet --id and --member flags up to the first AWS call.
+    ${f}=    Set Variable    ${OUTPUT DIR}/work/sep-id.yaml
+    Admin    configure    --yes    --id    suse-ai    --account    111122223333    --region    eu-central-1
+    ...    --product    p    config=${f}
+    File Should Exist    ${f}
+    ${content}=    Get File    ${f}
+    Should Contain    ${content}    id: suse-ai
+    ${r}=    Admin    plan    config=${f}    rc=1    output=result
+    Should Not Contain    ${r.stderr}    invalid config
+    Should Contain    ${r.stderr}    AWS credentials
+    ${r}=    Fleet    report    --id    suse-ai    config=none    rc=1    output=result
+    Should Not Contain    ${r.stderr}    invalid
+    ${r}=    Fleet    group    add    team    --member    111122223333/suse-ai
+    ...    --reader    arn:aws:iam::111122223333:role/r    config=none    rc=1    output=result
+    Should Not Contain    ${r.stderr}    invalid member
+    Should Not Contain    ${r.stderr}    invalid id
+
+

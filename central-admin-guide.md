@@ -348,7 +348,11 @@ $ bedrock-fleet report --by day --month 2026-09 --compare 2026-08
 ### Some setups
 
 `--account` and `--id` keep only the setups in that account or with that id, in every view (repeat
-them for more; with both, a setup must match both). The text tables of setups and users leave out
+them for more; with both, a setup must match both). Both `--id` (and `--from` on `fleet` commands)
+and report output accept a setup's id with or without `-`/`_` separators (see
+[Choosing an id](admin-guide.md#choosing-an-id)): reports show the setup's `display_id` when
+present and fall back to its canonical id, and `fleet report` warns if two report files share the
+same canonical id. The text tables of setups and users leave out
 a column the filter fixes to one value: `ACCOUNT` and `NAME` with one `--account`, `ID` with one
 `--id`, and `PRODUCT` with `--by user --product`; csv and `markdown` keep every column, as they are
 read without the command. An account or id no setup has is an error that lists the known ones:
@@ -421,7 +425,9 @@ and see the group with bedrock-fleet report.
 Send that to the readers. `fleet group add` on an existing group adds to it; `fleet group remove`
 takes members or readers away, or deletes the group (its access point and file) when
 given none of them. Both show the plan and ask first (`--yes`, `--dry-run`). A member account
-covers every setup of the account, also later ones; `account/id` covers one. The readers are also
+covers every setup of the account, also later ones; `account/id` covers one, and `--member
+account/id` accepts the setup id with or without `-`/`_` separators (stored in canonical form; see
+[Choosing an id](admin-guide.md#choosing-an-id)). The readers are also
 the group's admins in the [fleet web app](fleet-web-guide.md): they sign in there with
 `bedrock-fleet web login <url>` as that role. A change to the readers applies to people signed in to
 the app at its next sync.
