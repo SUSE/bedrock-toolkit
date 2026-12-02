@@ -102,8 +102,11 @@ main{padding:0 28px 40px;min-width:0}
 .findbtn .lbl{flex:1;text-align:left}
 kbd{font:11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--muted);background:var(--panel)}
 .pop{position:relative}.pop>summary{list-style:none}.pop>summary::-webkit-details-marker{display:none}
-.iconbtn{position:relative;display:grid;place-items:center;width:var(--ctl);height:var(--ctl);border:1px solid transparent;border-radius:8px;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
-.iconbtn:hover,.pop[open]>.iconbtn{background:var(--panel2);border-color:var(--line);color:var(--text)}
+.iconbtn{position:relative;display:grid;place-items:center;width:var(--ctl);height:var(--ctl);border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
+.iconbtn:hover:not(:disabled),.pop[open]>.iconbtn{background:var(--panel2);border-color:var(--line);color:var(--text)}
+.iconbtn:disabled{opacity:.35;cursor:default}
+.histnav{display:inline-flex;align-items:center;gap:2px}
+.histnav[hidden]{display:none}
 .badge{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--warn-ink);color:var(--panel);font-size:11px;font-weight:700;line-height:18px;text-align:center;box-shadow:0 0 0 2px var(--panel)}
 .popover{position:absolute;right:0;top:calc(100% + 8px);width:300px;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.18);padding:8px}
 .popover h4{margin:4px 8px 4px;font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
@@ -310,6 +313,7 @@ pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:norm
 }
 @media (max-width:640px){
   .top{height:auto;flex-wrap:wrap;padding:8px 14px;row-gap:6px}
+  #hist-fwd{display:none}
   .k5{grid-template-columns:minmax(0,1fr)}
   .chead{flex-wrap:wrap;gap:8px}
 }

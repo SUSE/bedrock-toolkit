@@ -181,6 +181,11 @@ func TestTopBarNamesPlaceAndScope(t *testing.T) {
 			if m := chipRE.FindStringSubmatch(body); m == nil || m[1] != c.chip {
 				t.Errorf("%s %s: scope chip %v, want %q", c.name, path, m, c.chip)
 			}
+			for _, want := range []string{`id="histnav"`, `id="hist-back" aria-label="Back"`, `id="hist-fwd" aria-label="Forward"`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s %s: missing history control %s", c.name, path, want)
+				}
+			}
 		}
 	}
 	// A Bedrock user's sidebar: only My usage. Your profile lives in the account menu alone, for

@@ -853,7 +853,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   with spend this month or last, fetched once per page and filtered in the browser; `no-store`), a
   Needs attention popover (stale setups, setups whose daily usage stopped, each setup counted once
   as its status badge shows it, and paused and near-limit users of the scope, linking to the
-  filtered pages: `/setups?reporting=stale|stopped`, `/users?status=...`; hidden at zero) and a scope chip (what the person sees, never the page:
+  filtered pages: `/setups?reporting=stale|stopped`, `/users?status=...`; hidden at zero), in-app Back/Forward buttons (progressive enhancement backed by a same-app `sessionStorage` stack paired with the Navigation API so they never leave the app or return to sign-in; Back only below 640 px) and a scope chip (what the person sees, never the page:
   "Global admin", "Group: x", "Account: x", "Setup: account/id" or "Bedrock user · id"). A Bedrock
   user's sidebar has only My usage (a bar-chart icon); Your profile is in the account menu alone,
   for every role. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen

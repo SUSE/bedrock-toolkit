@@ -487,6 +487,80 @@
     if (row) { row.classList.add("hit"); row.scrollIntoView({ block: "center" }); }
   }
 
+  // In-app Back / Forward buttons in the top bar: move through visited pages of this app only
+  // (never off-site or back to sign-in), keeping query-string filter/month/sort changes as steps.
+  function histNav() {
+    var wrap = document.getElementById("histnav"), back = document.getElementById("hist-back"), fwd = document.getElementById("hist-fwd");
+    if (!wrap || !back || !fwd) return;
+    var key = "bedrock-fleet:hist", dirKey = "bedrock-fleet:hist-dir", max = 50;
+    function allowed(path) {
+      return path && path.charAt(0) === "/" && path.charAt(1) !== "/" &&
+        !/^\/(login|logout|callback|auth)(\/|\?|$)/.test(path);
+    }
+    function read() {
+      try {
+        var st = JSON.parse(sessionStorage.getItem(key) || "null");
+        if (st && Array.isArray(st.s) && typeof st.i === "number") return st;
+      } catch (e) {}
+      return { s: [], i: -1 };
+    }
+    function write(st) { try { sessionStorage.setItem(key, JSON.stringify(st)); } catch (e) {} }
+    function here() { return location.pathname + location.search; }
+    function navEntryMatches(delta, target) {
+      try {
+        if (!window.navigation || !navigation.entries || !navigation.currentEntry) return false;
+        var entries = navigation.entries(), idx = navigation.currentEntry.index + delta;
+        if (idx < 0 || idx >= entries.length || !entries[idx].url) return false;
+        var u = new URL(entries[idx].url);
+        return u.origin === location.origin && (u.pathname + u.search) === target;
+      } catch (e) { return false; }
+    }
+    function sync(record) {
+      var st = read(), cur = here();
+      if (record && allowed(cur)) {
+        var dir = "";
+        try { dir = sessionStorage.getItem(dirKey) || ""; sessionStorage.removeItem(dirKey); } catch (e) {}
+        var navType = "";
+        try { var e = performance.getEntriesByType("navigation")[0]; navType = e ? e.type : ""; } catch (e) {}
+        if (dir === "back" && st.i > 0 && st.s[st.i - 1] === cur) st.i--;
+        else if (dir === "fwd" && st.i + 1 < st.s.length && st.s[st.i + 1] === cur) st.i++;
+        else if (navType === "back_forward" && st.i > 0 && st.s[st.i - 1] === cur) st.i--;
+        else if (navType === "back_forward" && st.i + 1 < st.s.length && st.s[st.i + 1] === cur) st.i++;
+        else if (st.i >= 0 && st.s[st.i] === cur) { /* reload or same URL */ }
+        else {
+          st.s = st.s.slice(0, st.i + 1);
+          st.s.push(cur);
+          if (st.s.length > max) st.s = st.s.slice(st.s.length - max);
+          st.i = st.s.length - 1;
+        }
+        write(st);
+      }
+      back.disabled = !(st.i > 0);
+      fwd.disabled = !(st.i >= 0 && st.i < st.s.length - 1);
+      wrap.hidden = false;
+    }
+    back.addEventListener("click", function () {
+      var st = read();
+      if (st.i <= 0) return;
+      var target = st.s[st.i - 1];
+      if (!allowed(target)) return;
+      try { sessionStorage.setItem(dirKey, "back"); } catch (e) {}
+      if (navEntryMatches(-1, target)) history.back();
+      else location.assign(target);
+    });
+    fwd.addEventListener("click", function () {
+      var st = read();
+      if (st.i < 0 || st.i >= st.s.length - 1) return;
+      var target = st.s[st.i + 1];
+      if (!allowed(target)) return;
+      try { sessionStorage.setItem(dirKey, "fwd"); } catch (e) {}
+      if (navEntryMatches(1, target)) history.forward();
+      else location.assign(target);
+    });
+    sync(true);
+    window.addEventListener("pageshow", function (e) { if (e.persisted) sync(true); });
+  }
+
   // The sidebar toggle: the rail shows icons only; the choice is kept like the theme.
   function rail() {
     var b = document.getElementById("rail");
@@ -533,6 +607,7 @@
       if (e.target.open) document.querySelectorAll("details.menu-wrap[open], details.pop[open]").forEach(function (d) { if (d !== e.target) d.open = false; });
     }, true);
     find();
+    histNav();
     theme();
     copyButtons();
     rail();

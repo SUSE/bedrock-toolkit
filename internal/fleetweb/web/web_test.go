@@ -725,11 +725,11 @@ func TestDashboardAndSetup(t *testing.T) {
 		t.Errorf("setup page should render one page with sections and no tabs")
 	}
 	for from, want := range map[string]string{
-		"/setups/111122223333/a1?tab=users":                   "/setups/111122223333/a1#users",
-		"/setups/111122223333/a1?tab=config&month=2026-04":    "/setups/111122223333/a1?month=2026-04#config",
-		"/setups/111122223333/a1?tab=configuration":           "/setups/111122223333/a1#config",
-		"/setups/111122223333/a1?tab=overview&compare=none":   "/setups/111122223333/a1?compare=none#overview",
-		"/setups/111122223333/a1?tab=unknown&month=2026-04":   "/setups/111122223333/a1?month=2026-04",
+		"/setups/111122223333/a1?tab=users":                 "/setups/111122223333/a1#users",
+		"/setups/111122223333/a1?tab=config&month=2026-04":  "/setups/111122223333/a1?month=2026-04#config",
+		"/setups/111122223333/a1?tab=configuration":         "/setups/111122223333/a1#config",
+		"/setups/111122223333/a1?tab=overview&compare=none": "/setups/111122223333/a1?compare=none#overview",
+		"/setups/111122223333/a1?tab=unknown&month=2026-04": "/setups/111122223333/a1?month=2026-04",
 	} {
 		if code, _, h := a.get(t, from, c); code != http.StatusMovedPermanently || h.Get("Location") != want {
 			t.Errorf("%s: %d -> %q, want 301 -> %q", from, code, h.Get("Location"), want)

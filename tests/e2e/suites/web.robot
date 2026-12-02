@@ -576,6 +576,25 @@ Top Bar Search Opens What It Finds In Scope
     Should Be Equal    ${chip}    Global admin
     ${crumbs}=    Get Text    .crumbs
     Should Be Empty    ${crumbs}    top-level pages have no breadcrumbs; the sidebar and H1 name the page
+    # In-app back/forward navigation stays within visited pages and tracks disabled states.
+    Wait Until Visible    \#histnav
+    Click And Wait For Navigation    nav a[href="/setups"]
+    Click And Wait For Navigation    nav a[href="/users"]
+    ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
+    Should Be True    ${fwd_disabled}    forward is disabled at the end of history
+    ${back_disabled}=    Run JavaScript    document.getElementById("hist-back").disabled
+    Should Not Be True    ${back_disabled}    back is enabled after navigating
+    Click And Wait For Navigation    \#hist-back
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /setups
+    Click And Wait For Navigation    \#hist-back
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /
+    ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
+    Should Not Be True    ${fwd_disabled}    forward is enabled after going back
+    Click And Wait For Navigation    \#hist-fwd
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /setups
     Sign In As    group
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
     Should Be Equal    ${chip}    Group: platform-team
