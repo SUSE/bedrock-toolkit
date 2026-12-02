@@ -621,7 +621,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		}
 		return res
 	}
-	res.Summary = fmt.Sprintf("%d installed setups: %s; $%.2f this month.", totals.Setups, totals.Users.Text(), totals.SpendUSD)
+	res.Summary = fmt.Sprintf("%s: %s; $%.2f this month.", plural(totals.Setups, "installed setup"), totals.Users.Text(), totals.SpendUSD)
 	res.Help = map[string]string{
 		"Active":                    "Users who spent at least $0.01 this month, of those onboarded; - when the setup sends no daily usage yet.",
 		"Spend (USD)":               "Spend in the month of the setup's last report (MONTH in the CSV).",
@@ -682,7 +682,7 @@ func byUser(reports []fleet.Report, q query) result {
 	}
 	res.Tables = []table{t}
 	if n := len(t.Rows); n > 0 {
-		res.Summary = fmt.Sprintf("%d users.", n)
+		res.Summary = plural(n, "user") + "."
 	}
 	for _, c := range out.CountsOnly {
 		res.Notices = append(res.Notices, notice{Kind: "warn", Text: c.Summary() + ".", Details: c.Setups, More: "Which setups"})

@@ -344,16 +344,19 @@ type page struct {
 	// LoadedShort is Loaded for the sidebar's "Updated" line: the time, and the day unless today.
 	LoadedShort string
 	// Stale says why the data is not updating, if it isn't.
-	Stale    string
-	Version  string
-	Problems []string
-	Audit    *auditPage
-	Dash     *dashboard
-	Setup    *setupPage
-	Access   *accessPage
-	Setups   int
-	NGroups  int
-	NUsers   int
+	Stale       string
+	Version     string
+	Problems    []string
+	Audit       *auditPage
+	Dash        *dashboard
+	Setup       *setupPage
+	Access      *accessPage
+	Setups      int
+	NGroups     int
+	NUsers      int
+	SetupsTitle string
+	GroupsTitle string
+	UsersTitle  string
 	// Attention is the top bar's Needs attention list, in the caller's scope.
 	Attention []attention
 	// Pickers are the report filters' values, from the caller's scope.
@@ -499,13 +502,73 @@ func installed(reports []fleet.Report, now time.Time) int {
 	return len(shown)
 }
 
+// navCounts computes the left-nav badge counts for Setups, Groups and Users under the active
+// filters in q, along with "N of M in your scope" tooltips whenever a filter affecting that
+// badge is active. Invalid filters (400 error pages) fall back to the unfiltered scope totals.
+func navCounts(v *data.View, q query, now time.Time) (setups, nGroups, nUsers int, setupsTitle, groupsTitle, usersTitle string) {
+	month := now.UTC().Format("2006-01")
+	totalSetups := installed(v.Reports, now)
+	totalGroups := len(v.Groups)
+	totalUsers := len(fleet.ListUsers(v.Reports, "", nil).Users)
+
+	scopeFiltered := q.Group != "" || len(q.Accounts) > 0 || len(q.IDs) > 0
+	scopedReports, scopedGroups, err := scope(v, query{Group: q.Group, Accounts: q.Accounts, IDs: q.IDs})
+	if err != nil {
+		return totalSetups, totalGroups, totalUsers, "", "", ""
+	}
+
+	shown, _ := fleet.HideRemoved(scopedReports, month)
+	if q.By == "setup" && q.Reporting != "" {
+		stopped := stoppedCauses(fleet.StoppedUsage(shown, usageOf(v.Usage[month], shown), v.Own(), month, now))
+		switch q.Reporting {
+		case "stale":
+			shown = slices.DeleteFunc(slices.Clone(shown), func(r fleet.Report) bool { return !fleet.Stale(r, now) })
+		case "stopped":
+			shown = slices.DeleteFunc(slices.Clone(shown), func(r fleet.Report) bool {
+				return fleet.Stale(r, now) || stopped[fleet.Key(r.Account, r.ID)] == ""
+			})
+		}
+	}
+	setups = len(shown)
+	if scopeFiltered || (q.By == "setup" && q.Reporting != "") {
+		setupsTitle = fmt.Sprintf("%d of %d in your scope", setups, totalSetups)
+	}
+
+	if len(q.Accounts) > 0 || len(q.IDs) > 0 {
+		for _, g := range scopedGroups {
+			if len(g.Keep(scopedReports)) > 0 {
+				nGroups++
+			}
+		}
+	} else {
+		nGroups = len(scopedGroups)
+	}
+	if scopeFiltered {
+		groupsTitle = fmt.Sprintf("%d of %d in your scope", nGroups, totalGroups)
+	}
+
+	out := fleet.ListUsers(scopedReports, q.Product, nil)
+	for _, u := range out.Users {
+		if len(q.Status) > 0 && !slices.ContainsFunc(q.Status, func(s string) bool { return userIs(u.Person, s) }) {
+			continue
+		}
+		nUsers++
+	}
+	if scopeFiltered || q.Product != "" || len(q.Status) > 0 {
+		usersTitle = fmt.Sprintf("%d of %d in your scope", nUsers, totalUsers)
+	}
+	return setups, nGroups, nUsers, setupsTitle, groupsTitle, usersTitle
+}
+
 func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) page {
 	nav := q.By
 	if nav == "day" || nav == "month" {
 		nav = "spend"
 	}
+	nSetups, nGroups, nUsers, setupsTitle, groupsTitle, usersTitle := navCounts(v, q, now)
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups), NUsers: len(fleet.ListUsers(v.Reports, "", nil).Users), ViewAsGroup: p.ViewAsGroup}
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems,
+		Setups: nSetups, NGroups: nGroups, NUsers: nUsers, SetupsTitle: setupsTitle, GroupsTitle: groupsTitle, UsersTitle: usersTitle, ViewAsGroup: p.ViewAsGroup}
 	if snap := s.Data.Current(); snap != nil {
 		if v.Access.Global || data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports).Global {
 			pg.RealGlobal = true

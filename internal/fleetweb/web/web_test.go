@@ -589,6 +589,56 @@ func TestCSV(t *testing.T) {
 	}
 }
 
+func TestNavCountsFollowFilters(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	// Unfiltered /setups: 2 setups, 2 groups, 2 users, no "of ... in your scope" tooltip, plural summary.
+	_, body, _ := a.get(t, "/setups", c)
+	for _, want := range []string{
+		`<span class="lbl">Setups</span> <span class="count">2</span>`,
+		`<span class="lbl">Groups</span> <span class="count">2</span>`,
+		`<span class="lbl">Users</span> <span class="count">2</span>`,
+		`2 installed setups:`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("unfiltered /setups missing %q", want)
+		}
+	}
+	if strings.Contains(body, `class="count" title="`) {
+		t.Errorf("unfiltered /setups should not show filtered scope tooltip")
+	}
+
+	// Account filter on /setups and /: 1 of 2 for Setups, Groups, and Users; singular summary.
+	for _, path := range []string{"/setups?account=111122223333", "/?account=111122223333"} {
+		_, body, _ = a.get(t, path, c)
+		for _, want := range []string{
+			`<span class="lbl">Setups</span> <span class="count" title="1 of 2 in your scope">1</span>`,
+			`<span class="lbl">Groups</span> <span class="count" title="1 of 2 in your scope">1</span>`,
+			`<span class="lbl">Users</span> <span class="count" title="1 of 2 in your scope">1</span>`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q", path, want)
+			}
+		}
+		if path == "/setups?account=111122223333" && !strings.Contains(body, "1 installed setup:") {
+			t.Errorf("%s should singularize summary: %s", path, body)
+		}
+	}
+
+	// Status filter on /users: narrows Users badge only, keeps Setups/Groups unfiltered, singularizes "1 user.".
+	a.data.snap.Reports[0].People[0].Paused = true
+	_, body, _ = a.get(t, "/users?status=paused", c)
+	for _, want := range []string{
+		`<span class="lbl">Setups</span> <span class="count">2</span>`,
+		`<span class="lbl">Users</span> <span class="count" title="1 of 2 in your scope">1</span>`,
+		`<div class="hint">1 user.</div>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/users?status=paused missing %q", want)
+		}
+	}
+}
+
 func TestAccountNames(t *testing.T) {
 	a := newApp(t, func(s *Server) { s.AccountNames = map[string]string{"111122223333": "Production"} })
 	c := signIn(t, "idp-admins")

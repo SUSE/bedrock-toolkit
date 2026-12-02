@@ -22,9 +22,9 @@
 </div>
 <nav aria-label="Main">
 {{if .Admin}}{{template "navlink" (list "/" "Overview" "dashboard" .Nav "")}}
-{{template "navlink" (list "/setups" "Setups" "setup" .Nav (printf "%d" .Setups))}}
-{{if .ShowGroups}}{{template "navlink" (list "/groups" "Groups" "group" .Nav (printf "%d" .NGroups))}}{{end}}
-{{template "navlink" (list "/users" "Users" "user" .Nav (printf "%d" .NUsers))}}
+{{template "navlink" (list "/setups" "Setups" "setup" .Nav (printf "%d" .Setups) .SetupsTitle)}}
+{{if .ShowGroups}}{{template "navlink" (list "/groups" "Groups" "group" .Nav (printf "%d" .NGroups) .GroupsTitle)}}{{end}}
+{{template "navlink" (list "/users" "Users" "user" .Nav (printf "%d" .NUsers) .UsersTitle)}}
 {{template "navlink" (list "/regions" "Regions" "region" .Nav "")}}
 {{template "navlink" (list "/models" "Models" "model" .Nav "")}}
 {{template "navlink" (list "/products" "Products" "product" .Nav "")}}
@@ -76,7 +76,7 @@
 {{if not .User}}{{template "notices" .}}{{end}}
 {{end}}
 
-{{define "navlink"}}{{$v := index . 2}}<a href="{{index . 0}}" title="{{index . 1}}"{{if eq $v (index . 3)}} aria-current="page"{{end}}>{{template "icon" $v}}<span class="lbl">{{index . 1}}</span>{{if index . 4}} <span class="count">{{index . 4}}</span>{{end}}</a>{{end}}
+{{define "navlink"}}{{$v := index . 2}}{{$ct := ""}}{{if gt (len .) 5}}{{$ct = index . 5}}{{end}}<a href="{{index . 0}}" title="{{if $ct}}{{index . 1}} ({{$ct}}){{else}}{{index . 1}}{{end}}"{{if eq $v (index . 3)}} aria-current="page"{{end}}>{{template "icon" $v}}<span class="lbl">{{index . 1}}</span>{{if index . 4}} <span class="count"{{if $ct}} title="{{$ct}}"{{end}}>{{index . 4}}</span>{{end}}</a>{{end}}
 
 {{/* carry: a GET form without a Month keeps the month the page carries (month.go). */}}
 {{define "carry"}}{{with .Carry}}<input type="hidden" name="month" value="{{.}}">{{end}}{{end}}

@@ -737,7 +737,9 @@ Shared filters (`month`, `compare`, `group`, `account`, `id`, `product` and `cal
 you across pages: they stay in the URL, and every link to another page — from the sidebar, the
 cards, the tables, the search and **Needs attention** — carries the ones that target page supports
 (for example, **Setups** keeps `group`, `account`, `id` and `month` while dropping `product` and
-`call_region`; **Groups** always lists every group in your scope without filters). Page-local
+`call_region`; **Groups** always lists every group in your scope without filters). The sidebar's
+**Setups**, **Groups** and **Users** counts reflect the active filters too, with a tooltip
+(`N of M in your scope`) showing the unfiltered total. Page-local
 controls (sort order, Chart/Table view, Spend Day/Month tab, and table paging) stay on their own
 page. If a carried setup or account is outside the chosen group, the page drops it with a note
 rather than failing. Whenever shared filters are active, a **Filtered:** bar under the title lists
