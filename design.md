@@ -940,6 +940,19 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   that no NAT gateway is needed. Deploys are rolling (100% minimum, 200% maximum) with the
   deployment circuit breaker. `DatabaseAuth=iam` runs `db setup-iam` in a one-off Fargate task
   from a custom resource before the service starts.
+- **Environments** (`scripts/fleet-env.sh`, `deploy/envs/`, `make env-<phase> ENV=dev|staging|prod`):
+  one script runs each environment's life cycle (setup, install, upgrade, status, uninstall,
+  teardown, and an idempotent `up`). dev is a local kind cluster with the Helm chart and a
+  throwaway PostgreSQL; staging and prod are the ECS stack. No data needs a backup: every report
+  comes back from the bucket, which the script never changes. Only the sign-in audit log would be
+  lost, so prod (`RetainOnDelete=true`) keeps one database snapshot (a pre-upgrade one, or the
+  final one at teardown; the older ones are deleted once the new one is available) and a new prod
+  stack restores it (`DatabaseSnapshot`, carried forward on every update since changing it
+  replaces the database). Images are pinned as `tag@digest`, never `latest`. Every install and
+  upgrade goes through a change set that aborts on replacing or removing a stateful resource; prod
+  takes only an image staging runs healthy, and asks for the stack name. The rollout is verified
+  through the ECS deployment state and the version on `/healthz`. The script uses the operator's
+  own profile, so its rights are the operator's; the actions per phase are in the guide.
 - **Database IAM authentication** (`BEDROCK_FLEET_DATABASE_IAM_AUTH`): on RDS or Aurora the app
   makes a 15-minute IAM token for each new connection (pgx `BeforeConnect`, signed in the
   database's region with the app's credentials), so no password is stored. `bedrock-fleet-web db
@@ -1158,6 +1171,11 @@ and a real AWS account (except `cli` and `web`):
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
 | `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin, a group admin, an account admin and the admin of one setup: sign-in redirect, dashboard cards and charts with no console or CSP errors, the cards linking to their rows, month compare (every compare choice keeping the page whole), a month's total equal to its days and to `bedrock-fleet report --by month`, filters in the URL, a setup's page, regions and models, Show removed setups, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages and the account area's role, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, the account admin's scope (no groups, access or sign-ins pages; another account a 400, its setups a 404) and the per-setup admin's (the account's other setup a 404 and absent from search), sign out. The AWS sign-in tests run `bedrock-fleet web login --no-browser` against a fake STS (no dev sign-in) as a global, group, account and setup admin, a Bedrock user and someone with no access: the access each gets, the link working once, a key STS doesn't know refused, and My usage showing only the user's own spend, with other pages and the API refused. `./run.sh web-preview` serves the same data to click through |
 | `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
+
+`scripts/fleet-env_test.sh` (`make env-test`) tests the environment script against fake `aws`,
+`crane` and `curl`: the call order of each phase, the preflight, promotion, snapshot rotation,
+purge and dry runs, and that the report bucket is never changed. The dev phases were also run for
+real on kind (setup, install, upgrade, a re-run of `up`, uninstall, teardown).
 
 The e2e suites are run by hand with `tests/e2e/run.sh`, not in CI. Each run applies its own setup
 (`id: e2e<run id>`) and uninstalls it at the end, so it can't touch real setups or users in the same

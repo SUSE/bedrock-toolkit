@@ -7,4 +7,4 @@ spec:
   type: {{ .Values.service.type }}
   selector: {{- include "bedrock-fleet-web.selector" . | nindent 4 }}
   ports:
-    - {name: http, port: {{ .Values.service.port }}, targetPort: http}
+    - {name: http, port: {{ .Values.service.port }}, targetPort: http{{ with .Values.service.nodePort }}, nodePort: {{ . }}{{ end }}}

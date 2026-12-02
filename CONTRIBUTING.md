@@ -19,7 +19,7 @@ is in the [README](README.md).
 | `cmd/bedrock-fleet-web/` | The fleet web app; its packages are under `internal/fleetweb/` (store, ingest, data, auth, web, config) |
 | `cmd/monthly-unpause/` | The monthly Lambda (`provided.al2023`), embedded in `bedrock-admin` by `make build` and releases (not `go install`) |
 | `internal/` | Shared packages: config, plan and apply, account steps, users, pause, usage (Parquet reader), fleet (`users` and central reports), the user CLI |
-| `deploy/` | The fleet web app's container image (`docker/`), Helm chart (`helm/bedrock-fleet-web/`) and ECS stack with a network load balancer (`aws/`) |
+| `deploy/` | The fleet web app's container image (`docker/`), Helm chart (`helm/bedrock-fleet-web/`), ECS stack with a network load balancer (`aws/`) and environment settings (`envs/`, for `scripts/fleet-env.sh`) |
 | `tests/e2e/` | Robot Framework suites that run the real binaries against a real AWS account, by hand. See [tests/e2e/README.md](tests/e2e/README.md). |
 | `tests/fixtures/` | Synthetic cost export Parquet files and a snapshot, used by the unit tests and the `usage` suite |
 | `.github/workflows/` | `ci.yml` (vet, lint, unit tests, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag), `image.yml` (the web app's image to GHCR on `main` and `v*` tags) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
@@ -40,10 +40,19 @@ You need Go (the version in `go.mod`) and, for linting, `golangci-lint`.
 | `make lint` | `golangci-lint run ./...` |
 | `make web-local PROFILE=<profile>` | Serves `bedrock-fleet-web` on localhost against that account's real report bucket, read-only, with SQLite (`PORT=`, `BUCKET=`, `NOW=`) |
 | `make e2e SUITE=<suite>` | `tests/e2e/run.sh <suite>` |
+| `make env-up ENV=dev PROFILE=<profile>` | The web app on a local kind cluster at http://localhost:8081 (`PORT=`), built from the checkout, reading that account's bucket; `make env-down ENV=dev` deletes the cluster |
+| `make env-test` | Tests `scripts/fleet-env.sh` with a fake `aws` |
 | `make clean` | Removes `bin/`, `dist/` and the generated Lambda package |
 
 Run `make generate` once before `go vet`, `go test` or `go build` in a fresh clone. Without it,
 the build works, but `bedrock-admin` has no Lambda to deploy.
+
+To run the web app on Kubernetes locally you also need Docker, [kind](https://kind.sigs.k8s.io),
+`kubectl` and `helm`. `make env-up ENV=dev PROFILE=<profile>` creates the cluster, builds the image
+from your checkout and installs the chart; run it again after a change, or `make env-upgrade
+ENV=dev VERSION=<label>` to give the build a version. In dev a rollback rebuilds the current
+checkout under the old label, so use `PULL=1` for a released image. Staging and prod are in the
+[guide](fleet-web-guide.md#environments-and-life-cycle).
 
 ### Docs and e2e suites
 

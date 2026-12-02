@@ -296,6 +296,88 @@ and SQS; `networkPolicy.httpsCIDRs` narrows it, for example to VPC endpoints) an
 the chart only. See
 [`values.yaml`](deploy/helm/bedrock-fleet-web/values.yaml) for the rest.
 
+### Environments and life cycle
+
+`scripts/fleet-env.sh`, through `make`, sets up, installs, upgrades and tears down a dev, staging
+or prod environment with every resource it uses. dev runs on a local [kind](https://kind.sigs.k8s.io)
+cluster with the [Helm chart](#on-kubernetes-helm); staging and prod are the
+[ECS stack](#on-aws-ecs-with-fixed-ips). Settings come from `deploy/envs/<env>.env`. For staging
+and prod, copy the file outside the repository, fill it in and pass it as `ENV_FILE=`; the script
+refuses the placeholders and a `PROFILE` in another account than `ACCOUNT`.
+
+```text
+$ make env-up ENV=dev PROFILE=infra-dev                  # http://localhost:8081
+$ make env-up ENV=staging ENV_FILE=~/fleet/staging.env VERSION=v1.2.3
+$ make env-upgrade ENV=prod ENV_FILE=~/fleet/prod.env VERSION=v1.2.3 CONFIRM=bedrock-fleet-web-prod
+$ make env-teardown ENV=prod ENV_FILE=~/fleet/prod.env CONFIRM=bedrock-fleet-web-prod
+```
+
+| Phase | dev (kind) | staging, prod (ECS stack) |
+| --- | --- | --- |
+| `env-setup` | The kind cluster, the namespace and the profile's AWS credentials as a Secret | Checks the account: creates the ECS service-linked role if it's missing, checks the bucket's region, the subnets, the certificate, the hosted zone and the image |
+| `env-install` | `helm install` of `VERSION`, with a throwaway PostgreSQL | Creates the stack at `VERSION`. prod restores its newest kept snapshot |
+| `env-upgrade` | Builds or pulls `VERSION`, loads it into kind, `helm upgrade` | A change set, the preflight check, a prod snapshot, the stack update |
+| `env-status` | Release, image and health | Stack status, version and image, health, kept snapshots |
+| `env-uninstall` | `helm uninstall`; the cluster stays | n/a: the stack is the app |
+| `env-teardown` (`env-down`) | Deletes the cluster and the local images | Deletes the stack and what it leaves behind. prod keeps a final snapshot |
+| `env-up` | `env-setup`, then install or upgrade; safe to run again | The same |
+
+**Versions.** dev builds `VERSION` (default `dev`) from the checkout; `PULL=1` pulls the release
+instead. staging and prod need `VERSION` (default: the pin in the settings file, never `latest`).
+The tag is resolved to its digest and deployed as `<repo>:<tag>@sha256:…`, so a moved tag can't
+change what runs. Each deploy prints `old -> new`, tags the stack with the version and the image it
+replaced, and rewrites the pin in your settings file. Set `IMAGE_REPO` to run a copy in ECR.
+
+**Checks.** Every install and upgrade goes through a change set. The script aborts, and deletes the
+change set, when it would replace or remove the database or another stateful resource (the Elastic
+IPs, the secrets, the log group). Prod install, upgrade and teardown ask you to type the stack
+name, or take `CONFIRM=<stack>`. After the update the script waits for the ECS rollout (a
+circuit-breaker rollback fails loudly), then checks that `/healthz` reports the new version and
+that `/readyz` is ready. The checks run from your machine, so `AllowedCidr` must admit it.
+
+**Promotion.** With `STAGING_ENV_FILE=` set, prod takes only an image whose digest staging runs
+healthy, or the image prod ran before (a rollback). `FORCE=1` skips the check.
+
+**Rollback.** `make env-upgrade VERSION=<previous>`; every deploy prints the previous version. The
+app's schema changes only add tables and columns, so the older version runs on the newer database.
+If a release ever breaks the data, restore the pre-upgrade snapshot: tear down, then
+`env-install RESTORE=<snapshot>`.
+
+**Snapshots** (prod, `RETAIN_ON_DELETE=true`). They keep the sign-in audit log; the reports come
+back from the bucket.
+
+- `env-upgrade` snapshots the database first (`SNAPSHOT=0` skips it), and `env-teardown` leaves a
+  final one.
+- Only the newest is kept. Once a new snapshot is available, the stack's older ones are deleted;
+  never before, and never snapshots the tooling didn't make (they share the `<stack>-snapshot-`
+  prefix).
+- `env-install` restores the newest one; `RESTORE=none` starts empty, `RESTORE=<snapshot>` picks
+  one. The script prints which one it used, and keeps it on later updates, since changing it
+  would replace the database.
+- Rotation may delete the snapshot the running database was restored from. That's harmless until
+  something forces a new database; then pass `RESTORE=<newer snapshot>`.
+- `env-teardown PURGE=1` also deletes every kept snapshot, automated backup and log group. It lists
+  them and asks for the stack name first.
+
+dev and staging keep nothing: a new environment re-syncs everything from the bucket. No phase ever
+changes the report bucket. `DRY_RUN=1` prints the commands that would change something instead of
+running them; `make env-test` runs the script's tests with a fake `aws`.
+
+The script uses the caller's profile. It needs:
+
+| Phase | AWS actions |
+| --- | --- |
+| setup | `sts:GetCallerIdentity`, `iam:GetRole`, `iam:CreateServiceLinkedRole` (ECS, once), `s3:GetBucketLocation`, `ec2:DescribeSubnets`, `acm:DescribeCertificate`, `route53:GetHostedZone` |
+| install, upgrade | `cloudformation:CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet`, `DeleteChangeSet`, `DescribeStacks`, `DescribeStackEvents`, `DescribeStackResources`, `DeleteStack` (a failed create), plus the actions of the stack's resources (or a CloudFormation service role); `rds:DescribeDBInstances`, `DescribeDBSnapshots`, `CreateDBSnapshot`, `DeleteDBSnapshot`, `AddTagsToResource`; `kms:DescribeKey`; `ecs:DescribeServices` |
+| status | `cloudformation:DescribeStacks`, `rds:DescribeDBSnapshots` |
+| teardown | `cloudformation:DeleteStack`, `DescribeStacks`, `DescribeStackResources`; `rds:DescribeDBInstances`, `ModifyDBInstance`, `DescribeDBSnapshots`, `DeleteDBSnapshot`, `DescribeDBInstanceAutomatedBackups`, `DeleteDBInstanceAutomatedBackup`; `ec2:DescribeAddresses`, `ReleaseAddress`, `DescribeNetworkInterfaces`, `DeleteNetworkInterface`; `secretsmanager:DescribeSecret`, `DeleteSecret`; `logs:DescribeLogGroups`, `DeleteLogGroup` |
+
+There's no CI workflow yet. One would need, per environment: a GitHub environment (with required
+reviewers for prod) holding the settings file's values as variables; an IAM role that GitHub's
+OIDC provider may assume for that environment only, with the actions above; a concurrency group
+per environment so two deploys never overlap; and manual dispatch for teardown and `PURGE=1`, with
+`CONFIRM` from an input. dev and the e2e suites can run on kind in the runner.
+
 ### AWS credentials, wherever it runs
 
 The app reads AWS credentials the standard SDK way, so give it a role with the policy from

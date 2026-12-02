@@ -74,6 +74,7 @@ extraContainers: []
 service:
   type: ClusterIP
   port: 80
+  nodePort: ""   # with type NodePort, a fixed port (30000-32767); the dev environment on kind uses 30080
 
 ingress:
   enabled: false
