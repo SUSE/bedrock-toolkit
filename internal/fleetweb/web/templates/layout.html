@@ -97,6 +97,9 @@
 {{/* tip: a column header's explanation: (list id text column). Shown on hover and keyboard focus. */}}
 {{define "tip"}}<button type="button" class="tip" aria-label="About {{index . 2}}" aria-describedby="{{index . 0}}">{{template "icon" "info"}}</button><span class="tiptext" role="tooltip" id="{{index . 0}}">{{index . 1}}</span>{{end}}
 
+{{/* principal: concise IAM principal label with hover tooltip + keyboard-accessible click-to-copy when ARN is allowed. */}}
+{{define "principal"}}{{if .ARN}}<button type="button" class="principal-chip" data-copy-text="{{.ARN}}" title="{{.ARN}} — click to copy" aria-label="{{.Label}} ({{.ARN}}) — click to copy ARN"><span class="principal-lbl">{{.Label}}</span><span class="principal-copied" aria-hidden="true">Copied</span></button>{{else}}<span class="admin-tag">{{.Label}}</span>{{end}}{{end}}
+
 {{/* empty: a table's empty state: (list columns text). */}}
 {{define "empty"}}<tr><td class="empty" colspan="{{index . 0}}"><span>{{index . 1}}</span></td></tr>{{end}}
 
@@ -105,6 +108,7 @@
 {{define "foot"}}
 </main>
 {{if .User}}</div>{{end}}
+<span id="sr-live" class="sr-only" role="status" aria-live="polite"></span>
 </body>
 </html>
 {{end}}

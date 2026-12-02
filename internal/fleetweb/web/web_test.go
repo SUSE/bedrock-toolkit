@@ -429,8 +429,9 @@ func TestAccountAdminNames(t *testing.T) {
 		t.Errorf("names: the mapping's name, unless account_names has one")
 	}
 	_, body, _ = a.get(t, "/access", signIn(t, "idp-admins"))
-	if !strings.Contains(body, `id="access-accounts"`) || !strings.Contains(body, "<code title=\"arn:aws:iam::444455556666:role/*idp-acct-b*\">") ||
-		!strings.Contains(body, "<code title=\"arn:aws:iam::444455556666:role/*idp-setup-b1*\">") {
+	if !strings.Contains(body, `id="access-accounts"`) || !strings.Contains(body, `data-copy-text="arn:aws:iam::444455556666:role/*idp-acct-b*"`) ||
+		!strings.Contains(body, `*idp-acct-b* · role · 444455556666`) ||
+		!strings.Contains(body, `data-copy-text="arn:aws:iam::444455556666:role/*idp-setup-b1*"`) {
 		t.Errorf("/access lacks the account admins")
 	}
 	_, body, _ = a.get(t, "/setups", signIn(t, "idp-acct-b"))
@@ -1091,7 +1092,7 @@ func TestViewAsGroupAdmin(t *testing.T) {
 			t.Errorf("preview / missing %q", want)
 		}
 	}
-	for _, leak := range []string{`444455556666`, `b1`, `href="/access"`, `href="/audit"`} {
+	for _, leak := range []string{`444455556666`, `>b1<`, `/b1`, `href="/access"`, `href="/audit"`} {
 		if strings.Contains(body, leak) {
 			t.Errorf("preview / leaked %q", leak)
 		}
@@ -1940,5 +1941,47 @@ func TestSetupDisplayIDAcrossPages(t *testing.T) {
 		if code != http.StatusOK || !strings.Contains(body, `"rancher-qa"`) || !strings.Contains(body, "rancherqa") {
 			t.Errorf("/api/search?q=%s: code=%d body=%s", q, code, body)
 		}
+	}
+}
+
+func TestPrincipalChipsAndNoARNLeak(t *testing.T) {
+	a := newApp(t)
+	ssoARN := "arn:aws:iam::" + testAccount + ":role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdminAccess_0a1b2c3d"
+	a.data.snap.Groups[0].Readers = append(a.data.snap.Groups[0].Readers, ssoARN)
+	globalC := signIn(t, "idp-admins")
+	groupC := signIn(t, "idp-team-a")
+
+	// Global admin sees short SSO label + click-to-copy full ARN on /groups, /?group=team-a, and /access.
+	for _, path := range []string{"/groups", "/?group=team-a", "/access"} {
+		code, body, _ := a.get(t, path, globalC)
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d", path, code)
+		}
+		if !strings.Contains(body, "AdminAccess (SSO) · "+testAccount) {
+			t.Errorf("%s: missing short SSO principal label", path)
+		}
+		if !strings.Contains(body, `data-copy-text="`+ssoARN+`"`) {
+			t.Errorf("%s: missing click-to-copy ARN attribute", path)
+		}
+	}
+
+	// Group admin sees short SSO label without account ID and without any ARN or copy attribute.
+	for _, path := range []string{"/groups", "/?group=team-a"} {
+		code, body, _ := a.get(t, path, groupC)
+		if code != http.StatusOK {
+			t.Fatalf("group admin %s: %d", path, code)
+		}
+		if !strings.Contains(body, "AdminAccess (SSO)") {
+			t.Errorf("group admin %s: missing short SSO label", path)
+		}
+		if strings.Contains(body, testAccount) || strings.Contains(body, "data-copy-text") || strings.Contains(body, ssoARN) {
+			t.Errorf("group admin %s: leaked account ID or raw ARN", path)
+		}
+	}
+
+	// CSV export on /groups keeps full ARNs for global admin.
+	code, csvBody, _ := a.get(t, "/groups?format=csv", globalC)
+	if code != http.StatusOK || !strings.Contains(csvBody, ssoARN) {
+		t.Errorf("/groups?format=csv: code=%d missing full ARN in CSV", code)
 	}
 }

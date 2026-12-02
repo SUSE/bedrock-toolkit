@@ -164,6 +164,11 @@ Groups Page Shows Members And Admins Without A Month Picker
     Should Contain    ${bar}    ${group}
     Should Contain    ${bar}    Members:
     Should Contain    ${bar}    Admins:
+    ${chips}=    Count Elements    .groupbar button.principal-chip[data-copy-text^="arn:aws:"]
+    Should Be True    ${chips} >= 1    global admin gets hover/click-to-copy ARN principal chips
+    Go To    /access
+    ${access_chips}=    Count Elements    button.principal-chip[data-copy-text^="arn:aws:"]
+    Should Be True    ${access_chips} >= 1    /access renders IAM principals as click-to-copy chips
     No Browser Errors
 
 Shared Filters Persist Across Pages Until Cleared

@@ -349,6 +349,13 @@ pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:norm
 .groupbar-item{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
 @media(max-width:640px){.groupbar-sep{display:none}.groupbar{flex-direction:column;align-items:flex-start;gap:4px}}
 .admin-tag{display:inline-block;padding:1px 7px;border-radius:6px;background:var(--track);color:var(--text);font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.principal-chip{position:relative;display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--track);color:var(--text);font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.35;cursor:pointer;text-align:left;vertical-align:middle;transition:border-color .15s,background .15s}
+.principal-chip:hover{border-color:var(--brand);background:var(--panel)}
+.principal-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.principal-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.principal-copied{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:5px;background:var(--brand);color:#fff;font-family:inherit;font-size:11.5px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .12s}
+.principal-chip.copied .principal-copied{opacity:1}
+.principal-chip.copied .principal-lbl{visibility:hidden}
 .links-cell{white-space:normal;line-height:1.6}
 .links-cell a{white-space:nowrap}
 .links-cell .sep{color:var(--muted)}

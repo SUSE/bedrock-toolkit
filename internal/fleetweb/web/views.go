@@ -223,6 +223,7 @@ type cellLink struct {
 	Text  string
 	Href  string
 	Title string
+	Copy  string
 	Muted bool
 }
 
@@ -267,42 +268,16 @@ type groupMember struct {
 	WholeAcc bool
 }
 
-// groupAdmin is one reader (group admin) of a fleet group, ready for display.
-type groupAdmin struct {
-	Label string
-	ARN   string
-}
-
 // groupInfo describes a fleet group's members and admins for the Groups table and group overview.
 type groupInfo struct {
 	Name    string
 	Members []groupMember
-	Admins  []groupAdmin
-}
-
-// shortARN returns the concise principal label of an IAM ARN (e.g. "dko" for user/dko,
-// "role/bedrock-reader" for role/bedrock-reader), leaving non-ARN strings as-is.
-func shortARN(arn string) string {
-	if !strings.HasPrefix(arn, "arn:") {
-		return arn
-	}
-	parts := strings.SplitN(arn, ":", 6)
-	if len(parts) < 6 {
-		return arn
-	}
-	res := parts[5]
-	if name, ok := strings.CutPrefix(res, "user/"); ok {
-		return name
-	}
-	if res == "root" {
-		return parts[4] + ":root"
-	}
-	return res
+	Admins  []principalDisplay
 }
 
 // buildGroupInfo turns a fleet.Group into display-ready member links and admin labels.
-// When showARN is false (non-global admin), full IAM ARNs are omitted so central/other account IDs
-// are not exposed outside the admin's scope.
+// When showARN is false (non-global admin), full IAM ARNs and account IDs are omitted so
+// central/other account IDs are not exposed outside the admin's scope.
 func buildGroupInfo(g fleet.Group, reports []fleet.Report, names map[string]string, showARN bool) *groupInfo {
 	disp := map[string]string{}
 	for _, r := range reports {
@@ -331,11 +306,7 @@ func buildGroupInfo(g fleet.Group, reports []fleet.Report, names map[string]stri
 		}
 	}
 	for _, r := range g.Readers {
-		arn := ""
-		if showARN {
-			arn = r
-		}
-		info.Admins = append(info.Admins, groupAdmin{Label: shortARN(r), ARN: arn})
+		info.Admins = append(info.Admins, formatPrincipal(r, showARN))
 	}
 	return info
 }
@@ -929,7 +900,7 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		var admLinks []cellLink
 		var csvAdmins []string
 		for _, a := range gi.Admins {
-			admLinks = append(admLinks, cellLink{Text: a.Label, Title: a.ARN})
+			admLinks = append(admLinks, cellLink{Text: a.Label, Copy: a.ARN})
 			if a.ARN != "" {
 				csvAdmins = append(csvAdmins, a.ARN)
 			} else {

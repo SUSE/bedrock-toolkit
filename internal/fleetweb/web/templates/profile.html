@@ -20,9 +20,9 @@
 </div>
 <section class="card" id="pf-access" aria-labelledby="pf-access-h"><div class="chead"><div><h3 id="pf-access-h">Your access</h3><div class="hint">Each mapping your identity matches, and what it grants</div></div></div>
 {{if $p.Grants}}<div class="scroll"><table><thead><tr><th scope="col">Access</th><th scope="col">Covers</th><th scope="col">Because</th></tr></thead><tbody>
-{{range $p.Grants}}<tr><td><b>{{.Tier}}</b></td><td>{{if .Href}}<a href="{{.Href}}">{{.Scope}}</a>{{else}}{{.Scope}}{{end}}</td><td><code class="wrap">{{.Rule}}</code> <span class="hint">is {{.Where}}</span></td></tr>
+{{range $p.Grants}}<tr><td><b>{{.Tier}}</b></td><td>{{if .Href}}<a href="{{.Href}}">{{.Scope}}</a>{{else}}{{.Scope}}{{end}}</td><td>{{template "principal" (principal .Rule)}} <span class="hint">is {{.Where}}</span></td></tr>
 {{end}}</tbody></table></div>
-<p class="hint" id="pf-match">Mappings are compared with <code class="wrap">{{$p.MatchARN}}</code>: the account and the role name, not its path or session.</p>
+<p class="hint" id="pf-match">Mappings are compared with {{template "principal" (principal $p.MatchARN)}}: the account and the role name, not its path or session.</p>
 {{else}}<p id="pf-none"><b>No access.</b> This identity matches no mapping in this fleet.
 {{if $p.Personal}}It looks like a personal Bedrock role, but its setup doesn't report to this fleet yet. Ask your setup admin to turn on central reporting.{{else}}Send the ARN above to a fleet admin, who can make it an account, setup or group admin, or a global admin.{{end}}</p>{{end}}
 </section>

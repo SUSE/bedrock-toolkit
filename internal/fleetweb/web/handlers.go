@@ -180,12 +180,13 @@ func change(p *float64, upBad bool) map[string]string {
 
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
-		"title":   func(v string) string { return viewTitles[v] },
-		"acct":    func(v string) string { return accountLabel(s.names(), v) },
-		"list":    func(s ...string) []string { return s },
-		"asset":   s.asset,
-		"dollars": dollars,
-		"money":   money2,
+		"title":     func(v string) string { return viewTitles[v] },
+		"acct":      func(v string) string { return accountLabel(s.names(), v) },
+		"principal": func(v string) principalDisplay { return formatPrincipal(v, true) },
+		"list":      func(s ...string) []string { return s },
+		"asset":     s.asset,
+		"dollars":   dollars,
+		"money":     money2,
 		"stamp": func(v string) string {
 			if t, err := time.Parse(time.RFC3339, v); err == nil {
 				return t.UTC().Format("2 Jan 15:04 UTC")

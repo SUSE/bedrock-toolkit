@@ -764,7 +764,11 @@ them (`bedrock-fleet report --all` lists them). A setup removed this month stays
 tracked spend from its daily usage when that is fresh, else its budgets' spend, as in the CLI. A group admin's `group` filter offers only
 their own groups, and doesn't show for an admin of one group (a `group=` link still works).
 Amounts show as dollars (`$1,234.56`); setup IDs, accounts, emails, regions and models stay on one
-line, cut with an ellipsis when long (hover for the full text). `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
+line, cut with an ellipsis when long (hover for the full text). IAM principals (users, roles and
+IAM Identity Center SSO roles) show as compact labels (`name · user · account`,
+`name · role · account`, or `PermissionSet (SSO) · account`); hovering shows the full ARN and
+clicking copies it to the clipboard when the viewer is allowed to see that ARN (non-global admins
+never see other accounts' ARNs), while CSV and JSON exports keep full ARNs. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
 for the signed-in user, with the same filters, and `/api/search` the search's index of their scope; signed out, they answer 401 rather than redirect.
 
 Click a column header to sort a report page's table by it; click it again to flip the order. The

@@ -14,7 +14,7 @@
 </form>
 </div>
 {{template "filterbar" .}}
-{{with $d.GroupInfo}}<div class="groupbar" role="region" aria-label="Group details"><span class="groupbar-name">Group <b>{{.Name}}</b></span><span class="groupbar-sep" aria-hidden="true">·</span><span class="groupbar-item"><span class="groupbar-lbl">Members:</span> {{range $i, $m := .Members}}{{if $i}}, {{end}}<a href="{{$m.Href}}" title="{{$m.Title}}">{{$m.Label}}</a>{{else}}<span class="flat">none</span>{{end}}</span><span class="groupbar-sep" aria-hidden="true">·</span><span class="groupbar-item"><span class="groupbar-lbl">Admins:</span> {{range $i, $a := .Admins}}{{if $i}}, {{end}}<span class="admin-tag" title="{{$a.ARN}}">{{$a.Label}}</span>{{else}}<span class="flat">none</span>{{end}}</span></div>{{end}}
+{{with $d.GroupInfo}}<div class="groupbar" role="region" aria-label="Group details"><span class="groupbar-name">Group <b>{{.Name}}</b></span><span class="groupbar-sep" aria-hidden="true">·</span><span class="groupbar-item"><span class="groupbar-lbl">Members:</span> {{range $i, $m := .Members}}{{if $i}}, {{end}}<a href="{{$m.Href}}" title="{{$m.Title}}">{{$m.Label}}</a>{{else}}<span class="flat">none</span>{{end}}</span><span class="groupbar-sep" aria-hidden="true">·</span><span class="groupbar-item"><span class="groupbar-lbl">Admins:</span> {{range $i, $a := .Admins}}{{if $i}} {{end}}{{template "principal" $a}}{{else}}<span class="flat">none</span>{{end}}</span></div>{{end}}
 {{template "notices" .}}
 
 {{$past := ne $d.Query.Month (index $.MonthOptions 0)}}<div class="grid k5">
