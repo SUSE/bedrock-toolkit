@@ -793,6 +793,13 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   from two replicas don't conflict. `fleet_login_nonces` and `fleet_login_codes` hold the sign-in
   nonces and one-time codes until they expire, and every replica deletes expired rows. Migrations are idempotent, under an advisory
   lock on PostgreSQL.
+  - *Schema changes are expand and contract.* A release only adds tables, columns (with defaults)
+    and indexes, so old and new replicas share the database during a rolling update, a rollback
+    runs the older version on the newer schema, and a database restored from an older snapshot
+    upgrades on start. Dropping or renaming something takes two releases: first stop reading it,
+    then, once no supported version reads it, drop it. `TestMigrateIsExpandOnly` fails on a `DROP`,
+    `RENAME`, `ALTER COLUMN`, `TRUNCATE` or `DELETE FROM` in `Migrate` unless the statement is on
+    its reviewed allow-list (today only the drop of `fleet_logout_hints`).
 - **Ingestion** (`ingest`): `Sync` lists the bucket and fetches only keys whose ETag changed (8
   workers), deleting rows of keys gone; `Fetch` reads one key. Only report, usage and group keys
   are read (`Classify`), and a body must match its key (`Check`). The `Controller` picks the mode

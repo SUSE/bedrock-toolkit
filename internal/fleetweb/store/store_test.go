@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -408,4 +409,52 @@ func TestSetupIAMUser(t *testing.T) {
 	if !strings.HasSuffix(asked, " fleet_iam_test") || !strings.Contains(asked, ":"+u.Port()) {
 		t.Errorf("password asked for %q", asked)
 	}
+}
+
+// destructiveAllowed lists the destructive migration statements that were reviewed: each one drops
+// something no released version still reads (see "Schema changes" in design.md).
+var destructiveAllowed = []string{
+	"DROP TABLE IF EXISTS fleet_logout_hints",
+}
+
+// TestMigrateIsExpandOnly fails when Migrate drops, renames or retypes something without an entry in
+// destructiveAllowed. Old and new replicas share the database during a rolling update, and a
+// restored snapshot must still upgrade, so schema changes only add.
+func TestMigrateIsExpandOnly(t *testing.T) {
+	src, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	for _, fn := range []string{"func (s *Store) Migrate(", "func (s *Store) addColumn("} {
+		i := strings.Index(string(src), fn)
+		if i < 0 {
+			t.Fatalf("%s not found in store.go", fn)
+		}
+		end := strings.Index(string(src[i:]), "\n}\n")
+		body += string(src[i : i+end])
+	}
+	if bad := destructiveSQL(body, destructiveAllowed); len(bad) > 0 {
+		t.Errorf("Migrate has destructive statements; make the change expand-only, or review it and add it to destructiveAllowed: %q", bad)
+	}
+	if bad := destructiveSQL("`ALTER TABLE fleet_audit RENAME COLUMN ip TO addr`\n`DROP INDEX fleet_audit_at`", destructiveAllowed); len(bad) != 2 {
+		t.Errorf("the guard missed a destructive statement: %q", bad)
+	}
+}
+
+var destructive = regexp.MustCompile(`(?i)\b(DROP\s+(TABLE|COLUMN|INDEX|CONSTRAINT|VIEW)|RENAME\b|ALTER\s+COLUMN|TRUNCATE\b|DELETE\s+FROM)`)
+
+// destructiveSQL returns the lines of src with a destructive statement that isn't allowed.
+func destructiveSQL(src string, allowed []string) []string {
+	var bad []string
+	for _, line := range strings.Split(src, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "//") || !destructive.MatchString(line) {
+			continue
+		}
+		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.Contains(line, a) }) {
+			bad = append(bad, line)
+		}
+	}
+	return bad
 }
