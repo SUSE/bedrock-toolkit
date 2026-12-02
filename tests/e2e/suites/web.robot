@@ -493,6 +493,9 @@ Notices Look The Same On Every Page
         Notices Should Be Shared
     END
     Go To    /users
+    @{emails}=    Table Column    Email
+    Should Not Be Empty    ${emails}
+    Go To    /products?month=1999-01
     ${kinds}=    Notices Should Be Shared
     Should Contain    ${kinds}    info
     Go To    /setups?account=12

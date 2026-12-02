@@ -631,7 +631,7 @@ is a 404, the same as one that doesn't exist.
 | `/` | The dashboard | `fleet report` (the summary) |
 | `/setups` | Each setup's latest report, with forecast and change; Reporting picks the stale ones (no report for 24 hours) | `fleet report --compare` |
 | `/setups/<account>/<id>` | One setup | `fleet show <account>/<id>` |
-| `/users` | An account's users (pick the account), or, with a status (active this month, paused, near limit, not set up), those users of every account you see, with their spend, limit and share used | `fleet report --by user --account ...` |
+| `/users` | Every user in your scope by default, sorted by spend (highest first), with their spend, limit and share used; narrow by group, account, setup, product, or status (active this month, paused, near limit, not set up) | `fleet report --by user --account ...` |
 | `/regions` | Spend by the region users call from | `fleet report --by region` |
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |

@@ -26,7 +26,7 @@ type option struct {
 // picker is a filter whose values come from the data the signed-in admin may see.
 type picker struct {
 	Name, Label, Selected string
-	// All is the empty choice: "All", or "Pick an account" where one is needed.
+	// All is the empty choice ("All" or "All regions").
 	All      string
 	Options  []option
 	Datalist bool
@@ -95,9 +95,6 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 	for _, r := range slices.Sorted(maps.Keys(regions)) {
 		region.Options = append(region.Options, option{Value: r, Label: r})
 	}
-	if q.By == "user" && len(q.Status) == 0 {
-		account.All = "Pick an account"
-	}
 	for _, p := range []*picker{&account, &id, &product, &region} {
 		p.Datalist = len(p.Options) > datalistOver
 		// A value from the URL that isn't offered (several accounts, or one the page refuses)
@@ -165,14 +162,4 @@ func monthCounts(picked int) []int {
 		slices.Sort(out)
 	}
 	return out
-}
-
-// accountsOf are the reports' accounts, sorted, each once.
-func accountsOf(reports []fleet.Report) []string {
-	var out []string
-	for _, r := range reports {
-		out = append(out, r.Account)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
 }

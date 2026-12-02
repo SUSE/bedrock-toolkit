@@ -185,8 +185,8 @@ func TestUsersPickTheOnlyAccount(t *testing.T) {
 		t.Errorf("one account in scope is shown without asking:\n%s", body)
 	}
 	_, body, _ := a.get(t, "/users", signIn(t, "idp-admins"))
-	if !strings.Contains(body, `<option value="">Pick an account</option>`) || strings.Contains(body, "@example.com") || strings.Contains(body, `placeholder="111122223333"`) {
-		t.Errorf("several accounts: pick one:\n%s", body)
+	if !strings.Contains(body, `<option value="">All</option>`) || !strings.Contains(body, "achen@example.com") || !strings.Contains(body, "bsmith@example.com") || strings.Contains(body, "Pick an account") {
+		t.Errorf("several accounts: list every in-scope user by default:\n%s", body)
 	}
 	if _, body, _ := a.get(t, "/products", signIn(t, "idp-admins")); !strings.Contains(body, `<option value="">All</option>`) ||
 		!strings.Contains(body, `<select id="f-month" name="month">`) {

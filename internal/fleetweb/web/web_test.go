@@ -490,9 +490,9 @@ func TestNoticesOneWay(t *testing.T) {
 	if !strings.Contains(body, `<div class="notice error" role="alert">`) {
 		t.Errorf("bad account: no error notice")
 	}
-	_, body, _ = a.get(t, "/users", c)
-	if !strings.Contains(body, `<div class="notice info" role="status">`) || !strings.Contains(body, "Pick an account") {
-		t.Errorf("users: no info notice")
+	_, body, _ = a.get(t, "/products?month=1999-01", c)
+	if !strings.Contains(body, `<div class="notice info" role="status">`) {
+		t.Errorf("bad month: no info notice")
 	}
 	_, body, _ = a.get(t, "/groups", c)
 	for _, want := range []string{`aria-label="About Spend (USD)" aria-describedby="help-`, `class="tiptext" role="tooltip" id="help-`, "a setup in two groups counts in both"} {
@@ -555,8 +555,22 @@ func TestCSV(t *testing.T) {
 	if code != 200 || h.Get("Content-Type") != "text/csv; charset=utf-8" || !strings.HasPrefix(body, "ACCOUNT,ID,REGION") {
 		t.Fatalf("got %d %v\n%s", code, h, body)
 	}
-	if code, body, _ := a.get(t, "/users", c); code != 200 || strings.Contains(body, "@example.com") || !strings.Contains(body, "Pick an account") {
+	if code, body, _ := a.get(t, "/users", c); code != 200 || !strings.Contains(body, "bsmith@example.com") || !strings.Contains(body, "achen@example.com") || strings.Contains(body, "Pick an account") {
 		t.Errorf("users without an account: %d %s", code, body)
+	} else if !strings.Contains(mainTable(body), `aria-sort="descending"`) {
+		t.Errorf("users should default to Spend descending:\n%s", mainTable(body))
+	}
+	if code, body, _ := a.get(t, "/users?account=111122223333&product=nonexistent", c); code != 200 || !strings.Contains(body, "No users match these filters.") {
+		t.Errorf("users empty filter state: %d %s", code, body)
+	}
+	// Verify spend-descending order and role/view-as scoping when users have different spend.
+	a.data.snap.Reports[0].People[0].SpendUSD = 5
+	a.data.snap.Reports[1].People[0].SpendUSD = 25
+	if _, body, _ := a.get(t, "/users", c); strings.Index(mainTable(body), "bsmith@example.com") > strings.Index(mainTable(body), "achen@example.com") {
+		t.Errorf("users should sort by spend descending (bsmith $25 before achen $5):\n%s", mainTable(body))
+	}
+	if _, body, _ := a.get(t, "/users", signIn(t, "idp-team-a")); !strings.Contains(body, "achen@example.com") || strings.Contains(body, "bsmith@example.com") {
+		t.Errorf("group admin /users leaked out-of-scope user")
 	}
 	if code, _, _ := a.get(t, "/users?account=111122223333&format=csv", c); code != 400 {
 		t.Errorf("users csv: %d", code)

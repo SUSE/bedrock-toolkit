@@ -108,7 +108,7 @@ func parseQuery(q url.Values, now time.Time) (query, error) {
 	if !slices.Contains(Views, r.By) {
 		return r, fmt.Errorf("unknown view %q", r.By)
 	}
-	if r.By == "setup" {
+	if r.By == "setup" || r.By == "user" {
 		r.Sort = cmp.Or(r.Sort, "spend")
 	}
 	if err := checkSort(q); err != nil {
@@ -209,7 +209,7 @@ func (q query) values() url.Values {
 	if q.Months != 6 {
 		v.Set("months", strconv.Itoa(q.Months))
 	}
-	set("sort", q.Sort, map[bool]string{true: "spend"}[q.By == "setup"])
+	set("sort", q.Sort, map[bool]string{true: "spend"}[q.By == "setup" || q.By == "user"])
 	set("dir", q.Dir, "")
 	if len(q.Status) > 0 {
 		v.Set("status", strings.Join(q.Status, ","))
@@ -492,9 +492,6 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 	cur := now.UTC().Format("2006-01")
 	switch q.By {
 	case "user":
-		if len(q.Accounts) == 0 && len(q.Status) == 0 {
-			return result{Title: viewTitles["user"], Subtitle: viewSubtitles["user"], Notices: []notice{info("Pick an account to list its users, or pick a status (such as paused) to find those users across every account.")}}, nil
-		}
 		return byUser(reports, q), nil
 	case "product", "region", "model":
 		return byUsage(reports, usageOf(v.Usage[q.Month], reports), q, now)
@@ -676,6 +673,8 @@ func byUser(reports []fleet.Report, q query) result {
 		t.Empty = "No users listed: the setups here send counts only (see above)."
 	case len(q.Status) > 0:
 		t.Empty = "No users with this status."
+	case len(q.Accounts) > 0 || len(q.IDs) > 0 || q.Group != "" || q.Product != "":
+		t.Empty = "No users match these filters."
 	}
 	res.Help = map[string]string{
 		"Spend (USD)": "This month's spend against the user's budget, from the setup's last report.",
