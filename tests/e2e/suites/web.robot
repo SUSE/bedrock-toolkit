@@ -576,8 +576,10 @@ Top Bar Search Opens What It Finds In Scope
     Should Be Equal    ${chip}    Global admin
     ${crumbs}=    Get Text    .crumbs
     Should Be Empty    ${crumbs}    top-level pages have no breadcrumbs; the sidebar and H1 name the page
-    # In-app back/forward navigation stays within visited pages and tracks disabled states.
+    # In-app back/forward navigation sits on the left of the top bar, stays within visited pages, and tracks disabled states.
     Wait Until Visible    \#histnav
+    ${nav_on_left}=    Run JavaScript    document.getElementById("histnav").getBoundingClientRect().left < document.querySelector(".topr").getBoundingClientRect().left
+    Should Be True    ${nav_on_left}    back/forward navigator should be at the left start of the top bar
     ${before_nav}=    Run JavaScript    location.pathname + location.search
     Click And Wait For Navigation    nav a[href="/setups"]
     Click And Wait For Navigation    nav a[href="/users"]

@@ -186,6 +186,9 @@ func TestTopBarNamesPlaceAndScope(t *testing.T) {
 					t.Errorf("%s %s: missing history control %s", c.name, path, want)
 				}
 			}
+			if hi, ci := strings.Index(body, `id="histnav"`), strings.Index(body, `<div class="crumbs">`); hi < 0 || ci < 0 || hi > ci {
+				t.Errorf("%s %s: expected histnav on the left before crumbs (histnav=%d, crumbs=%d)", c.name, path, hi, ci)
+			}
 		}
 	}
 	// A Bedrock user's sidebar: only My usage. Your profile lives in the account menu alone, for

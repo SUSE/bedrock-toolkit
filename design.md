@@ -846,14 +846,15 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   account area: one "Updated" line with the snapshot's load time (amber "Not updating" when the
   database or the last bucket sync fails), then one account row (initials, name, role) that opens a
   menu (a `details` element, no ARIA menu role; app.js keeps `aria-expanded` and closes it on Esc or
-  an outside click) with the theme (light, dark or system), docs, the version and Sign out. The top bar has the
+  an outside click) with the theme (light, dark or system), docs, the version and Sign out. The top bar has
+  in-app Back/Forward buttons on the left (progressive enhancement backed by a same-app `sessionStorage` stack paired with the Navigation API so they never leave the app or return to sign-in; Back only below 640 px) followed by the
   breadcrumbs (shown only on deeper pages as a trail back to their parent, e.g. "Setups / dev";
-  empty on top-level pages where the sidebar and H1 already name the page), a search (a `dialog` with an ARIA combobox and listbox, opened by its button or
+  empty on top-level pages where the sidebar and H1 already name the page), and on the right a search (a `dialog` with an ARIA combobox and listbox, opened by its button or
   ⌘K/Ctrl+K, over `/api/search`: the scope's installed setups, accounts, report users and models
   with spend this month or last, fetched once per page and filtered in the browser; `no-store`), a
   Needs attention popover (stale setups, setups whose daily usage stopped, each setup counted once
   as its status badge shows it, and paused and near-limit users of the scope, linking to the
-  filtered pages: `/setups?reporting=stale|stopped`, `/users?status=...`; hidden at zero), in-app Back/Forward buttons (progressive enhancement backed by a same-app `sessionStorage` stack paired with the Navigation API so they never leave the app or return to sign-in; Back only below 640 px) and a scope chip (what the person sees, never the page:
+  filtered pages: `/setups?reporting=stale|stopped`, `/users?status=...`; hidden at zero) and a scope chip (what the person sees, never the page:
   "Global admin", "Group: x", "Account: x", "Setup: account/id" or "Bedrock user · id"). A Bedrock
   user's sidebar has only My usage (a bar-chart icon); Your profile is in the account menu alone,
   for every role. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen

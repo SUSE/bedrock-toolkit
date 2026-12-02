@@ -51,12 +51,14 @@
 </aside>
 <main id="main">
 <div class="top">
+<div class="topl">
+<span class="histnav" id="histnav" role="group" aria-label="Page history" hidden><button type="button" class="iconbtn" id="hist-back" aria-label="Back" title="Back" disabled>{{template "icon" "back"}}</button><button type="button" class="iconbtn" id="hist-fwd" aria-label="Forward" title="Forward" disabled>{{template "icon" "fwd"}}</button></span>
 <div class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}} / {{end}}{{if $c.Href}}<a href="{{$c.Href}}">{{$c.Text}}</a>{{else}}<b>{{$c.Text}}</b>{{end}}{{end}}</div>
+</div>
 <div class="topr">
 {{if .Admin}}<button type="button" class="findbtn" id="find-open" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" title="Search setups, accounts, users and models" hidden>{{template "icon" "search"}}<span class="lbl">Search…</span><kbd>Ctrl K</kbd></button>{{end}}
 {{with .Attention}}<details class="pop" id="attn"><summary class="iconbtn" title="Needs attention" aria-label="Needs attention: {{$.AttentionCount}}">{{template "icon" "bell"}}<span class="badge" aria-hidden="true">{{$.AttentionCount}}</span></summary>
 <div class="popover" role="group" aria-labelledby="attn-h"><h4 id="attn-h">Needs attention</h4><ul>{{range .}}<li><a href="{{.Href}}">{{template "icon" "warn"}}<span>{{.Text}}</span></a></li>{{end}}</ul></div></details>{{end}}
-<span class="histnav" id="histnav" role="group" aria-label="Page history" hidden><button type="button" class="iconbtn" id="hist-back" aria-label="Back" title="Back" disabled>{{template "icon" "back"}}</button><button type="button" class="iconbtn" id="hist-fwd" aria-label="Forward" title="Forward" disabled>{{template "icon" "fwd"}}</button></span>
 <span class="scope" title="{{if .Global}}Global admin: every setup{{else if .Admin}}{{.Role}}{{else if .HasMe}}Bedrock user of setup {{.Self}}: your own usage{{else}}{{.Role}}{{end}}"><span aria-hidden="true">{{.ScopeChip}}</span><span class="sr-only">Scope: {{if .Global}}global admin{{else}}{{.Role}}{{end}}</span></span>
 </div>
 </div>

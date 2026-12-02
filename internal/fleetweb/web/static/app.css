@@ -94,6 +94,7 @@ aside nav small{color:var(--side-muted);font-size:11px;text-transform:uppercase;
 .count{background:#30ba7833;color:#7ee2b0;border-radius:10px;padding:0 7px;font-size:12px;font-weight:500}
 main{padding:0 28px 40px;min-width:0}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;height:60px;border-bottom:1px solid var(--line);margin:0 -28px 20px;padding:0 28px;background:var(--panel);position:sticky;top:0;z-index:5}
+.topl{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
 .crumbs{min-width:0;flex:1 1 auto;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.crumbs a{color:var(--muted)}.crumbs b{color:var(--text);font-weight:600}
 /* Top bar: search, needs attention, scope */
 .topr{display:flex;align-items:center;gap:8px;flex:none}
@@ -315,6 +316,7 @@ pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:norm
 @media (max-width:640px){
   .top{height:auto;flex-wrap:wrap;padding:8px 14px;row-gap:6px}
   #hist-fwd{display:none}
+  .filters{justify-content:flex-start}
   .k5{grid-template-columns:minmax(0,1fr)}
   .chead{flex-wrap:wrap;gap:8px}
 }

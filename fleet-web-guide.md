@@ -639,9 +639,11 @@ closes the menu. The button next to the logo collapses the sidebar to icons; the
 in this browser. The rail keeps the freshness icon (amber when stale) and your initials, which
 open the same menu.
 
-The top bar shows a breadcrumb trail on the left for deeper pages (such as **Setups / dev** on a
-setup page; top-level pages leave it empty because the sidebar and heading already name where you
-are) and controls on the right:
+The top bar has **Back and Forward** (`‹` `›`, when JavaScript is on) at its left start — moving
+through pages you have visited in this tab without leaving the app or returning to sign-in (below
+640 px wide, only Back is shown) — followed by a breadcrumb trail on deeper pages (such as
+**Setups / dev** on a setup page; top-level pages leave it empty because the sidebar and heading
+already name where you are). On the right sit:
 
 - **Search** (or ⌘K on a Mac, Ctrl+K elsewhere) finds setups (by ID), accounts (by name or ID),
   users (by email) and models in your scope. Arrow keys move through the results, Enter opens one
@@ -655,8 +657,6 @@ are) and controls on the right:
   users near their limit, in your scope. Each line opens the page that lists them, as the
   dashboard's cards do; the stopped setups are `/setups?reporting=stopped`, also the **Daily
   usage stopped** choice of the Setups page's Reporting filter.
-- **Back and Forward** (`‹` `›`, when JavaScript is on) move through pages you have visited in this
-  tab without leaving the app or returning to sign-in. Below 640 px wide, only Back is shown.
 - Your **scope**, what you see, the same on every page: **Global admin**, **Group:** and your
   group, **Account:** and your account, or **Setup:** and your setup, such as
   `Account: platform (111122223333)` or `Setup: 111122223333/dev` (with **+N** for more; hover it
