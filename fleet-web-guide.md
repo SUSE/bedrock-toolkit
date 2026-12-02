@@ -186,7 +186,7 @@ STS). In the bucket's account and region:
 
 ```text
 $ aws cloudformation deploy --stack-name bedrock-fleet-web --template-file deploy/aws/bedrock-fleet-web-ecs.yaml \
-    --capabilities CAPABILITY_IAM --parameter-overrides \
+    --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --parameter-overrides \
     Image=ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest> \
     Bucket=bedrock-reports-111122223333 \
     'GlobalRoles=arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_*' \
@@ -194,6 +194,9 @@ $ aws cloudformation deploy --stack-name bedrock-fleet-web --template-file deplo
     VpcId=vpc-0abc PublicSubnetIds=subnet-0a,subnet-0b DatabaseSubnetIds=subnet-0c,subnet-0d
 $ aws cloudformation describe-stacks --stack-name bedrock-fleet-web --query 'Stacks[0].Outputs'
 ```
+
+The template uses the `AWS::LanguageExtensions` transform for its deletion policies, so every
+create and update needs `CAPABILITY_AUTO_EXPAND`; without it CloudFormation refuses the change.
 
 | Parameter | Default | |
 | --- | --- | --- |
@@ -206,8 +209,10 @@ $ aws cloudformation describe-stacks --stack-name bedrock-fleet-web --query 'Sta
 | `AllowedCidr` | `0.0.0.0/0` | Who may connect, for example your VPN's range |
 | `TaskCount` | `1` | Tasks to run. Deploys start the new task before stopping the old one, so one task has no downtime on deploys |
 | `AuditRetention` | `365d` | How long sign-ins are kept; `0` keeps them forever |
+| `RetainOnDelete` | `true` | `true`: the database has deletion protection and is snapshotted when the stack deletes or replaces it, and the Elastic IPs and the app's log group are kept. `false`: deleting the stack deletes them all, for environments you tear down and set up again |
+| `DatabaseSnapshot` | | Create the database from this RDS snapshot, for example the final one a deleted stack left. Keep the same value on every update: changing or clearing it replaces the database |
 
-The Elastic IPs are kept when the stack is updated or deleted (deletion policy `Retain`), so an
+With `RetainOnDelete=true`, the Elastic IPs are kept when the stack is updated or deleted, so an
 allow-list or DNS record that uses them stays right; release one with `aws ec2 release-address`
 once it's no longer needed. After `SecondIp=true`, the second IP serves within a few minutes; wait
 for it before turning it off again, or the update fails and rolls back.
@@ -260,8 +265,13 @@ the database and its data, adds the load balancer, and deletes the Express Mode 
 `SessionTTL` (default `8h`) is how long a sign-in lasts. `AccountNames` sets the account names. `DatabaseAuth=iam` signs the app in to the database with
 IAM tokens instead of a password: the stack turns on IAM authentication, runs `bedrock-fleet-web db
 setup-iam` once in a task (its log group is in the stack), and gives the task role
-`rds-db:connect` on the `fleet_app` user only. The database has deletion protection and is
-snapshotted when the stack deletes it.
+`rds-db:connect` on the `fleet_app` user only. With `RetainOnDelete=true` (the default), the
+database has deletion protection and is snapshotted when the stack deletes it.
+
+A database restored with `DatabaseSnapshot` keeps the master user and password it had. The stack
+sets the password to its own secret (a small Lambda function, before the service starts), and
+`db setup-iam` runs again, which is safe. The app's schema migrations only add tables and
+columns, so an older snapshot upgrades on start. The snapshot's KMS key must still exist.
 
 ### On Kubernetes: Helm
 

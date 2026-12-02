@@ -1,4 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
+# For the deletion policies that follow RetainOnDelete; deploys need CAPABILITY_AUTO_EXPAND.
+Transform: AWS::LanguageExtensions
 Description: >-
   bedrock-fleet-web, the fleet web app of bedrock-toolkit, on ECS Fargate behind a network load
   balancer with fixed public IPs (Elastic IPs), with RDS PostgreSQL. Deploy it in the report bucket's
@@ -109,6 +111,23 @@ Parameters:
     Description: >-
       How the app signs in to the database: a password from Secrets Manager, or IAM tokens (the
       stack then runs bedrock-fleet-web db setup-iam once in a task to create the fleet_app user).
+  RetainOnDelete:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      true: the database has deletion protection and is snapshotted when the stack deletes or
+      replaces it (restore it with DatabaseSnapshot), and the Elastic IPs and the app's log group
+      are kept. false: deleting the stack deletes all of them, for
+      environments that are torn down and set up again (the data comes back from the bucket).
+  DatabaseSnapshot:
+    Type: String
+    Default: ""
+    Description: >-
+      Restore the database from this RDS snapshot (its ID, or its ARN if it's shared), for example
+      the final snapshot a deleted stack left. Set it when you create the stack, and keep the same
+      value on every update: changing or clearing it later replaces the database. The snapshot's
+      KMS key must still exist. Empty: an empty database.
   TaskCount:
     Type: Number
     Default: 1
@@ -138,6 +157,8 @@ Conditions:
   HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
   TwoIps: !Equals [!Ref SecondIp, "true"]
   NewIp: !Equals [!Ref IpAllocationId, ""]
+  Retain: !Equals [!Ref RetainOnDelete, "true"]
+  FromSnapshot: !Not [!Equals [!Ref DatabaseSnapshot, ""]]
   NewSecondIp: !And [!Condition TwoIps, !Equals [!Ref SecondIpAllocationId, ""]]
 
 Resources:
@@ -299,24 +320,104 @@ Resources:
 
   Database:
     Type: AWS::RDS::DBInstance
-    DeletionPolicy: Snapshot
-    UpdateReplacePolicy: Snapshot
+    DeletionPolicy: !If [Retain, Snapshot, Delete]
+    UpdateReplacePolicy: !If [Retain, Snapshot, Delete]
     Properties:
       Engine: postgres
       DBInstanceClass: !Ref DatabaseInstanceClass
       AllocatedStorage: "20"
       StorageType: gp3
-      StorageEncrypted: true
-      DBName: fleet
-      MasterUsername: fleet
-      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DatabaseSecret}:SecretString:password}}"
+      # A restore takes these from the snapshot, and RDS refuses them; MasterPasswordReset then
+      # sets the master password to this stack's secret.
+      DBSnapshotIdentifier: !If [FromSnapshot, !Ref DatabaseSnapshot, !Ref AWS::NoValue]
+      StorageEncrypted: !If [FromSnapshot, !Ref AWS::NoValue, true]
+      DBName: !If [FromSnapshot, !Ref AWS::NoValue, fleet]
+      MasterUsername: !If [FromSnapshot, !Ref AWS::NoValue, fleet]
+      MasterUserPassword: !If [FromSnapshot, !Ref AWS::NoValue, !Sub "{{resolve:secretsmanager:${DatabaseSecret}:SecretString:password}}"]
+      CopyTagsToSnapshot: true
       PubliclyAccessible: false
       DBSubnetGroupName: !Ref DatabaseSubnets
       VPCSecurityGroups: [!Ref DatabaseSecurityGroup]
       BackupRetentionPeriod: 7
-      DeletionProtection: true
+      DeletionProtection: !If [Retain, true, false]
       AutoMinorVersionUpgrade: true
       EnableIAMDatabaseAuthentication: !If [UseIAM, true, false]
+
+  # A database restored from a snapshot keeps the master password it had; this sets it to the one in
+  # DatabaseSecret, before the setup task and the service use it.
+  MasterPasswordResetRole:
+    Type: AWS::IAM::Role
+    Condition: FromSnapshot
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: reset-master-password
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [rds:ModifyDBInstance, rds:DescribeDBInstances]
+                Resource: !Sub arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${Database}
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref DatabaseSecret
+
+  MasterPasswordResetFunction:
+    Type: AWS::Lambda::Function
+    Condition: FromSnapshot
+    Properties:
+      Description: bedrock-fleet-web, sets a restored database's master password to the stack's secret
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 900
+      Role: !GetAtt MasterPasswordResetRole.Arn
+      Code:
+        ZipFile: |
+          import json
+          import time
+          import boto3
+          import cfnresponse
+
+          rds = boto3.client("rds")
+          sm = boto3.client("secretsmanager")
+
+          def handler(event, context):
+              p = event["ResourceProperties"]
+              try:
+                  if event["RequestType"] != "Delete":
+                      reset(p, context)
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, {"User": p["User"], "Snapshot": p["Snapshot"]}, p["DBInstance"])
+              except Exception as e:
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, event.get("PhysicalResourceId", p["DBInstance"]), reason=str(e)[:900])
+
+          def reset(p, context):
+              password = json.loads(sm.get_secret_value(SecretId=p["Secret"])["SecretString"])["password"]
+              rds.modify_db_instance(DBInstanceIdentifier=p["DBInstance"], MasterUserPassword=password, ApplyImmediately=True)
+              time.sleep(20)
+              while True:
+                  db = rds.describe_db_instances(DBInstanceIdentifier=p["DBInstance"])["DBInstances"][0]
+                  if db["DBInstanceStatus"] == "available" and "MasterUserPassword" not in db.get("PendingModifiedValues", {}):
+                      return
+                  if context.get_remaining_time_in_millis() < 30000:
+                      raise Exception("%s is still %s" % (p["DBInstance"], db["DBInstanceStatus"]))
+                  time.sleep(15)
+
+  MasterPasswordReset:
+    Type: Custom::BedrockFleetMasterPasswordReset
+    Condition: FromSnapshot
+    Properties:
+      ServiceToken: !GetAtt MasterPasswordResetFunction.Arn
+      DBInstance: !Ref Database
+      Secret: !Ref DatabaseSecret
+      Snapshot: !Ref DatabaseSnapshot
+      User: fleet
 
   # IAM authentication: run "bedrock-fleet-web db setup-iam" once, as the master user, in a task in
   # the tasks' subnets, before the service starts. It creates the tables and the fleet_app user.
@@ -457,14 +558,17 @@ Resources:
       TaskDefinition: !Ref SetupTask
       Subnets: !Ref PublicSubnetIds
       SecurityGroup: !Ref TaskSecurityGroup
+      # After a restore, the master password is the secret's only once MasterPasswordReset ran.
+      RestoredFrom: !If [FromSnapshot, !GetAtt MasterPasswordReset.Snapshot, ""]
       LogGroup: !Ref SetupLogs
 
-  # Retained when the stack or the load balancer goes, so the IPs your DNS points at survive.
+  # With RetainOnDelete, kept when the stack or the load balancer goes, so the IPs your DNS points at
+  # survive.
   Ip:
     Type: AWS::EC2::EIP
     Condition: NewIp
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
+    DeletionPolicy: !If [Retain, Retain, Delete]
+    UpdateReplacePolicy: !If [Retain, Retain, Delete]
     Properties:
       Domain: vpc
       Tags: [{Key: Name, Value: bedrock-fleet-web}]
@@ -472,8 +576,8 @@ Resources:
   SecondIpAddress:
     Type: AWS::EC2::EIP
     Condition: NewSecondIp
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
+    DeletionPolicy: !If [Retain, Retain, Delete]
+    UpdateReplacePolicy: !If [Retain, Retain, Delete]
     Properties:
       Domain: vpc
       Tags: [{Key: Name, Value: bedrock-fleet-web-2}]
@@ -524,8 +628,11 @@ Resources:
         - Type: forward
           TargetGroupArn: !Ref TargetGroup
 
+  # With RetainOnDelete, the app's log outlives the stack, for its retention.
   Logs:
     Type: AWS::Logs::LogGroup
+    DeletionPolicy: !If [Retain, Retain, Delete]
+    UpdateReplacePolicy: !If [Retain, Retain, Delete]
     Properties:
       RetentionInDays: 30
 
@@ -556,7 +663,7 @@ Resources:
             - Name: BEDROCK_FLEET_DATABASE_URL
               Value: !Sub
                 - postgres://${User}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/fleet?sslmode=require
-                - User: !If [UseIAM, !GetAtt DatabaseSetup.User, fleet]
+                - User: !If [UseIAM, !GetAtt DatabaseSetup.User, !If [FromSnapshot, !GetAtt MasterPasswordReset.User, fleet]]
             - !If [UseIAM, {Name: BEDROCK_FLEET_DATABASE_IAM_AUTH, Value: "true"}, !Ref AWS::NoValue]
             - {Name: BEDROCK_FLEET_GLOBAL_ROLES, Value: !Ref GlobalRoles}
             - {Name: BEDROCK_FLEET_SESSION_TTL, Value: !Ref SessionTTL}
