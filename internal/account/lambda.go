@@ -333,6 +333,27 @@ func (e *Env) schedule(ctx context.Context, s scheduleSpec) (*plan.Item, error) 
 	return it, nil
 }
 
+// Deployed is where a setup's monthly Lambda reads the cost export and writes snapshots.
+type Deployed struct{ Bucket, SnapshotPrefix, ExportPrefix string }
+
+// DeployedExport reads the cost export settings of the id's Lambda; ok is false when it has none.
+func DeployedExport(ctx context.Context, l interface {
+	GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
+}, id string) (d Deployed, ok bool, err error) {
+	f, err := l.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(policy.LambdaName(id))})
+	if awsx.IsNotFound(err) {
+		return Deployed{}, false, nil
+	}
+	if err != nil {
+		return Deployed{}, false, fmt.Errorf("reading Lambda %s: %w", policy.LambdaName(id), err)
+	}
+	if f.Environment == nil || f.Environment.Variables[EnvSnapshotBucket] == "" {
+		return Deployed{}, false, nil
+	}
+	v := f.Environment.Variables
+	return Deployed{Bucket: v[EnvSnapshotBucket], SnapshotPrefix: v[EnvSnapshotPrefix], ExportPrefix: v[EnvExportPrefix]}, true, nil
+}
+
 // DeployedReport is the report: setting of the id's deployed Lambda; zero when reporting is off or
 // the Lambda is missing.
 func DeployedReport(ctx context.Context, l interface {

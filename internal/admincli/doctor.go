@@ -110,7 +110,7 @@ func (a *App) confirmRemoval(cmd string, items []*plan.Item) error {
 		return errors.New("cancelled")
 	}
 	for _, it := range items {
-		if it.Apply == nil || !account.IsBucket(it) {
+		if it.Apply == nil || it.Op != plan.Delete || !account.IsBucket(it) {
 			continue
 		}
 		_, _ = fmt.Fprintf(a.Err, "\nThe %s %s.\n", it.Target, account.BucketDeleteNote)

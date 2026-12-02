@@ -181,6 +181,21 @@ func TestIncludeLoop(t *testing.T) {
 	}
 }
 
+func TestSharedWithDefaults(t *testing.T) {
+	body := strings.Replace(base, "  bucket: acme-bedrock-cur\n", "  shared_with: teama\n", 1)
+	c, err := Load(write(t, t.TempDir(), "bedrock.yaml", body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ce := c.CostExport
+	if ce.Name != "bedrock-cur-teama" || ce.Bucket != "bedrock-cur-123456789012-teama" || ce.SnapshotPrefix != "bedrock-admin/snapshots-acmeprod" {
+		t.Fatalf("shared defaults: %+v", ce)
+	}
+	if c.ExportOwner() != "teama" {
+		t.Fatalf("owner %q", c.ExportOwner())
+	}
+}
+
 func TestValidation(t *testing.T) {
 	cases := map[string]struct{ body, want string }{
 		"bad email":    {base + "users: [{email: nope}]\n", "not an email"},
@@ -215,6 +230,9 @@ func TestValidation(t *testing.T) {
 		"tag aws prefix":      {base + "  tags: {\"AWS:x\": y}\n", `key "AWS:x": the aws: prefix is reserved`},
 		"tag id key":          {base + "  tags: {\"bedrock-admin:id\": y}\n", `key "bedrock-admin:id" is set by bedrock-admin`},
 		"tag bad key":         {base + "  tags: {\"a,b\": y}\n", `key "a,b" must be 1-128`},
+		"shared with self":    {base + "  shared_with: acmeprod\n", "cost_export.shared_with: the id of another setup"},
+		"shared with bad id":  {base + "  shared_with: Team-A\n", "cost_export.shared_with: an id is 1-20"},
+		"shared with tags":    {base + "  shared_with: teama\n  tags: {k: v}\n", "cost_export.tags: not with shared_with"},
 		"tag long value":      {base + "  tags: {k: " + strings.Repeat("v", 257) + "}\n", "cost_export.tags.k: value must be at most 256"},
 	}
 	for name, tc := range cases {

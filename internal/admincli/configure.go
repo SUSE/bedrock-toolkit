@@ -310,7 +310,7 @@ func (a *App) ask(c *config.Config, changed func(string) bool, newFile bool) err
 	}
 	bucketDef := ""
 	if c.Account != "" {
-		bucketDef = policy.BucketName(c.Account, c.ID)
+		bucketDef = policy.BucketName(c.Account, c.ExportOwner())
 	}
 	if err := q("bucket", "cost export bucket", &c.CostExport.Bucket, bucketDef); err != nil {
 		return err

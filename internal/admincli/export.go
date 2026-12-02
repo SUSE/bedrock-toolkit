@@ -394,6 +394,29 @@ func exportIAMUsers(ctx context.Context, c *awsx.Clients, id string) (map[string
 	return out, nil
 }
 
+// sharedSettings fills the cost export settings of a setup that reads another setup's export, from
+// its Lambda; ok is false when the Lambda has none.
+func sharedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) (bool, error) {
+	d, ok, err := account.DeployedExport(ctx, c.Lambda, cfg.ID)
+	if err != nil || !ok {
+		return false, err
+	}
+	owner, _, _, err := account.BucketID(ctx, c, d.Bucket)
+	if err != nil {
+		return false, err
+	}
+	ce := &cfg.CostExport
+	ce.Bucket, ce.SnapshotPrefix = d.Bucket, d.SnapshotPrefix
+	ce.Prefix, ce.Name = "", d.ExportPrefix
+	if i := strings.LastIndex(d.ExportPrefix, "/"); i >= 0 {
+		ce.Prefix, ce.Name = d.ExportPrefix[:i], d.ExportPrefix[i+1:]
+	}
+	if owner != "" && owner != cfg.ID {
+		ce.SharedWith = owner
+	}
+	return true, nil
+}
+
 // deployedSettings fills the cost export and report settings that cfg doesn't set from what the
 // account has for cfg.ID: the cost export named for the id and the Lambda's report settings.
 func deployedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) error {
@@ -406,6 +429,9 @@ func deployedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) 
 			return err
 		}
 		if arn == "" {
+			if ok, err := sharedSettings(ctx, c, cfg); err != nil || ok {
+				return err
+			}
 			return fmt.Errorf("no cost export named %s; pass -f with a file that sets cost_export", cfg.CostExport.Name)
 		}
 		x, err := c.Exports.GetExport(ctx, &bcmdataexports.GetExportInput{ExportArn: aws.String(arn)})

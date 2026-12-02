@@ -72,8 +72,12 @@ type CostExport struct {
 	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
 	// Name of the Data Exports export; default bedrock-cur-<id>.
 	Name string `yaml:"name,omitempty" json:"name,omitempty"`
-	// SnapshotPrefix is where the monthly Lambda writes snapshots; default bedrock-admin/snapshots.
+	// SnapshotPrefix is where the monthly Lambda writes snapshots; default bedrock-admin/snapshots, or
+	// bedrock-admin/snapshots-<id> with shared_with.
 	SnapshotPrefix string `yaml:"snapshot_prefix,omitempty" json:"snapshot_prefix,omitempty"`
+	// SharedWith is the id of another setup in the account whose cost export this setup reads
+	// instead of creating its own (AWS allows 5 exports per account); for new setups only.
+	SharedWith string `yaml:"shared_with,omitempty" json:"shared_with,omitempty"`
 	// Tags are extra tags on the bucket, such as ones an org cleanup job requires; apply adds or
 	// corrects them and never removes tags.
 	Tags map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
@@ -297,23 +301,35 @@ func expandIncludes(n *yaml.Node, dir string, seen map[string]bool) error {
 	return nil
 }
 
+// ExportOwner is the id whose cost export this setup reads: cost_export.shared_with, else its own id.
+func (c *Config) ExportOwner() string {
+	if c.CostExport.SharedWith != "" {
+		return c.CostExport.SharedWith
+	}
+	return c.ID
+}
+
 // ApplyDefaults fills in values the file may leave out.
 func (c *Config) ApplyDefaults() {
 	if c.CostExport.Prefix == "" {
 		c.CostExport.Prefix = DefaultPrefix
 	}
+	owner := c.ExportOwner()
 	if c.CostExport.Name == "" {
-		if c.ID != "" {
-			c.CostExport.Name = policy.ExportName(c.ID)
+		if owner != "" {
+			c.CostExport.Name = policy.ExportName(owner)
 		}
 	}
 	if c.CostExport.SnapshotPrefix == "" {
 		c.CostExport.SnapshotPrefix = DefaultSnapshotPrefix
+		if c.CostExport.SharedWith != "" {
+			c.CostExport.SnapshotPrefix += "-" + c.ID
+		}
 	}
 	c.CostExport.Prefix = strings.Trim(c.CostExport.Prefix, "/")
 	c.CostExport.SnapshotPrefix = strings.Trim(c.CostExport.SnapshotPrefix, "/")
-	if c.CostExport.Bucket == "" && c.Account != "" && c.ID != "" {
-		c.CostExport.Bucket = policy.BucketName(c.Account, c.ID)
+	if c.CostExport.Bucket == "" && c.Account != "" && owner != "" {
+		c.CostExport.Bucket = policy.BucketName(c.Account, owner)
 	}
 	if c.Defaults.Notify == "" {
 		c.Defaults.Notify = DefaultNotify
@@ -404,6 +420,17 @@ func (c *Config) Validate() error {
 	}
 	if !exportRe.MatchString(c.CostExport.Name) {
 		add("cost_export.name: lowercase letters, digits and '-' only (got %q)", c.CostExport.Name)
+	}
+	if sw := c.CostExport.SharedWith; sw != "" {
+		switch {
+		case !idRe.MatchString(sw):
+			add("cost_export.shared_with: an id is 1-20 lowercase letters and digits (got %q)", sw)
+		case sw == c.ID:
+			add("cost_export.shared_with: the id of another setup, not this one (%s)", sw)
+		}
+		if len(c.CostExport.Tags) > 0 {
+			add("cost_export.tags: not with shared_with; the bucket belongs to id %s", sw)
+		}
 	}
 	if len(c.CostExport.Tags) > MaxBucketTags {
 		add("cost_export.tags: at most %d tags (S3 allows 50; bedrock-admin uses one)", MaxBucketTags)

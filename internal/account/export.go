@@ -109,6 +109,11 @@ func (e *Env) bucket(ctx context.Context) (*plan.Item, error) {
 	}
 	id := tags[policy.IDTag]
 	pol := policy.CurBucket(bucket, e.C.Account)
+	sharing := e.sharing() && id != e.Cfg.ID
+	if sharing && !exists {
+		e.shared(it, false, id)
+		return it, nil
+	}
 	if !exists {
 		it.Op, it.Details = plan.Create, []string{"create (private, writable only by Data Exports)"}
 		want := maps.Clone(e.Cfg.CostExport.Tags)
@@ -139,6 +144,10 @@ func (e *Env) bucket(ctx context.Context) (*plan.Item, error) {
 		it.Op = plan.Conflict
 		it.Status = fmt.Sprintf("exists in %s, but region is %s (managed by %q); delete the bucket or set cost_export.bucket to another name",
 			region, e.Cfg.Region, id)
+		return it, nil
+	}
+	if sharing {
+		e.shared(it, true, id)
 		return it, nil
 	}
 	if !e.owned(it, id) {
@@ -255,9 +264,18 @@ func (e *Env) export(ctx context.Context) (*plan.Item, error) {
 	name := e.Cfg.CostExport.Name
 	it := e.item("1.1", "cost export "+name)
 	want := e.wantExport()
+	if e.sharing() {
+		if ok, err := e.newSetupOnly(ctx, it); err != nil || !ok {
+			return it, err
+		}
+	}
 	arn, err := FindExport(ctx, e.C.Exports, name)
 	if err != nil {
 		return nil, err
+	}
+	if arn == "" && e.sharing() {
+		e.shared(it, false, "")
+		return it, nil
 	}
 	if arn == "" {
 		it.Op = plan.Create
@@ -270,11 +288,14 @@ func (e *Env) export(ctx context.Context) (*plan.Item, error) {
 			}
 			return nil
 		}
-		return it, nil
+		return e.guardRename(ctx, it)
 	}
 	id, err := ExportID(ctx, e.C.Exports, arn)
 	if err != nil {
 		return nil, err
+	}
+	if e.sharing() && id != e.Cfg.ID {
+		return it, e.sharedExport(ctx, it, arn, id, want)
 	}
 	if !e.owned(it, id) {
 		return it, nil
@@ -294,24 +315,68 @@ func (e *Env) export(ctx context.Context) (*plan.Item, error) {
 			return nil
 		}
 	}
+	if got.Export.DestinationConfigurations != nil && got.Export.DestinationConfigurations.S3Destination != nil {
+		users, err := BucketUsers(ctx, e.C, aws.ToString(got.Export.DestinationConfigurations.S3Destination.S3Bucket), e.Cfg.ID)
+		if err != nil {
+			return nil, err
+		}
+		change := ""
+		if len(destinationDiff(got.Export, want)) > 0 {
+			change = "changing its destination"
+		}
+		guardShared(it, users, change)
+	}
 	return it, nil
 }
 
-func exportDiff(got, want *etypes.Export) []string {
-	var d []string
-	if got == nil || got.DestinationConfigurations == nil || got.DestinationConfigurations.S3Destination == nil {
-		return []string{"destination missing"}
+// guardRename keeps an owner from creating a new export, under a new cost_export.name, while other
+// setups read the old one in the same bucket.
+func (e *Env) guardRename(ctx context.Context, it *plan.Item) (*plan.Item, error) {
+	users, err := BucketUsers(ctx, e.C, e.Cfg.CostExport.Bucket, e.Cfg.ID)
+	if err != nil || len(users) == 0 {
+		return it, err
 	}
-	g, w := got.DestinationConfigurations.S3Destination, want.DestinationConfigurations.S3Destination
-	for _, f := range []struct{ name, got, want string }{
-		{"bucket", aws.ToString(g.S3Bucket), aws.ToString(w.S3Bucket)},
-		{"prefix", aws.ToString(g.S3Prefix), aws.ToString(w.S3Prefix)},
-		{"bucket region", aws.ToString(g.S3Region), aws.ToString(w.S3Region)},
-	} {
-		if f.got != f.want {
-			d = append(d, fmt.Sprintf("%s %s → %s", f.name, f.got, f.want))
+	old, err := exportsTo(ctx, e.C.Exports, e.Cfg.CostExport.Bucket)
+	if err != nil {
+		return nil, err
+	}
+	if len(old) == 0 {
+		it.Notes = append(it.Notes, "shared with "+strings.Join(users, ", "))
+		return it, nil
+	}
+	guardShared(it, users, "renaming "+strings.Join(old, ", "))
+	return it, nil
+}
+
+// exportsTo returns the names of the cost exports that write to bucket.
+func exportsTo(ctx context.Context, c *bcmdataexports.Client, bucket string) ([]string, error) {
+	var out []string
+	p := bcmdataexports.NewListExportsPaginator(c, &bcmdataexports.ListExportsInput{})
+	for p.HasMorePages() {
+		r, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("listing cost exports: %w", err)
+		}
+		for _, x := range r.Exports {
+			got, err := c.GetExport(ctx, &bcmdataexports.GetExportInput{ExportArn: x.ExportArn})
+			if err != nil {
+				return nil, fmt.Errorf("reading cost export %s: %w", aws.ToString(x.ExportName), err)
+			}
+			if d := got.Export.DestinationConfigurations; d != nil && d.S3Destination != nil &&
+				strings.EqualFold(aws.ToString(d.S3Destination.S3Bucket), bucket) {
+				out = append(out, aws.ToString(x.ExportName))
+			}
 		}
 	}
+	return out, nil
+}
+
+func exportDiff(got, want *etypes.Export) []string {
+	d := destinationDiff(got, want)
+	if slices.Equal(d, []string{"destination missing"}) {
+		return d
+	}
+	g := got.DestinationConfigurations.S3Destination
 	if o := g.S3OutputConfigurations; o == nil || o.Format != etypes.FormatOptionParquet || o.Overwrite != etypes.OverwriteOptionOverwriteReport {
 		d = append(d, "output format changed outside the file")
 	}

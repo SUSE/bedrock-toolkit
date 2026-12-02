@@ -2,10 +2,12 @@ package account
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bcmdataexports"
+	etypes "github.com/aws/aws-sdk-go-v2/service/bcmdataexports/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -146,6 +148,20 @@ func (e *Env) Uninstall(ctx context.Context, deleteData bool) ([]*plan.Item, err
 	} else {
 		missing("1.2", "pause policy "+policy.DenyPolicyName(e.Cfg.ID))
 	}
+	bucket := e.Cfg.CostExport.Bucket
+	// Other setups that read this bucket keep the export and bucket; the tag goes to the first.
+	var users []string
+	read := false
+	readers := func() ([]string, error) {
+		if !read {
+			u, err := BucketUsers(ctx, e.C, bucket, e.Cfg.ID)
+			if err != nil {
+				return nil, err
+			}
+			users, read = u, true
+		}
+		return users, nil
+	}
 	if x, err := FindExport(ctx, e.C.Exports, e.Cfg.CostExport.Name); err != nil {
 		return nil, err
 	} else if x != "" {
@@ -153,29 +169,100 @@ func (e *Env) Uninstall(ctx context.Context, deleteData bool) ([]*plan.Item, err
 		if err != nil {
 			return nil, err
 		}
-		del("1.1", "cost export "+e.Cfg.CostExport.Name, id, func(ctx context.Context) error {
-			_, err := e.C.Exports.DeleteExport(ctx, &bcmdataexports.DeleteExportInput{ExportArn: aws.String(x)})
-			return err
-		})
+		u, err := e.readersIfOwned(id, readers)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case len(u) > 0:
+			out = append(out, e.handOver("cost export "+e.Cfg.CostExport.Name, u, func(ctx context.Context) error {
+				return tagExport(ctx, e.C.Exports, x, u[0])
+			}))
+		case e.sharing() && id != "" && id != e.Cfg.ID:
+			out = append(out, e.keptShared("cost export "+e.Cfg.CostExport.Name, id))
+		default:
+			del("1.1", "cost export "+e.Cfg.CostExport.Name, id, func(ctx context.Context) error {
+				_, err := e.C.Exports.DeleteExport(ctx, &bcmdataexports.DeleteExportInput{ExportArn: aws.String(x)})
+				return err
+			})
+		}
 	} else {
 		missing("1.1", "cost export "+e.Cfg.CostExport.Name)
 	}
-	bucket := e.Cfg.CostExport.Bucket
-	if id, region, ok, err := BucketID(ctx, e.C, bucket); err != nil {
+	tags, region, ok, err := bucketTags(ctx, e.C, bucket)
+	if err != nil {
 		return nil, err
-	} else if !ok {
+	}
+	id := tags[policy.IDTag]
+	u, err := e.readersIfOwned(id, readers)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case !ok:
 		missing("1.1", "cost export bucket "+bucket)
-	} else if !deleteData {
+	case len(u) > 0:
+		it := e.handOver("cost export bucket "+bucket, u, func(ctx context.Context) error {
+			merged, _ := tagUpdate(tags, map[string]string{policy.IDTag: u[0]})
+			return e.fixBucket(ctx, bucket, "", false, false, merged)
+		})
+		if deleteData {
+			it.Notes = append(it.Notes, "kept, not deleted: ids "+strings.Join(u, ", ")+" still read it")
+		}
+		out = append(out, it)
+	case e.sharing() && id != "" && id != e.Cfg.ID:
+		out = append(out, e.keptShared("cost export bucket "+bucket, id))
+		if deleteData {
+			for _, pre := range []string{e.Cfg.CostExport.SnapshotPrefix + "/", policy.UsageFilesPrefix + e.Cfg.ID + "/"} {
+				it := e.item("1.1", "s3://"+bucket+"/"+pre)
+				it.Op, it.Details, it.Status = plan.Delete, []string{"remove this id's files"}, ""
+				it.Apply = func(ctx context.Context) error { return awsx.DeletePrefix(ctx, e.C.S3In(region), bucket, pre) }
+				out = append(out, it)
+			}
+		}
+	case !deleteData:
 		it := e.item("1.1", "cost export bucket "+bucket)
 		it.Op, it.Status = plan.Info, "kept (billing history and snapshots; --delete-data removes it)"
 		out = append(out, it)
-	} else {
+	default:
 		del("1.1", "cost export bucket "+bucket, id, func(ctx context.Context) error { return EmptyAndDeleteBucket(ctx, e.C.S3In(region), bucket) })
 		if it := out[len(out)-1]; it.Op == plan.Delete {
 			it.Notes = append(it.Notes, BucketDeleteNote)
 		}
 	}
 	return out, nil
+}
+
+// readersIfOwned returns the other setups that read the bucket when this id holds the tag.
+func (e *Env) readersIfOwned(id string, readers func() ([]string, error)) ([]string, error) {
+	if id != e.Cfg.ID {
+		return nil, nil
+	}
+	return readers()
+}
+
+// handOver keeps a shared resource for the setups that still read it and retags it to the first.
+func (e *Env) handOver(target string, users []string, f func(context.Context) error) *plan.Item {
+	it := e.item("1.1", target)
+	it.Op, it.Status, it.Apply = plan.Update, "", f
+	it.Details = []string{fmt.Sprintf("keep for ids %s; tag %s=%s", strings.Join(users, ", "), policy.IDTag, users[0])}
+	return it
+}
+
+func (e *Env) keptShared(target, id string) *plan.Item {
+	it := e.item("1.1", target)
+	it.Op, it.Status = plan.Info, "kept (shared with "+id+")"
+	return it
+}
+
+// tagExport sets the export's bedrock-admin:id tag.
+func tagExport(ctx context.Context, c *bcmdataexports.Client, arn, id string) error {
+	_, err := c.TagResource(ctx, &bcmdataexports.TagResourceInput{ResourceArn: aws.String(arn),
+		ResourceTags: []etypes.ResourceTag{{Key: aws.String(policy.IDTag), Value: aws.String(id)}}})
+	if err != nil {
+		return fmt.Errorf("tagging %s: %w", arn, err)
+	}
+	return nil
 }
 
 func deletePolicy(ctx context.Context, c *iam.Client, arn string) error {
