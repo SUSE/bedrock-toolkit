@@ -941,18 +941,74 @@ func TestGroupFilterAndCells(t *testing.T) {
 		}
 	}
 	_, page, _ := a.get(t, "/groups", signIn(t, "idp-admins"))
+	if strings.Contains(page, `name="month"`) {
+		t.Error("/groups should not have a Month picker")
+	}
 	if !strings.Contains(page, `<td class="num">$20.00</td>`) ||
 		!strings.Contains(page, `<td class="key" title="team-b"><a href="/?group=team-b">team-b</a></td>`) ||
-		!strings.Contains(page, `<th class="num"><a class="sorter" href="/groups?month=2026-05&amp;sort=spend"`) {
-		t.Errorf("/groups spend, group link, or numeric header class missing:\n%s", page)
+		!strings.Contains(page, `<a href="/setups?account=444455556666"`) ||
+		!strings.Contains(page, `444455556666 (all setups)`) ||
+		!strings.Contains(page, `role/*idp-team-b*`) ||
+		!strings.Contains(page, `<th class="num"><a class="sorter" href="/groups?sort=spend"`) {
+		t.Errorf("/groups spend, members, admins, group link, or numeric header class missing:\n%s", page)
 	}
-	_, page, _ = a.get(t, "/groups?month=2026-04", signIn(t, "idp-admins"))
-	if !strings.Contains(page, `href="/?group=team-b&amp;month=2026-04"`) {
-		t.Errorf("/groups?month=2026-04 doesn't carry month on group link:\n%s", page)
+	// A ?month= query on /groups still renders 200 without errors and ignores the month filter.
+	code, page, _ := a.get(t, "/groups?month=2026-04", signIn(t, "idp-admins"))
+	if code != http.StatusOK || !strings.Contains(page, `href="/?group=team-b"`) || strings.Contains(page, `month=2026-04`) {
+		t.Errorf("/groups?month=2026-04: code=%d, unexpected month carry:\n%s", code, page)
+	}
+	// Selecting a group on / shows the Group dropdown selected, group details bar, and carries group to other pages.
+	_, page, _ = a.get(t, "/?group=team-a", signIn(t, "idp-admins"))
+	for _, want := range []string{
+		`<option selected>team-a</option>`,
+		`class="groupbar"`,
+		`111122223333 (all setups)`,
+		`role/*idp-team-a*`,
+		`class="filterbar"`,
+		`href="/setups?group=team-a"`,
+		`href="/products?group=team-a"`,
+		`data-filters="reset" href="/"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("/?group=team-a missing %q", want)
+		}
 	}
 	_, page, _ = a.get(t, "/setups", signIn(t, "idp-admins"))
 	if !strings.Contains(page, `<td class="key" title="a1 · `) {
 		t.Error("/setups: setup ID not a key cell")
+	}
+}
+
+func TestSharedFiltersCarryAndReset(t *testing.T) {
+	a := newApp(t)
+	c := signIn(t, "idp-admins")
+	// On /products with group, product, call_region and a past month:
+	// - /spend gets all of them
+	// - /setups gets month + group (drops product and call_region)
+	// - /users gets month + group + product (drops call_region)
+	// - /groups gets none of them
+	// - Clear filters resets all shared filters
+	code, page, _ := a.get(t, "/products?group=team-a&product=rancher&call_region=us-east-1&month=2026-04", c)
+	if code != http.StatusOK {
+		t.Fatalf("/products: %d", code)
+	}
+	for _, want := range []string{
+		`<option selected>team-a</option>`,
+		`href="/spend?month=2026-04&amp;group=team-a&amp;product=rancher&amp;call_region=us-east-1"`,
+		`href="/setups?month=2026-04&amp;group=team-a"`,
+		`href="/users?month=2026-04&amp;group=team-a&amp;product=rancher"`,
+		`href="/groups"`,
+		`class="filterbar"`,
+		`data-filters="reset" href="/products"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("/products missing %q", want)
+		}
+	}
+	// Incompatible dependent filter (b1 is in viewer's scope, not in team-a) is dropped gracefully with a notice.
+	code, page, _ = a.get(t, "/setups?group=team-a&id=b1", c)
+	if code != http.StatusOK || !strings.Contains(page, "b1 is not in group team-a") || !strings.Contains(page, `>a1<`) {
+		t.Errorf("/setups?group=team-a&id=b1: code=%d, expected graceful fallback to team-a setups", code)
 	}
 }
 
@@ -1002,7 +1058,7 @@ func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
 	a.data.snap.Usage["2026-06"] = map[string]*usage.FleetUsage{fleet.Key("111122223333", "a1"): {Schema: 1, Account: "111122223333", ID: "a1", Month: "2026-06",
 		Days: []usage.FleetDay{{Date: "2026-06-01"}}}}
 	c := signIn(t, "idp-admins")
-	for _, path := range []string{"/", "/products", "/regions", "/models", "/spend", "/spend?by=month", "/groups"} {
+	for _, path := range []string{"/", "/products", "/regions", "/models", "/spend", "/spend?by=month"} {
 		code, body, _ := a.get(t, path, c)
 		if code != 200 || !strings.Contains(body, `<p class="monthhint" role="status">`) ||
 			!strings.Contains(body, "Showing May 2026 · June 2026&#39;s first numbers arrive on the 2nd") || strings.Contains(body, `class="notice info"`) ||
@@ -1012,6 +1068,11 @@ func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
 		if !strings.Contains(body, "May 2026") || (path == "/" && !strings.Contains(body, `<div class="sub">May 2026`)) {
 			t.Errorf("%s: not May's usage", path)
 		}
+	}
+	// /groups has no Month picker, and still settles to May 2026 until June is billed.
+	if code, body, _ := a.get(t, "/groups", c); code != 200 || strings.Contains(body, `name="month"`) ||
+		!strings.Contains(body, "May 2026 (June 2026 not billed yet)") {
+		t.Errorf("/groups on the 1st: %d, doesn't settle to May:\n%s", code, body)
 	}
 	// A chosen month is kept, and its empty state says why.
 	_, body, _ := a.get(t, "/products?month=2026-06", c)

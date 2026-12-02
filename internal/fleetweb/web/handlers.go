@@ -64,7 +64,15 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	pg := s.page(p, v, query{By: "setup", Month: q.Month, Group: q.Group, Product: q.Product}, now)
 	pg.Title, pg.Nav, pg.Dash = "Usage overview", "dashboard", &d
 	pg.MonthOptions = dataMonths(v, now.Format("2006-01"))
-	pg.Pickers.Account, pg.Pickers.ID, _, _ = pickers(v, query{By: "dashboard", Accounts: q.Accounts, IDs: q.IDs}, s.names())
+	pg.Pickers.Account, pg.Pickers.ID, _, _ = pickers(v, query{By: "dashboard", Group: q.Group, Accounts: q.Accounts, IDs: q.IDs}, s.names())
+	if q.Group != "" {
+		for _, g := range v.Groups {
+			if g.Name == q.Group {
+				d.GroupInfo = buildGroupInfo(g, s.names(), v.Access.Global)
+				break
+			}
+		}
+	}
 	code := http.StatusOK
 	if err != nil {
 		pg.Error, code = err.Error(), http.StatusBadRequest

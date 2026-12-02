@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {{with .Carry}}<meta name="fleet-month" content="{{.}}">
+{{end}}{{with .CarryMeta}}<meta name="fleet-filters" content="{{.}}">
 {{end}}<title>{{.Title}} · Bedrock fleet</title>
 <link rel="icon" type="image/svg+xml" href="{{asset "suse-chameleon-light.svg"}}">
 <link rel="stylesheet" href="{{asset "app.css"}}">
@@ -84,6 +85,9 @@
 
 {{/* backcur: Back to current month, joined to the Month picker's select; it keeps no month. */}}
 {{define "backcur"}}{{with .BackToCurrent}}<a class="btn ghost backcur" data-month="reset" href="{{.}}" aria-label="Back to current month" title="Back to current month">{{template "icon" "reset"}}<span>Current</span></a>{{end}}{{end}}
+
+{{/* filterbar: active shared filters with per-chip dismiss and a one-click Clear filters reset. */}}
+{{define "filterbar"}}{{with .FilterChips}}<div class="filterbar" role="region" aria-label="Active filters"><span class="filterbar-lbl">Filtered:</span>{{range .}}<span class="fchip"><span class="fchip-k">{{.Label}}:</span> <span class="fchip-v">{{.Value}}</span><a class="fchip-x" data-filters="reset" href="{{.ClearHref}}" aria-label="Remove {{.Label}} filter" title="Remove {{.Label}} filter">×</a></span>{{end}}{{with $.ClearFilters}}<a class="filterbar-clear" data-filters="reset" href="{{.}}">Clear filters</a>{{end}}</div>{{end}}{{end}}
 
 {{/* notices: the one notice component, under a page's filters and above its tables. */}}
 {{define "notices"}}{{range .Hints}}<p class="monthhint" role="status">{{template "icon" "info"}}<span>{{.Text}}{{if .Href}} <a href="{{.Href}}">{{.Link}}</a>{{end}}</span></p>{{end}}{{with .Notices}}<div class="notices">{{range .}}<div class="notice {{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{template "icon" .Kind}}<div>{{.Text}}{{if .Href}} <a href="{{.Href}}">{{.Link}}</a>{{end}}{{if .Details}}<details><summary>{{or .More "Show them"}} ({{len .Details}})</summary><ul class="notice-list">{{range .Details}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</div></div>{{end}}</div>{{end}}{{end}}

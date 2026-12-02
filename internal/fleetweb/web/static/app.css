@@ -329,4 +329,20 @@ pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:norm
 .kv .arn{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
 .kv .arn code,code.wrap{overflow-wrap:anywhere;word-break:break-all;white-space:normal}
 .btn.sm{height:26px;padding:0 10px;font-size:12px}
-@media (max-width:520px){.kv{grid-template-columns:1fr;gap:2px}.kv dd{margin-bottom:10px}}
+/* Active filter bar and group summary bar */
+.filterbar,.groupbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:-4px 0 14px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);font-size:12.5px}
+.filterbar-lbl,.groupbar-lbl{color:var(--muted);font-weight:500}
+.fchip{display:inline-flex;align-items:center;gap:4px;padding:2px 6px 2px 9px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font-size:12px;line-height:1.5}
+.fchip-k{color:var(--muted)}
+.fchip-v{font-weight:600}
+.fchip-x{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;color:var(--muted);text-decoration:none;font-size:14px;line-height:1}
+.fchip-x:hover{background:var(--track);color:var(--text);text-decoration:none}
+.filterbar-clear{margin-left:auto;color:var(--accent);font-weight:600;white-space:nowrap}
+.groupbar-name{color:var(--text)}
+.groupbar-sep{color:var(--faint)}
+.groupbar-item{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
+.admin-tag{display:inline-block;padding:1px 7px;border-radius:6px;background:var(--track);color:var(--text);font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.links-cell{white-space:normal;line-height:1.6}
+.links-cell a{white-space:nowrap}
+.links-cell .sep{color:var(--muted)}
+@media (max-width:520px){.kv{grid-template-columns:1fr;gap:2px}.kv dd{margin-bottom:10px}.filterbar-clear{margin-left:0}}

@@ -625,7 +625,7 @@ is a 404, the same as one that doesn't exist.
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
 | `/spend` | Spend: a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
-| `/groups` | Each group's setups, users and spend (global and group admins) | `fleet report --by group` |
+| `/groups` | Each group's configured members (linked to their setup or account), admins (readers), setups, users and current-month spend (global and group admins; always shows the current month, or the previous month on the 1st before billing, with no Month picker) | `fleet report --by group` |
 | `/me` | My usage: a Bedrock user's own spend, limit, forecast, status and models (Bedrock users only) | `bedrock usage` |
 | `/access` | Who may see what: the global admin roles, each group's members and IAM readers, the account admins' accounts with the roles of the whole account and of single setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
 | `/audit` | Sign-ins, sign-outs and denials, newest first, 100 a page (`page=`), filtered by event, role (global, group, account, Bedrock user, none), person (`person=`, the session name, usually an email) and dates (`from=`, `to=`, both included) (global admins) | |
@@ -721,16 +721,23 @@ when you leave it or press Enter); without JavaScript, a **Show** button applies
 parameters are unchanged, so links and bookmarks with several accounts (`account=a,b`) still work.
 Filters left at **All** stay out of the URL (`/audit?event=denied`, not `?event=denied&role=`).
 
-The month you pick follows you: it stays in the URL (`?month=2026-10`), and every link to another
-page carries it, from the sidebar, the cards, the tables, the search and **Needs attention**, so
-Products, Spend and a setup's page open on the same month. Pages without a month (Setups,
-Users, Groups, Access, Sign-ins) pass it on to the next one. Only the month carries; compare
-months, Day or Month and the other filters stay with their page. When you're on another month, a
-**↺ Current** button joined to the Month list (named "Back to current month" for screen readers)
-drops it. Nothing is stored: a new visit, or a link without `month`, shows the
-current month (or the month before on the 1st, as above). A month the app can't show (not
-`YYYY-MM`, in the future, or older than it keeps) is dropped with a note, not refused, and a valid
-month with no data in your scope falls back to the newest available month with a note.
+Shared filters (`month`, `compare`, `group`, `account`, `id`, `product` and `call_region`) follow
+you across pages: they stay in the URL, and every link to another page — from the sidebar, the
+cards, the tables, the search and **Needs attention** — carries the ones that target page supports
+(for example, **Setups** keeps `group`, `account`, `id` and `month` while dropping `product` and
+`call_region`; **Groups** always lists every group in your scope without filters). Page-local
+controls (sort order, Chart/Table view, Spend Day/Month tab, and table paging) stay on their own
+page. If a carried setup or account is outside the chosen group, the page drops it with a note
+rather than failing. Whenever shared filters are active, a **Filtered:** bar under the title lists
+each active filter with a `×` button to remove it and a one-click **Clear filters** link that
+resets every shared filter (including `month` and `compare`) back to the defaults. When you're on
+another month, a **↺ Current** button joined to the Month list (named "Back to current month" for
+screen readers) drops only the month while keeping the other filters. Nothing is stored in cookies
+or the session: a fresh visit starts with the defaults, and links stay shareable. A month the app
+can't show (not `YYYY-MM`, in the future, or older than it keeps) is dropped with a note, not
+refused, and a valid month with no data in your scope falls back to the newest available month with
+a note. On **Usage overview**, filtering by a group also shows a **Group** summary strip listing
+that group's linked members and admins.
 The pages have no download button; `fleet report --format csv` is the main export. For scripts,
 adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
 same filters and order, for the signed-in user.

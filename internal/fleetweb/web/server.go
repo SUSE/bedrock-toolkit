@@ -320,9 +320,13 @@ type page struct {
 	// Origin is the app's URL, for the web login commands.
 	Origin string
 	// Carry is the month the page's links carry (month.go); BackToCurrent links to the page
-	// without it, when it isn't the current month.
+	// without it, when it isn't the current month. CarryMeta encodes all carried shared filters
+	// for client-side dynamic links. FilterChips and ClearFilters power the active-filter bar.
 	Carry         string
+	CarryMeta     string
 	BackToCurrent string
+	FilterChips   []filterChip
+	ClearFilters  string
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -362,6 +366,9 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		res, err = build(v, q, now)
 		if res.Month != "" {
 			q.Month = res.Month
+		}
+		if res.DroppedScope {
+			q.Accounts, q.IDs = nil, nil
 		}
 	}
 	pg := s.page(p, v, q, now)
@@ -520,11 +527,21 @@ func (pg page) notices() []notice {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name string, pg page) {
 	now := s.Now()
-	pg.Carry = carriedMonth(r.URL, now)
-	if len(pg.MonthOptions) > 0 && pg.Carry != "" && !slices.Contains(pg.MonthOptions, pg.Carry) {
+	if pg.View == "group" {
 		pg.Carry = ""
+	} else {
+		pg.Carry = carriedMonth(r.URL, now)
+		if len(pg.MonthOptions) > 0 && pg.Carry != "" && !slices.Contains(pg.MonthOptions, pg.Carry) {
+			pg.Carry = ""
+		}
 	}
 	pg.BackToCurrent = backToCurrent(r.URL, pg.Carry, now)
+	carried := carriedFilters(r.URL, &pg, now)
+	pg.CarryMeta = carried.Encode()
+	hasMonthPicker := pg.Dash != nil || pg.Setup != nil || pg.MyUsage != nil || slices.Contains(monthViews, pg.View)
+	if pg.Dash != nil || (pg.View != "" && pg.View != "group") {
+		pg.FilterChips, pg.ClearFilters = buildFilterChips(r.URL, carried, hasMonthPicker, s.names(), now)
+	}
 	// Render whole before writing, so that a failed page is a clean error, not half a page.
 	var buf bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&buf, name, pg); err != nil {
@@ -535,7 +552,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name s
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_, _ = w.Write(carryMonth(buf.Bytes(), pg.Carry))
+	_, _ = w.Write(carryFilters(buf.Bytes(), carried))
 }
 
 // writeCSV writes the main table. A cell that a spreadsheet would read as a formula is quoted.

@@ -390,9 +390,10 @@ type dashboard struct {
 	NearByMore int         `json:"near_limit_by_more,omitempty"`
 
 	// Options of the filters.
-	ProductOptions []string `json:"-"`
-	RegionOptions  []string `json:"-"`
-	GroupOptions   []string `json:"-"`
+	ProductOptions []string   `json:"-"`
+	RegionOptions  []string   `json:"-"`
+	GroupOptions   []string   `json:"-"`
+	GroupInfo      *groupInfo `json:"-"`
 }
 
 // cardLinks are the pages and filters behind the dashboard's cards.

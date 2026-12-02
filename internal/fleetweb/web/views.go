@@ -195,7 +195,9 @@ func (q query) values() url.Values {
 	set("group", q.Group, "")
 	set("product", q.Product, "")
 	set("call_region", q.CallRegion, "")
-	set("month", q.Month, "")
+	if q.By != "group" {
+		set("month", q.Month, "")
+	}
 	if q.Months != 6 {
 		v.Set("months", strconv.Itoa(q.Months))
 	}
@@ -206,6 +208,14 @@ func (q query) values() url.Values {
 	}
 	set("reporting", q.Reporting, "")
 	return v
+}
+
+// cellLink is one item in a multi-item cell (such as a group's members or admins).
+type cellLink struct {
+	Text  string
+	Href  string
+	Title string
+	Muted bool
 }
 
 // cell is one table cell; Bar draws a meter after the text.
@@ -220,11 +230,85 @@ type cell struct {
 	// Href links the text; Sub is a second, muted line.
 	Href string
 	Sub  string
+	// Links renders a compact list of items (linked or plain with tooltips) in the cell.
+	Links []cellLink
 	// SortNum is the value the cell sorts by when its text doesn't say it (a time).
 	SortNum *float64
 	// Key is an identifier (setup, account, email, region, model): kept on one line, cut with an
 	// ellipsis when long, with the full text as its tooltip.
 	Key bool
+}
+
+// groupMember is one configured member of a fleet group, ready for display.
+type groupMember struct {
+	Label    string
+	Href     string
+	Title    string
+	WholeAcc bool
+}
+
+// groupAdmin is one reader (group admin) of a fleet group, ready for display.
+type groupAdmin struct {
+	Label string
+	ARN   string
+}
+
+// groupInfo describes a fleet group's members and admins for the Groups table and group overview.
+type groupInfo struct {
+	Name    string
+	Members []groupMember
+	Admins  []groupAdmin
+}
+
+// shortARN returns the concise principal label of an IAM ARN (e.g. "dko" for user/dko,
+// "role/bedrock-reader" for role/bedrock-reader), leaving non-ARN strings as-is.
+func shortARN(arn string) string {
+	if !strings.HasPrefix(arn, "arn:") {
+		return arn
+	}
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) < 6 {
+		return arn
+	}
+	res := parts[5]
+	if name, ok := strings.CutPrefix(res, "user/"); ok {
+		return name
+	}
+	if res == "root" {
+		return parts[4] + ":root"
+	}
+	return res
+}
+
+// buildGroupInfo turns a fleet.Group into display-ready member links and admin labels.
+// When showARN is false (non-global admin), full IAM ARNs are omitted so central/other account IDs
+// are not exposed outside the admin's scope.
+func buildGroupInfo(g fleet.Group, names map[string]string, showARN bool) *groupInfo {
+	info := &groupInfo{Name: g.Name}
+	for _, m := range g.Members {
+		if acc, id, ok := strings.Cut(m, "/"); ok {
+			info.Members = append(info.Members, groupMember{
+				Label: m,
+				Href:  "/setups/" + url.PathEscape(acc) + "/" + url.PathEscape(id),
+				Title: accountLabel(names, m),
+			})
+		} else {
+			info.Members = append(info.Members, groupMember{
+				Label:    m + " (all setups)",
+				Href:     "/setups?account=" + url.QueryEscape(m),
+				Title:    accountLabel(names, m) + " — all setups in this account",
+				WholeAcc: true,
+			})
+		}
+	}
+	for _, r := range g.Readers {
+		arn := ""
+		if showARN {
+			arn = r
+		}
+		info.Admins = append(info.Admins, groupAdmin{Label: shortARN(r), ARN: arn})
+	}
+	return info
 }
 
 type table struct {
@@ -256,6 +340,8 @@ type result struct {
 	CSVRows   [][]string
 	// Month is the month shown when it isn't the one asked for (settleMonth).
 	Month string `json:"-"`
+	// DroppedScope is true when incompatible account/id filters were dropped for the chosen group.
+	DroppedScope bool `json:"-"`
 }
 
 // notice is a message above a page's tables, in the one notice component every page uses.
@@ -347,11 +433,25 @@ func ago(now, t time.Time) string {
 }
 
 // monthViews are the views with a Month picker.
-var monthViews = []string{"product", "region", "model", "day", "month", "group"}
+var monthViews = []string{"product", "region", "model", "day", "month"}
 
 // buildView makes the view q asks for, from what the admin may see.
 func buildView(v *data.View, q query, now time.Time) (result, error) {
 	reports, groups, err := scope(v, q)
+	var unpicked *notice
+	var droppedScope bool
+	// If a group filter is active and account/id filters are valid in the viewer's overall scope
+	// but don't match anything inside that group (for example when carrying filters across pages),
+	// drop the incompatible account/id with a clear notice instead of failing the page.
+	if err != nil && q.Group != "" && (len(q.Accounts) > 0 || len(q.IDs) > 0) {
+		if _, _, inOverall := scope(v, query{Accounts: q.Accounts, IDs: q.IDs}); inOverall == nil {
+			n := info(fmt.Sprintf("%s is not in group %s, so all setups in %s are shown.",
+				strings.Join(append(slices.Clone(q.Accounts), q.IDs...), " / "), q.Group, q.Group))
+			unpicked, droppedScope = &n, true
+			q.Accounts, q.IDs = nil, nil
+			reports, groups, err = scope(v, q)
+		}
+	}
 	if err != nil {
 		return result{}, err
 	}
@@ -366,7 +466,11 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 		}
 	}
 	res, err := buildMonthView(v, q, reports, groups, now)
-	if q.monthNote != "" {
+	if unpicked != nil {
+		res.Notices = append([]notice{*unpicked}, res.Notices...)
+		res.DroppedScope = droppedScope
+	}
+	if q.monthNote != "" && q.By != "group" {
 		res.Notices = append([]notice{info(q.monthNote)}, res.Notices...)
 	}
 	if settled != nil {
@@ -422,7 +526,8 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 		}
 		return res, err
 	case "group":
-		return byGroup(groups, reports, usageOf(v.Usage[q.Month], reports), q.Month, cur), nil
+		m, _ := settleMonth(v.Usage, reports, cur, func(string) string { return "/groups" })
+		return byGroup(groups, reports, usageOf(v.Usage[m], reports), m, cur, q.names, v.Access.Global), nil
 	}
 	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
 }
@@ -761,36 +866,64 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 	return res, nil
 }
 
-func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month, cur string) result {
+func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month, cur string, names map[string]string, showARN bool) result {
+	byName := make(map[string]fleet.Group, len(groups))
 	var sums []fleet.GroupSummary
 	for _, g := range groups {
+		byName[g.Name] = g
 		sums = append(sums, fleet.SummarizeGroup(g, reports, us, month))
 	}
 	fleet.SortGroupSummaries(sums)
-	res := result{Title: viewTitles["group"], Subtitle: viewSubtitles["group"], CSVHeader: []string{"GROUP", "MEMBERS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}}
-	t := table{Header: []string{"Group", "Members", "Setups", "Onboarded", "Active", "Spend (USD)"}}
+	sub := fmt.Sprintf("Fleet groups · %s — click a group to open its dashboard.", longMonth(month))
+	if month != "" && month != cur {
+		sub = fmt.Sprintf("Fleet groups · %s (%s not billed yet) — click a group to open its dashboard.", longMonth(month), longMonth(cur))
+	}
+	res := result{Title: viewTitles["group"], Subtitle: sub, CSVHeader: []string{"GROUP", "MEMBERS", "ADMINS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}}
+	t := table{Header: []string{"Group", "Members", "Admins", "Setups", "Onboarded", "Active", "Spend (USD)"}}
 	for _, g := range sums {
 		active, csvActive := "-", ""
 		if g.Active != nil {
 			active, csvActive = fmt.Sprintf("%d/%d", *g.Active, g.Onboarded), fmt.Sprint(*g.Active)
 		}
-		href := "/?group=" + url.QueryEscape(g.Group)
-		if month != "" && month != cur {
-			href += "&month=" + url.QueryEscape(month)
-		}
 		name := key(g.Group)
-		name.Href = href
-		t.Rows = append(t.Rows, []cell{name, num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
-		res.CSVRows = append(res.CSVRows, []string{g.Group, fmt.Sprint(len(g.Members)), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
+		name.Href = "/?group=" + url.QueryEscape(g.Group)
+		gi := buildGroupInfo(byName[g.Group], names, showARN)
+		var memLinks []cellLink
+		for _, m := range gi.Members {
+			memLinks = append(memLinks, cellLink{Text: m.Label, Href: m.Href, Title: m.Title})
+		}
+		var admLinks []cellLink
+		var csvAdmins []string
+		for _, a := range gi.Admins {
+			admLinks = append(admLinks, cellLink{Text: a.Label, Title: a.ARN})
+			if a.ARN != "" {
+				csvAdmins = append(csvAdmins, a.ARN)
+			} else {
+				csvAdmins = append(csvAdmins, a.Label)
+			}
+		}
+		memCell := cell{Text: strings.Join(g.Members, ", "), Links: memLinks}
+		admCell := cell{Text: strings.Join(csvAdmins, ", "), Links: admLinks}
+		if len(admLinks) == 0 {
+			admCell = cell{Text: "—", Class: "flat"}
+		}
+		t.Rows = append(t.Rows, []cell{name, memCell, admCell, num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
+		res.CSVRows = append(res.CSVRows, []string{g.Group, strings.Join(g.Members, ", "), strings.Join(csvAdmins, ", "), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
 	}
 	t.Empty = "No groups yet: bedrock-fleet group add makes one."
 	res.Tables = []table{t}
 	if len(sums) == 0 {
 		return res
 	}
-	inBoth := "Counts the group's installed setups this month; a setup in two groups counts in both."
-	res.Help = map[string]string{"Setups": inBoth, "Onboarded": inBoth, "Spend (USD)": "This month's spend. " + inBoth,
-		"Active": "Users who spent at least $0.01 this month, of those onboarded; - when no setup sends daily usage yet."}
+	inBoth := "Installed setups matched by this group's members; a setup in two groups counts in both."
+	res.Help = map[string]string{
+		"Members":     "Account/setup rules configured on the group; whole-account rules include every setup in that account.",
+		"Admins":      "Group readers who can view this group's setups and usage.",
+		"Setups":      inBoth,
+		"Onboarded":   inBoth,
+		"Spend (USD)": longMonth(month) + " spend. " + inBoth,
+		"Active":      "Users who spent at least $0.01 in " + longMonth(month) + ", of those onboarded; - when no setup sends daily usage yet.",
+	}
 	return res
 }
 

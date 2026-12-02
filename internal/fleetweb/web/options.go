@@ -37,10 +37,19 @@ type picker struct {
 // stay listed for every account and are hidden (not dropped) when another account is chosen,
 // so the page can show them again without asking the server.
 func pickers(v *data.View, q query, names map[string]string) (account, id, product, region picker) {
+	reports := v.Reports
+	if q.Group != "" {
+		for _, g := range v.Groups {
+			if g.Name == q.Group {
+				reports = g.Keep(v.Reports)
+				break
+			}
+		}
+	}
 	ids := map[string]map[string]bool{}
 	accounts := map[string]bool{}
 	products := map[string]bool{}
-	for _, r := range v.Reports {
+	for _, r := range reports {
 		accounts[r.Account] = true
 		if ids[r.ID] == nil {
 			ids[r.ID] = map[string]bool{}
@@ -54,7 +63,7 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 	}
 	regions := map[string]bool{}
 	for _, m := range v.Usage {
-		us := usageOf(m, v.Reports)
+		us := usageOf(m, reports)
 		for _, p := range fleet.UsageProducts(us) {
 			products[p] = true
 		}

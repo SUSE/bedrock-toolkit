@@ -13,6 +13,8 @@
 <noscript><button class="btn ghost" type="submit">Apply</button></noscript>
 </form>
 </div>
+{{template "filterbar" .}}
+{{with $d.GroupInfo}}<div class="groupbar" role="region" aria-label="Group details"><span class="groupbar-name">Group <b>{{.Name}}</b></span><span class="groupbar-sep" aria-hidden="true">·</span><span class="groupbar-item"><span class="groupbar-lbl">Members:</span> {{range $i, $m := .Members}}{{if $i}}, {{end}}<a href="{{$m.Href}}" title="{{$m.Title}}">{{$m.Label}}</a>{{else}}<span class="flat">none</span>{{end}}</span><span class="groupbar-sep" aria-hidden="true">·</span><span class="groupbar-item"><span class="groupbar-lbl">Admins:</span> {{range $i, $a := .Admins}}{{if $i}}, {{end}}<span class="admin-tag" title="{{$a.ARN}}">{{$a.Label}}</span>{{else}}<span class="flat">none</span>{{end}}</span></div>{{end}}
 {{template "notices" .}}
 
 {{$past := ne $d.Query.Month (index $.MonthOptions 0)}}<div class="grid k5">
@@ -60,7 +62,7 @@
 {{range $i, $r := $d.Regions}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">{{if $d.RegionsUnsplit}}No setup splits its spend by region called from. {{unsplitWhy}}{{else}}No calls with a known region yet.{{end}}</p>{{end}}</div>
 <div class="card"><div class="chead"><div><h3>By product</h3><div class="hint">Spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/products?month={{$d.Query.Month}}">View all</a></div>
 {{range $d.Products}}{{template "hb" (dict "Row" . "Class" "" "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No product usage yet.</p>{{end}}</div>
-{{if .ShowGroups}}<div class="card"><div class="chead"><div><h3>By group</h3><div class="hint">Fleet groups{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/groups?month={{$d.Query.Month}}">View all</a></div>
+{{if .ShowGroups}}<div class="card"><div class="chead"><div><h3>By group</h3><div class="hint">Fleet groups{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div><a href="/groups">View all</a></div>
 {{range $d.Groups}}{{template "hb" (dict "Row" . "Class" (or (and (eq .Key "(no group)") "c7") "c2") "Right" (or (and $cmp "change") "share"))}}{{else}}<p class="empty">No groups yet: <code>bedrock-fleet group add</code> makes one.</p>{{end}}</div>{{end}}
 </div>
 

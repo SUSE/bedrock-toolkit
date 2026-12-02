@@ -2,11 +2,11 @@
 {{define "report.html"}}{{template "head" .}}
 <div class="titlebar">
 <div><h1>{{.Result.Title}}</h1>{{with .Result.Subtitle}}<div class="sub">{{.}}</div>{{end}}{{with .SpendTabs}}<nav class="seg" aria-label="Spend per">{{range .}}<a href="{{.Href}}"{{if eq .Text (or (and (eq $.View "day") "Day") "Month")}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>{{end}}</div>
-<form class="filters" method="get" data-autosubmit>
-{{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model") (eq .View "group")}}{{template "monthpick" (dict "Options" .MonthOptions "Month" $.Q.Month "Page" $)}}{{else}}{{template "carry" $}}{{end}}
+{{if ne .View "group"}}<form class="filters" method="get" data-autosubmit>
+{{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}{{template "monthpick" (dict "Options" .MonthOptions "Month" $.Q.Month "Page" $)}}{{else}}{{template "carry" $}}{{end}}
 {{if eq .View "month"}}<label>Months<select name="months">{{range .MonthCounts}}<option value="{{.}}"{{if eq . $.Q.Months}} selected{{end}}>Last {{.}}</option>{{end}}</select></label>{{end}}
-{{if and .Groups (ne .View "group") (or .Global (gt (len .Groups) 1))}}<label>Group<select name="group"><option value="">All{{if not .Global}} of yours{{end}}</option>{{range .Groups}}<option{{if eq . $.Q.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
-{{if ne .View "group"}}{{if or .Global (gt (len .Pickers.Account.Options) 1)}}{{template "picker" .Pickers.Account}}{{end}}{{template "picker" .Pickers.ID}}{{end}}
+{{if and .Groups (or .Global (gt (len .Groups) 1))}}<label>Group<select name="group"><option value="">All{{if not .Global}} of yours{{end}}</option>{{range .Groups}}<option{{if eq . $.Q.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+{{if or .Global (gt (len .Pickers.Account.Options) 1)}}{{template "picker" .Pickers.Account}}{{end}}{{template "picker" .Pickers.ID}}
 {{if or (eq .View "user") (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}{{template "picker" .Pickers.Product}}{{end}}
 {{if and (or (eq .View "product") (eq .View "day") (eq .View "month")) .Pickers.Region.Options}}{{template "picker" .Pickers.Region}}{{end}}
 {{if eq .View "user"}}<label>Status<select name="status">{{range .StatusOptions}}<option value="{{index . 0}}"{{if eq (index . 0) (join $.Q.Status)}} selected{{end}}>{{index . 1}}</option>{{end}}</select></label>{{end}}
@@ -15,8 +15,9 @@
 {{if .Q.Dir}}<input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
 {{if .SpendTabs}}<input type="hidden" name="by" value="{{.View}}">{{end}}
 <noscript><button class="btn ghost" type="submit">Show</button></noscript>
-</form>
+</form>{{end}}
 </div>
+{{template "filterbar" .}}
 {{template "notices" .}}
 {{with .Result.Charts}}<script type="application/json" id="spend-data">{{json .}}</script>
 {{if eq $.View "day"}}<div class="card chart nofallback section" data-chart="spend" data-src="spend-data">
@@ -40,5 +41,5 @@
 {{end}}
 {{template "foot" .}}{{end}}
 
-{{define "cell"}}{{if .BarMax}}<td class="barcell"><svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (pctOf .Bar .BarMax)}}" height="6"/></svg></td>{{else if .Badge}}<td><span class="tag {{.Badge}}">{{.Text}}</span></td>{{else if .Href}}<td{{template "keyattrs" .}}><a href="{{.Href}}">{{.Text}}</a>{{if .Sub}}<span class="sub2">{{.Sub}}</span>{{end}}</td>{{else if .Numeric}}<td class="num{{if .Class}} delta {{.Class}}{{end}}">{{.Text}}</td>{{else}}<td{{template "keyattrs" .}}>{{.Text}}{{if .Sub}}<span class="sub2">{{.Sub}}</span>{{end}}</td>{{end}}{{end}}
+{{define "cell"}}{{if .BarMax}}<td class="barcell"><svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (pctOf .Bar .BarMax)}}" height="6"/></svg></td>{{else if .Badge}}<td><span class="tag {{.Badge}}">{{.Text}}</span></td>{{else if .Links}}<td class="links-cell">{{range $i, $l := .Links}}{{if $i}}<span class="sep">, </span>{{end}}{{if $l.Href}}<a href="{{$l.Href}}"{{if $l.Title}} title="{{$l.Title}}"{{end}}>{{$l.Text}}</a>{{else}}<span class="admin-tag"{{if $l.Title}} title="{{$l.Title}}"{{end}}>{{$l.Text}}</span>{{end}}{{end}}</td>{{else if .Href}}<td{{template "keyattrs" .}}><a href="{{.Href}}">{{.Text}}</a>{{if .Sub}}<span class="sub2">{{.Sub}}</span>{{end}}</td>{{else if .Numeric}}<td class="num{{if .Class}} delta {{.Class}}{{end}}">{{.Text}}</td>{{else}}<td{{template "keyattrs" .}}>{{if .Class}}<span class="{{.Class}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{if .Sub}}<span class="sub2">{{.Sub}}</span>{{end}}</td>{{end}}{{end}}
 {{define "keyattrs"}}{{if .Key}} class="key" title="{{.Text}}{{with .Sub}} · {{.}}{{end}}"{{end}}{{end}}

@@ -5,12 +5,29 @@
   var root = document.documentElement;
 
   function css(name) { return getComputedStyle(root).getPropertyValue(name).trim(); }
-  // withMonth is a link to one of the app's pages with the month the page carries (month.go), unless it sets one.
-  function withMonth(href) {
-    var meta = document.querySelector('meta[name="fleet-month"]');
-    if (!meta || !href || href.charAt(0) !== "/" || href.charAt(1) === "/") return href;
+  // withFilters adds the page's carried shared filters (month.go) supported by the target path,
+  // without overwriting any parameter href already sets.
+  function pageFilterKeys(path) {
+    if (!path || path === "/") return ["month", "compare", "group", "account", "id", "product", "call_region"];
+    if (path === "/setups") return ["month", "group", "account", "id"];
+    if (path === "/users") return ["month", "group", "account", "id", "product"];
+    if (path === "/products" || path === "/spend" || path === "/days" || path === "/months") return ["month", "group", "account", "id", "product", "call_region"];
+    if (path === "/regions" || path === "/models") return ["month", "group", "account", "id", "product"];
+    if (path.indexOf("/setups/") === 0) return ["month", "compare"];
+    if (path === "/groups") return [];
+    return ["month"];
+  }
+  function withFilters(href) {
+    if (!href || href.charAt(0) !== "/" || href.charAt(1) === "/") return href;
+    var fmeta = document.querySelector('meta[name="fleet-filters"]');
+    var mmeta = document.querySelector('meta[name="fleet-month"]');
+    var carried = fmeta ? new URLSearchParams(fmeta.content) : (mmeta ? new URLSearchParams({ month: mmeta.content }) : null);
+    if (!carried) return href;
     var u = new URL(href, location.origin);
-    if (!u.searchParams.has("month")) u.searchParams.set("month", meta.content);
+    pageFilterKeys(u.pathname).forEach(function (k) {
+      var v = carried.get(k);
+      if (v && !u.searchParams.has(k)) u.searchParams.set(k, v);
+    });
     return u.pathname + u.search + u.hash;
   }
   function palette() { return ["--c0", "--c2", "--c7", "--c3", "--c4", "--c5", "--c6", "--c1"].map(css); }
@@ -458,7 +475,7 @@
           "Nothing in your scope matches.";
     }
     function go(i) {
-      var to = withMonth(hits[i].href);
+      var to = withFilters(hits[i].href);
       dlg.close();
       location.href = to;
     }
@@ -641,6 +658,15 @@
     theme();
     copyButtons();
     rail();
+    // Changing Group clears Account and Setup so a setup from the previous group isn't submitted.
+    document.querySelectorAll("form.filters select[name=group]").forEach(function (grp) {
+      grp.addEventListener("change", function () {
+        ["account", "id"].forEach(function (name) {
+          var ctl = grp.form.querySelector("[name=" + name + "]");
+          if (ctl) ctl.value = "";
+        });
+      });
+    });
     // The ID list follows the account: IDs of other accounts are hidden, and a chosen ID that
     // the new account lacks goes back to All, before the filters submit (registered first).
     // Without JavaScript, Show does it on the server.

@@ -143,6 +143,64 @@ The Picked Month Follows To Every Page
     ${path}=    Current Path
     Should Not Contain    ${path}    month=    the current month carries nothing
 
+Groups Page Shows Members And Admins Without A Month Picker
+    [Documentation]    /groups has no Month picker, shows each group's linked members and admins,
+    ...    and clicking a group opens its dashboard with the Group filter selected and group details shown.
+    Sign In As    global
+    Go To    /groups
+    ${months}=    Count Elements    select[name="month"]
+    Should Be Equal As Integers    ${months}    0    /groups has no Month picker
+    ${status}=    Go To    /groups?month=2026-01
+    Should Be Equal As Integers    ${status}    200    ?month= on /groups still renders cleanly
+    ${mem_links}=    Count Elements    table#t0 tbody td.links-cell a
+    Should Be True    ${mem_links} >= 1    each group's members are linked
+    ${group}=    Get Text    table#t0 tbody tr td:first-child a >> nth=0
+    Click And Wait For Navigation    table#t0 tbody tr td:first-child a >> nth=0
+    ${path}=    Current Path
+    Should Contain    ${path}    group=${group}
+    ${picked}=    Run JavaScript    document.querySelector('select[name="group"]').value
+    Should Be Equal    ${picked}    ${group}    Group filter is selected on the group's dashboard
+    ${bar}=    Get Text    .groupbar
+    Should Contain    ${bar}    ${group}
+    Should Contain    ${bar}    Members:
+    Should Contain    ${bar}    Admins:
+    No Browser Errors
+
+Shared Filters Persist Across Pages Until Cleared
+    [Documentation]    Shared filters (group, product, month) stay selected as you move through
+    ...    the sidebar to pages that support them, drop unsupported filters cleanly, show the active
+    ...    filter bar, and reset everything with Clear filters.
+    Sign In As    global
+    @{groups}=    Option Values    select[name="group"]
+    ${grp}=    Set Variable    ${groups}[1]
+    Select And Wait For Navigation    select[name="group"]    ${grp}
+    @{products}=    Option Values    select[name="product"]
+    ${prod}=    Set Variable    ${products}[1]
+    Select And Wait For Navigation    select[name="product"]    ${prod}
+    ${chips}=    Get Text    .filterbar
+    Should Contain    ${chips}    Group:
+    Should Contain    ${chips}    ${grp}
+    Should Contain    ${chips}    Product:
+    Should Contain    ${chips}    ${prod}
+    Click And Wait For Navigation    nav a[title="Products"]
+    ${path}=    Current Path
+    Should Contain    ${path}    group=${grp}
+    Should Contain    ${path}    product=${prod}
+    ${gval}=    Run JavaScript    document.querySelector('select[name="group"]').value
+    ${pval}=    Run JavaScript    document.querySelector('select[name="product"]').value
+    Should Be Equal    ${gval}    ${grp}
+    Should Be Equal    ${pval}    ${prod}
+    Click And Wait For Navigation    nav a[title="Setups"]
+    ${path}=    Current Path
+    Should Contain    ${path}    group=${grp}
+    Should Not Contain    ${path}    product=    Setups drops unsupported product filter
+    Click And Wait For Navigation    a.filterbar-clear
+    ${path}=    Current Path
+    Should Not Contain    ${path}    group=
+    ${bar_count}=    Count Elements    .filterbar
+    Should Be Equal As Integers    ${bar_count}    0
+    No Browser Errors
+
 Filters Stay In The URL
     Sign In As    global
     Select And Wait For Navigation    select[name="call_region"]    us-east-1
