@@ -39,8 +39,9 @@ type Me struct {
 	// first: months before the user's first are left out down to MeMinMonths. Nil without tracked
 	// spend.
 	Months []MonthUSD
-	// Options are the months the user can pick, newest first: their first tracked month (within
-	// Months) to the current one, and Month.
+	// Options are the months the user can pick, newest first: every month in the app's retention
+	// window (Months) that has the user's tracked usage (or their setup's latest report month),
+	// plus the current month.
 	Options []string
 	// PrevMonth is the month before Month; PrevDays the user's days in it, nil without them, and
 	// PrevUSD their spend in it, nil without a row.
@@ -72,6 +73,7 @@ func (s *Snapshot) Me(a Access, month string, now time.Time) *Me {
 	cur := now.UTC().Format("2006-01")
 	m := &Me{Self: self, Month: cmp.Or(month, cur), Status: "not set up"}
 	key := fleet.Key(self.Account, self.ID)
+	var reportMonth string
 	for _, r := range s.Reports {
 		if r.Account != self.Account || r.ID != self.ID {
 			continue
@@ -81,7 +83,7 @@ func (s *Snapshot) Me(a Access, month string, now time.Time) *Me {
 			if p.Role != self.Role {
 				continue
 			}
-			m.Found, m.SpendUSD, m.LimitUSD = true, p.SpendUSD, p.LimitUSD
+			m.Found, m.SpendUSD, m.LimitUSD, reportMonth = true, p.SpendUSD, p.LimitUSD, r.Month
 			switch {
 			case !p.SetUp:
 				m.Status = "not set up"
@@ -110,19 +112,14 @@ func (s *Snapshot) Me(a Access, month string, now time.Time) *Me {
 		m.PrevUSD, m.PrevDays = &v, personDays(m.PrevMonth, p, u, now)
 		m.Pending = !m.Tracked && m.Month == cur
 	}
-	m.Months, m.Options = s.meMonths(key, self.Role, cur)
-	if !slices.Contains(m.Options, m.Month) {
-		m.Options = append(m.Options, m.Month)
-		slices.Sort(m.Options)
-		slices.Reverse(m.Options)
-	}
+	m.Months, m.Options = s.meMonths(key, self.Role, cur, reportMonth)
 	return m
 }
 
 // meMonths are the role's tracked spend in the last MeMonths months up to cur, from its first month
-// but at least MeMinMonths, oldest first (nil without any), and the months from its first to cur,
-// newest first (only cur without any).
-func (s *Snapshot) meMonths(key, role, cur string) ([]MonthUSD, []string) {
+// but at least MeMinMonths, oldest first (nil without any), and the months within the retention
+// window (Months) that have the user's tracked usage (or reportMonth) plus cur, newest first.
+func (s *Snapshot) meMonths(key, role, cur, reportMonth string) ([]MonthUSD, []string) {
 	t, _ := time.Parse("2006-01", cur)
 	var months []MonthUSD
 	first := -1
@@ -137,14 +134,27 @@ func (s *Snapshot) meMonths(key, role, cur string) ([]MonthUSD, []string) {
 		}
 		months = append(months, x)
 	}
-	if first < 0 {
-		return nil, []string{cur}
+	var trend []MonthUSD
+	if first >= 0 {
+		trend = months[min(first, MeMonths-MeMinMonths):]
+	}
+	kept := fleet.LastMonths(cur, Months)
+	have := map[string]bool{cur: true}
+	if reportMonth != "" {
+		have[reportMonth] = true
+	}
+	for _, mo := range kept {
+		if p, _ := s.person(mo, key, role); p != nil {
+			have[mo] = true
+		}
 	}
 	var opts []string
-	for i := len(months) - 1; i >= first; i-- {
-		opts = append(opts, months[i].Month)
+	for _, mo := range slices.Backward(kept) {
+		if have[mo] {
+			opts = append(opts, mo)
+		}
 	}
-	return months[min(first, MeMonths-MeMinMonths):], opts
+	return trend, opts
 }
 
 // person is the role's row in the setup's usage of month.

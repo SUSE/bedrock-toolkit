@@ -56,6 +56,17 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m := snap.Me(access, month, now)
+	if month != "" {
+		cm := m
+		if month != cur {
+			cm = snap.Me(access, cur, now)
+		}
+		curHasData := cm.Tracked || (cm.Found && cm.Live)
+		if fb, note := fallbackMonth(month, m.Options, cur, curHasData); note != "" {
+			notes = append(notes, info(note))
+			m = snap.Me(access, fb, now)
+		}
+	}
 	if month == "" && m.Pending {
 		// The current month isn't billed yet: show the month before, as the admin pages do.
 		notes = append(notes, *settledHint(m.PrevMonth, cur, withParam(r.URL, "month", cur)))
@@ -63,6 +74,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	pg := s.page(p, snap.For(access), query{By: "setup"}, now)
 	pg.Title, pg.Nav = "My usage", "me"
+	pg.MonthOptions = m.Options
 	pg.Crumbs = nil
 	if !access.Admin() {
 		// The no-admin sidebar has nothing about the fleet.

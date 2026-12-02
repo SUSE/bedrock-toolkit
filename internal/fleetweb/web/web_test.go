@@ -1439,6 +1439,8 @@ func TestChartsMatchAcrossDashboards(t *testing.T) {
 	snap.Reports[1].People[0].LimitUSD = 50
 	snap.Usage["2026-05"][fleet.Key(testAccount, "b1")].People = []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 12.5,
 		Days: []usage.DayUSD{{Date: "2026-05-01", USD: 5}, {Date: "2026-05-02", USD: 7.5}}}}
+	snap.Usage["2026-04"][fleet.Key(testAccount, "b1")] = &usage.FleetUsage{Account: testAccount, ID: "b1", Month: "2026-04",
+		People: []usage.FleetPerson{{Role: "bedrock-user-b1-bsmith", TrackedUSD: 8}}}
 	a.data.snap = snap
 	_, admin, _ := a.get(t, "/", signIn(t, "idp-admins"))
 	_, me, _ := a.get(t, "/me", signIn(t, "bedrock-user-b1-bsmith"))

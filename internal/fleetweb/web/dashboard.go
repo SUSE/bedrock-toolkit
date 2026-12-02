@@ -57,19 +57,6 @@ func notInstead(notes []string, m string) []string {
 	return out
 }
 
-// monthOptions is the 13 months up to cur and any older month chosen, newest first.
-func monthOptions(cur string, chosen ...string) []string {
-	m := fleet.LastMonths(cur, 13)
-	for _, c := range chosen {
-		if c != "" && !slices.Contains(m, c) {
-			m = append(m, c)
-		}
-	}
-	slices.Sort(m)
-	slices.Reverse(m)
-	return m
-}
-
 var regionRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
 // checkMonth checks a month of the filters: not in the future, nor older than the app keeps.
@@ -373,7 +360,6 @@ type dashboard struct {
 	NearByMore int         `json:"near_limit_by_more,omitempty"`
 
 	// Options of the filters.
-	MonthOptions   []string `json:"-"`
 	ProductOptions []string `json:"-"`
 	RegionOptions  []string `json:"-"`
 	GroupOptions   []string `json:"-"`
@@ -500,17 +486,31 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	if err != nil {
 		return dashboard{}, err
 	}
+	cm := now.UTC().Format("2006-01")
+	avail := dataMonths(v, cm)
 	var settled *notice
 	if q.MonthAuto {
 		href := func(m string) string { return "?month=" + m }
 		if q.url != nil {
 			href = func(m string) string { return withParam(q.url, "month", m) }
 		}
-		if m, n := settleMonth(v.Usage, reports, now.UTC().Format("2006-01"), href); n != nil {
+		if m, n := settleMonth(v.Usage, reports, cm, href); n != nil {
 			q.Month, settled = m, n
 			if q.CompareAuto {
 				q.Compare = []string{prevMonth(m)}
 			}
+		}
+	} else if m, note := fallbackMonth(q.Month, avail, cm, hasMonthData(v, cm)); note != "" {
+		n := info(note)
+		q.Month, settled = m, &n
+		if q.CompareAuto {
+			if p := prevMonth(m); checkMonth("compare", p, cm) == nil {
+				q.Compare = []string{p}
+			} else {
+				q.Compare = nil
+			}
+		} else {
+			q.Compare = slices.DeleteFunc(slices.Clone(q.Compare), func(c string) bool { return c == m })
 		}
 	}
 	// A month no setup here sent usage for isn't a $0 month: there's nothing to compare with.
@@ -567,9 +567,6 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		q.CallRegion, d.Query.CallRegion = "", ""
 	}
 	pick := q.pick()
-	cm := now.UTC().Format("2006-01")
-	d.MonthOptions = monthOptions(cm, append([]string{q.Month}, q.Compare...)...)
-
 	d.Summary = fleet.SummarizeFleet(reports, cur, prev, q.Month, compare, pick, now)
 	d.Links = linksOf(q, cm)
 	d.NearBy, d.NearByMore = nearBreakdown(reports, groups, q.Product)

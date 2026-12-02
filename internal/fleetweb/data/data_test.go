@@ -263,7 +263,7 @@ func TestMe(t *testing.T) {
 	if m.PrevMonth != "2026-04" || m.PrevDays != nil || m.PrevUSD != nil || m.Pending {
 		t.Errorf("no April usage: %s %v %v", m.PrevMonth, m.PrevDays, m.PrevUSD)
 	}
-	if !slices.Equal(m.Options, []string{"2026-05", "2026-04", "2026-03"}) {
+	if !slices.Equal(m.Options, []string{"2026-05", "2026-03"}) {
 		t.Errorf("options = %v", m.Options)
 	}
 	// A past month: its spend, days and models, no forecast; status and limit are today's.
@@ -274,12 +274,12 @@ func TestMe(t *testing.T) {
 	if !slices.Equal(past.Months, m.Months) || !slices.Equal(past.Options, m.Options) {
 		t.Errorf("past months = %v, options = %v", past.Months, past.Options)
 	}
-	// A month without the user's usage is still offered when picked.
-	if none := s.Me(a, "2026-01", now); none.Tracked || !slices.Contains(none.Options, "2026-01") || none.Options[len(none.Options)-1] != "2026-01" {
+	// A month without the user's usage is not added to Options (the web handler falls back with a notice).
+	if none := s.Me(a, "2026-01", now); none.Tracked || slices.Contains(none.Options, "2026-01") {
 		t.Errorf("none = %+v", none)
 	}
-	// A longer history shows up to 12 months, from the user's first; last month's days are kept
-	// for the month-over-month chart.
+	// A longer history shows up to 12 months in the trend chart, from the user's first; Options
+	// lists only months with the user's data (plus current month).
 	long := Build([]store.Object{
 		o("111122223333/b/usage/2025-07.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2025-07","people":[{"role":"bedrock-user-b-alice","tracked_usd":1}]}`),
 		o("111122223333/b/usage/2026-04.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-04","as_of":"2026-05-01T00:00:00Z","people":[{"role":"bedrock-user-b-alice","tracked_usd":6,"days":[{"date":"2026-04-02","usd":6}]}]}`),
@@ -291,7 +291,7 @@ func TestMe(t *testing.T) {
 	if len(long.PrevDays) != 30 || long.PrevDays[1].TrackedUSD != 6 || long.PrevUSD == nil || *long.PrevUSD != 6 {
 		t.Errorf("prev days = %v", long.PrevDays)
 	}
-	if len(long.Options) != 11 || long.Options[0] != "2026-05" || long.Options[10] != "2025-07" {
+	if !slices.Equal(long.Options, []string{"2026-05", "2026-04", "2025-07"}) {
 		t.Errorf("long options = %v", long.Options)
 	}
 	// Admins and people without a personal role have no My usage; a personal role not in the report

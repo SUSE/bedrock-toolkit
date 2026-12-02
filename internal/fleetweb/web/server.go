@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -365,7 +366,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	pg := s.page(p, v, q, now)
 	pg.Pickers.Account, pg.Pickers.ID, pg.Pickers.Product, pg.Pickers.Region = pickers(v, q, s.names())
-	pg.MonthOptions, pg.MonthCounts = dataMonths(v, now.Format("2006-01"), q.Month), monthCounts(q.Months)
+	pg.MonthOptions, pg.MonthCounts = dataMonths(v, now.Format("2006-01")), monthCounts(q.Months)
 	pg.StatusOptions = statusOptions(q.Status)
 	pg.Result = res
 	if err != nil {
@@ -520,6 +521,9 @@ func (pg page) notices() []notice {
 func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name string, pg page) {
 	now := s.Now()
 	pg.Carry = carriedMonth(r.URL, now)
+	if len(pg.MonthOptions) > 0 && pg.Carry != "" && !slices.Contains(pg.MonthOptions, pg.Carry) {
+		pg.Carry = ""
+	}
 	pg.BackToCurrent = backToCurrent(r.URL, pg.Carry, now)
 	// Render whole before writing, so that a failed page is a clean error, not half a page.
 	var buf bytes.Buffer

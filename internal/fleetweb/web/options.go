@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -96,9 +97,8 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 }
 
 // dataMonths are the months the app keeps that have a report or usage in v, newest first, always
-// with the current month (the default). A month from the URL that isn't one stays, so the page
-// shows its error and the select sends it back.
-func dataMonths(v *data.View, cur, picked string) []string {
+// with the current month so carry-over and "Show <current month>" work before it has data.
+func dataMonths(v *data.View, cur string) []string {
 	kept := fleet.LastMonths(cur, data.Months)
 	have := map[string]bool{cur: true}
 	for _, r := range v.Reports {
@@ -115,10 +115,33 @@ func dataMonths(v *data.View, cur, picked string) []string {
 			out = append(out, m)
 		}
 	}
-	if picked != "" && !slices.Contains(out, picked) {
-		out = append(out, picked)
-	}
 	return out
+}
+
+// hasMonthData reports whether v has a report or usage file in month.
+func hasMonthData(v *data.View, month string) bool {
+	for _, r := range v.Reports {
+		if r.Month == month {
+			return true
+		}
+	}
+	return len(usageOf(v.Usage[month], v.Reports)) > 0
+}
+
+// fallbackMonth resolves a requested month against avail (newest first, cur at index 0).
+// If requested is empty or in avail, it is returned unchanged. Otherwise it falls back to the
+// newest month in avail with data (or cur if none has data) and returns a notice explaining why.
+func fallbackMonth(requested string, avail []string, cur string, curHasData bool) (string, string) {
+	if requested == "" || slices.Contains(avail, requested) {
+		return requested, ""
+	}
+	target := cur
+	if !curHasData && len(avail) > 1 {
+		target = avail[1]
+	} else if len(avail) > 0 {
+		target = avail[0]
+	}
+	return target, fmt.Sprintf("No data for %s, so this is %s.", longMonth(requested), longMonth(target))
 }
 
 // monthCounts are the choices for how many months the months view shows.

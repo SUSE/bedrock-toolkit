@@ -57,7 +57,6 @@ type setupPage struct {
 	// Active is the users who spent at least $0.01 in the month.
 	Active int `json:"active_users"`
 
-	MonthOptions []string `json:"-"`
 	// Notices go in the page's notices, under the filters.
 	Notices []notice `json:"-"`
 }
@@ -264,12 +263,28 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 		s.fail(w, api, http.StatusNotFound, fmt.Sprintf("No setup %s/%s among those you may see.", account, id))
 		return
 	}
+	cm := now.UTC().Format("2006-01")
+	avail := dataMonths(v, cm)
 	var settled *notice
 	if q.MonthAuto && rep.Status == fleet.StatusActive {
-		if m, n := settleMonth(v.Usage, []fleet.Report{rep}, now.UTC().Format("2006-01"), func(m string) string { return withParam(r.URL, "month", m) }); n != nil {
+		if m, n := settleMonth(v.Usage, []fleet.Report{rep}, cm, func(m string) string { return withParam(r.URL, "month", m) }); n != nil {
 			q.Month, settled = m, n
 			if q.CompareAuto {
 				q.Compare = []string{prevMonth(m)}
+			}
+		}
+	} else if !q.MonthAuto {
+		if m, note := fallbackMonth(q.Month, avail, cm, hasMonthData(v, cm)); note != "" {
+			n := info(note)
+			q.Month, settled = m, &n
+			if q.CompareAuto {
+				if p := prevMonth(m); checkMonth("compare", p, cm) == nil {
+					q.Compare = []string{p}
+				} else {
+					q.Compare = nil
+				}
+			} else {
+				q.Compare = slices.DeleteFunc(slices.Clone(q.Compare), func(c string) bool { return c == m })
 			}
 		}
 	}
@@ -301,7 +316,7 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 	}
 	pg := s.page(p, v, query{By: "setup"}, now)
 	pg.Title, pg.Nav, pg.Setup, pg.Dash = rep.ID, "setup", &sp, &dashboard{Query: q}
-	sp.MonthOptions = monthOptions(now.UTC().Format("2006-01"), append([]string{q.Month}, q.Compare...)...)
+	pg.MonthOptions = avail
 	pg.Crumbs = []crumb{{"Setups", "/setups"}, {rep.ID, ""}}
 	s.render(w, r, http.StatusOK, "setup.html", pg)
 }

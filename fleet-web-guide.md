@@ -516,8 +516,8 @@ nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV an
 sidebar has **My usage** and the account area at its foot as for admins; **Your profile** is in
 the account menu, as for every role.
 
-My usage has the admin pages' **Month** picker, from their first month with usage to the current
-one, with the same `?month=` carry-over, **↺ Current** (back to current month) button, invalid-month note and, on the
+My usage has the admin pages' **Month** picker, listing only months with the user's data (plus the
+current month), with the same `?month=` carry-over, **↺ Current** (back to current month) button, no-data/invalid-month fallback note and, on the
 1st, the previous month with a link to the current one. A past month's cards show its spend
 against the month before, its days with usage, and the limit and status **now**, labelled so:
 the app keeps only each setup's latest report, so it doesn't know a past month's limit or status,
@@ -709,7 +709,8 @@ them: accounts (as `Name (ID)` when named), setups, products and groups come fro
 you may see, so a group admin is offered only their groups' accounts and setups (and an account
 admin only their own setups); an admin who may see only one account has no Account list (an
 `account=` link still works); months are the
-ones with data, newest first. The **Setup** list (the `id` parameter) follows the chosen account,
+ones with data in your scope (plus the current month so carry-over still works before it has
+numbers), newest first, shared across the dashboard, report pages and setup pages. The **Setup** list (the `id` parameter) follows the chosen account,
 and every list's empty choice is **All**. A list longer than 50 is a
 text box that suggests the values as you type. A filter applies as soon as it changes (a text box
 when you leave it or press Enter); without JavaScript, a **Show** button applies them. The URL
@@ -724,7 +725,8 @@ months, Day or Month and the other filters stay with their page. When you're on 
 **↺ Current** button joined to the Month list (named "Back to current month" for screen readers)
 drops it. Nothing is stored: a new visit, or a link without `month`, shows the
 current month (or the month before on the 1st, as above). A month the app can't show (not
-`YYYY-MM`, in the future, or older than it keeps) is dropped with a note, not refused.
+`YYYY-MM`, in the future, or older than it keeps) is dropped with a note, not refused, and a valid
+month with no data in your scope falls back to the newest available month with a note.
 The pages have no download button; `fleet report --format csv` is the main export. For scripts,
 adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
 same filters and order, for the signed-in user.

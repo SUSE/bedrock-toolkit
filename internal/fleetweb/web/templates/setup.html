@@ -3,8 +3,8 @@
 <div><h1>{{$r.ID}} <span class="tag {{$p.Status.Class}}">{{$p.Status.Text}}</span></h1>
 <div class="sub">Account {{acct $r.Account}} · {{$r.Region}}{{if $p.Groups}} · group {{joinComma $p.Groups}}{{end}} · last report {{$r.ReportedAt.UTC.Format "Jan 2 15:04 UTC"}}</div></div>
 <form class="filters" method="get" data-autosubmit>
-{{template "monthpick" (dict "Options" $p.MonthOptions "Month" $p.Detail.Month "Page" $)}}
-<label>Compare to<select name="compare"{{if $p.CompareAuto}} data-auto{{end}}><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $p.MonthOptions}}{{if ne . $p.Detail.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
+{{template "monthpick" (dict "Options" $.MonthOptions "Month" $p.Detail.Month "Page" $)}}
+<label>Compare to<select name="compare"{{if $p.CompareAuto}} data-auto{{end}}><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $.MonthOptions}}{{if ne . $p.Detail.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>
 <noscript><button class="btn ghost" type="submit">Apply</button></noscript>
 </form>
 </div>

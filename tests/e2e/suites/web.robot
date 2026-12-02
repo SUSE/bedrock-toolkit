@@ -1027,6 +1027,29 @@ My Usage Shows A Past Month
     Take Screenshot    me-month
     No Browser Errors Except Status Pages
 
+Month Picker Matches Across Pages And Falls Back On Empty Months
+    [Documentation]    Every page with a Month picker offers the exact same list of months for the
+    ...    signed-in scope (only months with data plus the current month), and a ?month= with no data
+    ...    falls back to the newest available month with a notice.
+    Sign In As    global    /
+    @{dash_months}=    Option Values    select[name="month"]
+    Should Not Be Empty    ${dash_months}
+    FOR    ${page}    IN    /products    /regions    /models    /spend    /setups/111122223333/dev
+        Go To    ${page}
+        @{opts}=    Option Values    select[name="month"]
+        Lists Should Be Equal    ${opts}    ${dash_months}    ${page}: month options match overview
+    END
+    # A valid month within retention that has no data falls back with a notice.
+    ${empty_month}=    Evaluate    (lambda d: f"{d.year - 1}-{d.month:02d}")(datetime.datetime.now(datetime.timezone.utc))    modules=datetime
+    FOR    ${page}    IN    /    /products    /setups/111122223333/dev
+        Go To    ${page}?month=${empty_month}
+        ${note}=    Get Text    .notice.info
+        Should Contain    ${note}    No data for
+        @{opts}=    Option Values    select[name="month"]
+        Should Not Contain    ${opts}    ${empty_month}
+    END
+    No Browser Errors
+
 Your Profile Explains The AWS Identity And Its Access
     [Documentation]    Your profile shows the identity STS confirmed (the SSO permission set, role,
     ...    session and ARN) and each mapping it matched, and never a credential.

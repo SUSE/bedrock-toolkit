@@ -357,8 +357,13 @@ func buildView(v *data.View, q query, now time.Time) (result, error) {
 	}
 	cur := now.UTC().Format("2006-01")
 	var settled *notice
-	if q.MonthAuto && slices.Contains(monthViews, q.By) {
-		q.Month, settled = settleMonth(v.Usage, reports, cur, q.monthHref)
+	if slices.Contains(monthViews, q.By) {
+		if q.MonthAuto {
+			q.Month, settled = settleMonth(v.Usage, reports, cur, q.monthHref)
+		} else if m, note := fallbackMonth(q.Month, dataMonths(v, cur), cur, hasMonthData(v, cur)); note != "" {
+			n := info(note)
+			q.Month, settled = m, &n
+		}
 	}
 	res, err := buildMonthView(v, q, reports, groups, now)
 	if q.monthNote != "" {
