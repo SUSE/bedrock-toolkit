@@ -605,12 +605,15 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name s
 			pg.Carry = ""
 		}
 	}
-	pg.BackToCurrent = backToCurrent(r.URL, pg.Carry, now)
-	carried := carriedFilters(r.URL, &pg, now)
-	pg.CarryMeta = carried.Encode()
-	hasMonthPicker := pg.Dash != nil || pg.Setup != nil || pg.MyUsage != nil || slices.Contains(monthViews, pg.View)
-	if pg.Dash != nil || (pg.View != "" && pg.View != "group") {
-		pg.FilterChips, pg.ClearFilters = buildFilterChips(r.URL, carried, hasMonthPicker, s.names(), now)
+	var carried url.Values
+	if code < http.StatusBadRequest && pg.Error == "" {
+		pg.BackToCurrent = backToCurrent(r.URL, pg.Carry, now)
+		carried = carriedFilters(r.URL, &pg, now)
+		pg.CarryMeta = carried.Encode()
+		hasMonthPicker := pg.Dash != nil || pg.Setup != nil || pg.MyUsage != nil || slices.Contains(monthViews, pg.View)
+		if pg.Dash != nil || (pg.View != "" && pg.View != "group") {
+			pg.FilterChips, pg.ClearFilters = buildFilterChips(r.URL, carried, hasMonthPicker, s.names(), now)
+		}
 	}
 	// Render whole before writing, so that a failed page is a clean error, not half a page.
 	var buf bytes.Buffer

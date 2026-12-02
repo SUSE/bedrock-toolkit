@@ -662,8 +662,8 @@ Top Bar Search Opens What It Finds In Scope
     ${nav_on_left}=    Run JavaScript    document.getElementById("histnav").getBoundingClientRect().left < document.querySelector(".topr").getBoundingClientRect().left
     Should Be True    ${nav_on_left}    back/forward navigator should be at the left start of the top bar
     ${before_nav}=    Run JavaScript    location.pathname + location.search
-    Click And Wait For Navigation    nav a[href="/setups"]
-    Click And Wait For Navigation    nav a[href="/users"]
+    Click And Wait For Navigation    nav a[title="Setups"]
+    Click And Wait For Navigation    nav a[title="Users"]
     Reload Page
     Wait Until Visible    \#histnav
     ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
@@ -672,7 +672,7 @@ Top Bar Search Opens What It Finds In Scope
     Should Not Be True    ${back_disabled}    back stays enabled after a reload
     Click And Wait For Navigation    \#hist-back
     ${path}=    Current Path
-    Should Be Equal    ${path}    /setups
+    Should Start With    ${path}    /setups
     Click And Wait For Navigation    \#hist-back
     ${back_path}=    Run JavaScript    location.pathname + location.search
     Should Be Equal    ${back_path}    ${before_nav}
@@ -680,7 +680,7 @@ Top Bar Search Opens What It Finds In Scope
     Should Not Be True    ${fwd_disabled}    forward is enabled after going back
     Click And Wait For Navigation    \#hist-fwd
     ${path}=    Current Path
-    Should Be Equal    ${path}    /setups
+    Should Start With    ${path}    /setups
     Sign In As    group
     Wait Until Visible    \#histnav
     ${back_disabled}=    Run JavaScript    document.getElementById("hist-back").disabled

@@ -759,7 +759,9 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   identify them, and the app's own role needs no STS rights. The principal is the account, the
   role ARN (`arn:aws:iam::<account>:role/<name>`, from the assumed-role ARN, path dropped) or IAM
   user ARN, and the session name. The session is an AES-GCM sealed cookie (`__Host-`, `HttpOnly`,
-  `SameSite=Lax`, `Secure` over https) holding only that, for `BEDROCK_FLEET_SESSION_TTL` (8h).
+  `SameSite=Lax`, `Secure` over https) holding only that (plus an optional `view_as_group`
+  read-only preview target for global admins, cleared on sign-out and fresh sign-in and
+  narrowed through the same RBAC path), for `BEDROCK_FLEET_SESSION_TTL` (8h).
   Sign-out is a POST with a CSRF token and an Origin check; a token that doesn't match (a tab from
   an older session) lands on `GET /logout`, which asks again with the session's token. Removing someone's AWS access doesn't
   end a session they have (accepted: sessions are short, and the mappings apply on each request).

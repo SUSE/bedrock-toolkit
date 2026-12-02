@@ -1819,6 +1819,20 @@ func TestMeBannerCountsOnlyVsMissingRole(t *testing.T) {
 	}
 }
 
+func TestErrorPageDoesNotCarryInvalidFilters(t *testing.T) {
+	a := newApp(t)
+	code, body, _ := a.get(t, "/setups?account=12", signIn(t, "idp-admins"))
+	if code != http.StatusBadRequest {
+		t.Fatalf("/setups?account=12: got %d, want 400", code)
+	}
+	if strings.Contains(body, `class="filterbar"`) {
+		t.Errorf("400 error page should not render filterbar for invalid filter")
+	}
+	if strings.Contains(body, `href="/products?account=12"`) || strings.Contains(body, `href="/users?account=12"`) {
+		t.Errorf("400 error page should not carry invalid filter into nav links")
+	}
+}
+
 func TestEmptyChartsOmitTogglesAndShowEmptyState(t *testing.T) {
 	a := newApp(t)
 	snap := snapshot()
