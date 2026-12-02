@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -472,4 +473,29 @@ func TestControllerProbeFailureFallsBack(t *testing.T) {
 	if _, _, recvs := q.state(); recvs != 0 {
 		t.Fatalf("received %d times from a queue that failed its probe", recvs)
 	}
+}
+
+// heldLock is a store whose leader lease is held by another replica for the first tries.
+type heldLock struct {
+	*store.Store
+	held atomic.Int32
+}
+
+func (h *heldLock) TryLead(ctx context.Context) (store.Lease, bool, error) {
+	if h.held.Add(-1) >= 0 {
+		return nil, false, nil
+	}
+	return h.Store.TryLead(ctx)
+}
+
+// TestControllerTakesFreedLeaseSoon covers a rolling update: the old replica still leads when the
+// new one starts, and the new one must sync once the lease is free, not a PullInterval later.
+func TestControllerTakesFreedLeaseSoon(t *testing.T) {
+	f, s := newS3(), &heldLock{Store: newStore(t)}
+	s.held.Store(2)
+	f.put("111122223333/a.json", reportA)
+	c := &Controller{In: &Ingester{S3: f, Bucket: bucket, Store: s}, PullInterval: time.Hour, LeaseRetry: 10 * time.Millisecond}
+	stop := run(t, c)
+	defer stop()
+	waitFor(t, "lead and sync", func() bool { st := c.Status(); return st.Leader && !st.LastSync.IsZero() })
 }

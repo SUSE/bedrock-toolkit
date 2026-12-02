@@ -807,7 +807,9 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
     the DLQ. The leader re-syncs at start and every hour.
   - *Pull mode* otherwise: the leader re-syncs every 5 minutes (at least 30 s).
   - The leader is the replica holding a PostgreSQL session advisory lock (always the one process
-    on SQLite); the others take over when it dies.
+    on SQLite); the others try the lock every 15 s and take over when it dies. In a rolling update
+    the old replica still leads when the new one starts, so the new one syncs within 15 s of the
+    old one stopping, not a whole sync interval later.
   - A queue that fails at run time (or doesn't answer the probe within 30 s) switches the app to
     pull, and the queue is tried again with exponential backoff from 30 s to 15 minutes.
   - `/healthz` and the logs show the mode, whether it's a fallback, leadership and the last sync.

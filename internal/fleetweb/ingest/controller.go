@@ -54,6 +54,10 @@ type Controller struct {
 	RetryMax         time.Duration // longest retry, default 15m
 	DiscoverInterval time.Duration // how often to look for a queue that isn't there, default 15m
 	ProbeTimeout     time.Duration // bounds finding and checking the queue, default 30s
+	// LeaseRetry is how soon a replica that doesn't lead tries the lease again, default 15s, so a
+	// rolling update (the old replica still holds the lease) doesn't leave the bucket unsynced for
+	// a whole PullInterval.
+	LeaseRetry time.Duration
 
 	ConsumerWorkers int
 	Wait            time.Duration // the consumer's long poll
@@ -195,20 +199,38 @@ func (c *Controller) runPull(ctx context.Context, queue string, reason error, wa
 	c.every(pctx, orDefault(c.PullInterval, 5*time.Minute))
 }
 
-// every syncs now and then every interval while this replica leads, until ctx ends.
+// every syncs now and then every interval while this replica leads, until ctx ends. A replica
+// that doesn't lead tries the lease again every LeaseRetry (at most interval), and syncs as soon
+// as it takes it.
 func (c *Controller) every(ctx context.Context, interval time.Duration) {
-	t := time.NewTicker(interval)
-	defer t.Stop()
+	retry := min(orDefault(c.LeaseRetry, 15*time.Second), interval)
+	next := time.Now()
 	for {
-		if c.lead(ctx) {
+		wait := retry
+		if time.Now().Before(next) {
+			wait = min(retry, time.Until(next))
+		} else if c.lead(ctx) {
 			c.sync(ctx)
+			next = time.Now().Add(interval)
+			wait = interval
 		}
+		t := time.NewTimer(wait)
 		select {
 		case <-t.C:
 		case <-ctx.Done():
+			t.Stop()
 			return
 		}
+		if !c.leading() {
+			next = time.Now()
+		}
 	}
+}
+
+func (c *Controller) leading() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lease != nil
 }
 
 func (c *Controller) sync(ctx context.Context) {
