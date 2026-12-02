@@ -29,24 +29,30 @@ type setting struct {
 	Codes []string `json:"codes,omitempty"`
 }
 
+// setupCharts is the daily spend chart on a setup's page.
+type setupCharts struct {
+	Series   []series      `json:"series"`
+	Forecast *forecastLine `json:"forecast,omitempty"`
+}
+
+// HasSpend reports whether any day in any series has positive spend.
+func (c setupCharts) HasSpend() bool { return seriesHasSpend(c.Series) }
+
 // setupPage is the setup page and /api/setups/{account}/{id}.
 type setupPage struct {
 	Detail fleet.SetupDetail `json:"detail"`
 	// CompareAuto is true when the compare month is the default one.
 	CompareAuto bool `json:"-"`
 	// AccountName is the account's configured name.
-	AccountName string   `json:"account_name,omitempty"`
-	Groups      []string `json:"groups,omitempty"`
-	Status      status   `json:"status"`
-	Charts      struct {
-		Series   []series      `json:"series"`
-		Forecast *forecastLine `json:"forecast,omitempty"`
-	} `json:"charts"`
-	Regions  []breakRow `json:"regions"`
-	Models   []breakRow `json:"models"`
-	Products []breakRow `json:"products"`
-	Users    []userView `json:"users"`
-	Config   []setting  `json:"config"`
+	AccountName string      `json:"account_name,omitempty"`
+	Groups      []string    `json:"groups,omitempty"`
+	Status      status      `json:"status"`
+	Charts      setupCharts `json:"charts"`
+	Regions     []breakRow  `json:"regions"`
+	Models      []breakRow  `json:"models"`
+	Products    []breakRow  `json:"products"`
+	Users       []userView  `json:"users"`
+	Config      []setting   `json:"config"`
 	// NoRegion is the onboarded users without a region this month: no calls yet, or a report from
 	// apply, which doesn't read the cost export.
 	NoRegion int `json:"no_region"`

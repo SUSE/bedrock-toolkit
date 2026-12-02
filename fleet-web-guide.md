@@ -509,8 +509,9 @@ paused or not set up) and their models this month. Below are the dashboard's two
 components with the same **Cumulative**/**Daily** and **Chart**/**Table** toggles, of their own
 spend only: **Spend, month over month** (this month against last, the forecast dashed, and their
 limit as a red line, kept on the scale so the headroom shows) and **Monthly trend** (up to 12
-months from their first, at least 6, the current one marked "so far"). A chart needs two days of
-spend; until then, as on the 1st, it shows its table. Their role must be their personal
+months from their first, at least 6, the current one marked "so far"). When a chart has no spend in
+the selected period it shows an empty state instead of inactive toggles; as soon as a day has spend,
+both the chart and its table view are available. Their role must be their personal
 `bedrock-user-<id>-<name>` role, in an account whose setup `<id>` reports to the fleet. They see
 nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV answer 403. Their
 sidebar has **My usage** and the account area at its foot as for admins; **Your profile** is in
@@ -603,8 +604,10 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
 
 Filters: month, compare months, group, account, setup, product and the region called from, so the
 dashboard narrows the same way as the report pages; its cards and charts link to those pages
-with the filters kept. Every chart has a
-**Table** view with the same numbers, which is also what you see without JavaScript.
+with the filters kept. Every chart with data has a
+**Table** view with the same numbers, which is also what you see without JavaScript; when a chart
+has no spend or model data in the selected period, it shows an empty state instead of an all-zero
+table or inactive toggles.
 
 A setup's page (`/setups/<account>/<id>`) has its cards, its spend by day against the compare
 month with the forecast days outlined, where its users call from, its models, its configuration

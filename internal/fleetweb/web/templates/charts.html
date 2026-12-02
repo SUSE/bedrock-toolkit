@@ -1,19 +1,19 @@
 {{/* The spend charts, shared by the dashboard and My usage so they look and behave the same.
   spendchart: .C chartData, .Src the JSON's element id, .Days a "View all" link or "", .Label the plot's description.
   trendchart: .C, .Src, .Months a "View all" link or "", .Active the active-users column. .C.Month is the month shown, its row marked; with .C.MonthHref the months link to themselves. */}}
-{{define "spendchart"}}{{$c := .C}}{{$f := $c.Forecast}}<div class="card chart" data-chart="spend" data-src="{{.Src}}" id="{{.Src}}-spend">
+{{define "spendchart"}}{{$c := .C}}{{$f := $c.Forecast}}{{$has := $c.HasSpend}}<div class="card chart" data-chart="spend" data-src="{{.Src}}" id="{{.Src}}-spend">
 <div class="chead"><div><h3>Spend, month over month</h3><div class="hint">Aligned by day of month{{if $f}} · dashed: forecast{{end}}{{with $c.Limit}} · line: your ${{dollars (deref .)}} limit{{end}}</div></div>
-<div class="tools">{{with .Days}}<a href="{{.}}">View all</a>{{end}}<span class="seg" data-mode><button type="button" data-v="cumulative" aria-pressed="true">Cumulative</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}</div></div>
-<div class="plot" role="img" aria-label="{{.Label}}"></div>
+<div class="tools">{{with .Days}}<a href="{{.}}">View all</a>{{end}}{{if $has}}<span class="seg" data-mode><button type="button" data-v="cumulative" aria-pressed="true">Cumulative</button><button type="button" data-v="daily" aria-pressed="false">Daily</button></span>{{template "charttable"}}{{end}}</div></div>
+{{if $has}}<div class="plot" role="img" aria-label="{{.Label}}"></div>
 <div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Day</th>{{range $c.Series}}<th class="sortable num">{{.Name}} (cumulative)</th>{{end}}{{if $f}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
 {{range $day := days $c.Series $f}}<tr><td>{{$day}}</td>{{range $c.Series}}<td class="num">{{with atDay .Cumul $day}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}{{if $f}}<td class="num">{{with forecastOn $f $day true}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
-</tbody></table></div>
+</tbody></table></div>{{else}}<p class="empty">No daily spend in this period.</p>{{end}}
 </div>{{end}}
-{{define "trendchart"}}{{$c := .C}}{{$tf := $c.TrendForecast}}{{$n := len $c.Trend}}<div class="card chart small" data-chart="trend" data-src="{{.Src}}" id="{{.Src}}-trend"{{with $c.MonthHref}} data-monthlink="{{.}}"{{end}}>
-<div class="chead"><div><h3>Monthly trend</h3><div class="hint">Last {{$n}} months{{if $n}}{{with index $c.Trend (add $n -1)}}{{if .Partial}} · {{short .Month}} so far{{end}}{{end}}{{end}}{{if $tf}} · outline: forecast remainder{{end}}</div></div><div class="tools">{{with .Months}}<a href="{{.}}">View all</a>{{end}}{{template "charttable"}}</div></div>
-<div class="plot" role="img" aria-label="Spend per month"></div>
+{{define "trendchart"}}{{$c := .C}}{{$tf := $c.TrendForecast}}{{$n := len $c.Trend}}{{$has := $c.HasTrend}}<div class="card chart small" data-chart="trend" data-src="{{.Src}}" id="{{.Src}}-trend"{{with $c.MonthHref}} data-monthlink="{{.}}"{{end}}>
+<div class="chead"><div><h3>Monthly trend</h3><div class="hint">Last {{$n}} months{{if $n}}{{with index $c.Trend (add $n -1)}}{{if .Partial}} · {{short .Month}} so far{{end}}{{end}}{{end}}{{if $tf}} · outline: forecast remainder{{end}}</div></div><div class="tools">{{with .Months}}<a href="{{.}}">View all</a>{{end}}{{if $has}}{{template "charttable"}}{{end}}</div></div>
+{{if $has}}<div class="plot" role="img" aria-label="Spend per month"></div>
 <div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Month</th>{{if .Active}}<th class="sortable num">Active</th>{{end}}<th class="sortable num">Spend</th>{{if $tf}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
 {{range newestMonths $c.Trend}}<tr{{if eq .Month $c.Month}} class="sel" aria-current="true"{{end}}><td data-v="{{monthNum .Month}}">{{if $c.MonthHref}}<a href="{{$c.MonthHref}}month={{.Month}}">{{short .Month}}</a>{{else}}{{short .Month}}{{end}}{{if .Partial}} (so far){{end}}</td>{{if $.Active}}<td class="num">{{.ActiveUsers}}</td>{{end}}<td class="num">${{money .TrackedUSD}}</td>{{if $tf}}<td class="num">{{if .Partial}}${{money (deref $tf)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="2">No monthly usage yet.</td></tr>{{end}}
-</tbody></table></div>
+</tbody></table></div>{{else}}<p class="empty">No monthly spend in this period.</p>{{end}}
 </div>{{end}}
 {{define "charttable"}}<span class="seg" data-view><button type="button" data-v="chart" aria-pressed="true">Chart</button><button type="button" data-v="table" aria-pressed="false">Table</button></span>{{end}}

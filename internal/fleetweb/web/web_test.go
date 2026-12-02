@@ -1570,3 +1570,57 @@ func TestMeCharts(t *testing.T) {
 		t.Errorf("past = %+v", c)
 	}
 }
+
+func TestEmptyChartsOmitTogglesAndShowEmptyState(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	// Add a setup with a report but no usage files, matching the all-zero trend case.
+	snap.Reports = append(snap.Reports, fleet.Report{
+		Account:    testAccount,
+		ID:         "empty-setup",
+		Region:     "eu-central-1",
+		ReportedAt: now.Add(-time.Hour),
+		Users:      fleet.Counts{Onboarded: 3},
+	})
+	a.data.snap = snap
+	c := signIn(t, "idp-admins")
+
+	// Overview filtered to empty-setup: all three chart cards show empty states and omit Chart/Table toggles.
+	code, body, _ := a.get(t, "/?id=empty-setup", c)
+	if code != http.StatusOK {
+		t.Fatalf("/?id=empty-setup: %d", code)
+	}
+	for _, want := range []string{
+		`<p class="empty">No daily spend in this period.</p>`,
+		`<p class="empty">No monthly spend in this period.</p>`,
+		`<p class="empty">No model usage yet.</p>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/?id=empty-setup missing %q", want)
+		}
+	}
+	if strings.Contains(body, `data-view`) {
+		t.Errorf("/?id=empty-setup should omit Chart/Table toggles when charts have no data")
+	}
+
+	// Setup detail page for empty-setup: Daily spend card shows empty state and omits toggles.
+	code, body, _ = a.get(t, "/setups/"+testAccount+"/empty-setup", c)
+	if code != http.StatusOK {
+		t.Fatalf("setup detail: %d", code)
+	}
+	if !strings.Contains(body, `<p class="empty">No daily spend in this period.</p>`) {
+		t.Errorf("setup detail missing empty state for Daily spend")
+	}
+	if strings.Contains(body, `data-view`) {
+		t.Errorf("setup detail should omit Chart/Table toggle when Daily spend has no data")
+	}
+
+	// Overview with data still renders Chart/Table toggles.
+	code, body, _ = a.get(t, "/", c)
+	if code != http.StatusOK {
+		t.Fatalf("/: %d", code)
+	}
+	if !strings.Contains(body, `data-view`) {
+		t.Errorf("/ should render Chart/Table toggles when charts have data")
+	}
+}

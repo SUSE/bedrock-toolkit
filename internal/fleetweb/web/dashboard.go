@@ -272,6 +272,36 @@ type chartData struct {
 	Daily   fleet.Ranking `json:"daily"`
 }
 
+// seriesHasSpend reports whether any day in any series has positive spend.
+func seriesHasSpend(ss []series) bool {
+	for _, s := range ss {
+		for _, v := range s.Daily {
+			if v != nil && *v > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HasSpend reports whether any day in any series has positive spend.
+func (c chartData) HasSpend() bool { return seriesHasSpend(c.Series) }
+
+// HasTrend reports whether any month in Trend has positive spend.
+func (c chartData) HasTrend() bool {
+	for _, m := range c.Trend {
+		if m.TrackedUSD > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// HasRank reports whether either monthly or daily model ranking has any models.
+func (c chartData) HasRank() bool {
+	return len(c.Monthly.Models) > 0 || len(c.Daily.Models) > 0
+}
+
 // setupRow is a row of the setups table.
 type setupRow struct {
 	Report fleet.Report `json:"report"`

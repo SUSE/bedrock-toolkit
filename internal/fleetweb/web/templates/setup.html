@@ -31,12 +31,13 @@
 <script type="application/json" id="setup-data">{{json $p.Charts}}</script>
 <div class="grid c2">
 <div class="card chart" data-chart="daily" data-src="setup-data">
+{{$has := $p.Charts.HasSpend}}
 <div class="chead"><div><h3>Daily spend</h3><div class="hint">{{short $p.Detail.Month}}{{if $cmp}} vs {{short $cmp}} · bars: {{short $p.Detail.Month}}, line: {{short $cmp}}{{end}}{{if $p.Charts.Forecast}} · outlined: forecast{{end}}</div></div>
-<div class="tools"><span class="seg" data-mode><button type="button" data-v="daily" aria-pressed="true">Daily</button><button type="button" data-v="cumulative" aria-pressed="false">Cumulative</button></span>{{template "charttable"}}</div></div>
-<div class="plot" role="img" aria-label="Daily spend of the setup"></div>
+{{if $has}}<div class="tools"><span class="seg" data-mode><button type="button" data-v="daily" aria-pressed="true">Daily</button><button type="button" data-v="cumulative" aria-pressed="false">Cumulative</button></span>{{template "charttable"}}</div>{{end}}</div>
+{{if $has}}<div class="plot" role="img" aria-label="Daily spend of the setup"></div>
 {{$f := $p.Charts.Forecast}}<div class="fallback scroll"><table data-table><thead><tr><th class="sortable" aria-sort="descending">Day</th>{{range $p.Charts.Series}}<th class="sortable num">{{.Name}}</th>{{end}}{{if $f}}<th class="sortable num">Forecast</th>{{end}}</tr></thead><tbody>
 {{range $day := days $p.Charts.Series $f}}<tr><td>{{$day}}</td>{{range $p.Charts.Series}}<td class="num">{{with atDay .Daily $day}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}{{if $f}}<td class="num">{{with forecastOn $f $day false}}${{money (deref .)}}{{else}}—{{end}}</td>{{end}}</tr>{{else}}<tr><td class="empty" colspan="3">No daily usage for this month yet.</td></tr>{{end}}
-</tbody></table></div>
+</tbody></table></div>{{else}}<p class="empty">No daily spend in this period.</p>{{end}}
 </div>
 <div class="card">
 <div class="chead"><div><h3>Where users call from</h3><div class="hint">Billing region · spend{{if $cmp}} · vs {{short $cmp}}{{end}}</div></div></div>

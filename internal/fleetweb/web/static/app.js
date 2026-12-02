@@ -86,8 +86,9 @@
     var cum = st.mode !== "daily", c = palette(), n = 0;
     d.series.forEach(function (s) { n = Math.max(n, daysIn(s.month)); });
     var series = d.series.map(function (s, i) {
+      var pts = (s.daily || []).length;
       return {
-        name: s.name, type: cum ? "line" : (i === 0 ? "bar" : "line"), data: cum ? s.cumulative : s.daily, showSymbol: false,
+        name: s.name, type: cum ? "line" : (i === 0 ? "bar" : "line"), data: cum ? s.cumulative : s.daily, showSymbol: pts <= 1, symbolSize: 6,
         smooth: false, z: i === 0 ? 3 : 2, barMaxWidth: 14,
         lineStyle: { width: i === 0 ? 3 : 2, type: i > 1 ? "dotted" : "solid", color: i === 0 ? c[0] : c[Math.min(i, 2)] },
         itemStyle: { color: i === 0 ? (cum ? c[0] : css("--brand2")) : c[Math.min(i, 2)], borderRadius: [3, 3, 0, 0] },
@@ -120,7 +121,7 @@
     return merge(base(), {
       xAxis: { type: "category", data: range(n), boundaryGap: !cum },
       yAxis: money(lim && lim > top(series) ? { type: "value", max: lim } : { type: "value" }),
-      tooltip: { formatter: function (ps) { return tipHTML("Day " + ps[0].axisValue, rowsOf(ps, function (v) { return usd(v, 2); })); } },
+      tooltip: { formatter: function (ps) { return ps && ps.length ? tipHTML("Day " + ps[0].axisValue, rowsOf(ps, function (v) { return usd(v, 2); })) : ""; } },
       series: series,
     });
   }
@@ -149,7 +150,7 @@
       xAxis: { type: "category", axisLabel: { fontSize: 11, interval: function (i) { return (last - i) % labelStep(plot, names, 11) === 0; } },
         data: names },
       yAxis: money({ type: "value" }),
-      tooltip: { formatter: function (ps) { var m = d.trend[ps[0].dataIndex]; return tipHTML(short(m.month) + (m.partial ? " (so far)" : ""), rowsOf(ps, function (v) { return usd(v); })); } },
+      tooltip: { formatter: function (ps) { if (!ps || !ps.length) return ""; var m = d.trend[ps[0].dataIndex]; return tipHTML(short(m.month) + (m.partial ? " (so far)" : ""), rowsOf(ps, function (v) { return usd(v); })); } },
       // A past month has no forecast: an all-empty stacked series lays its labels out at NaN.
       series: [
         { name: "Spend", type: "bar", stack: "m", data: actual, barMaxWidth: 26, itemStyle: { borderRadius: [4, 4, 0, 0] } },
@@ -163,7 +164,18 @@
   // Models over time: rank (a bump chart), share or spend.
   function rank(d, st) {
     var r = st.period === "daily" ? d.daily : d.monthly, metric = st.metric || "rank";
-    var models = (r.models || []).slice(0, 8);
+    var models = (r && r.models || []).slice(0, 8);
+    if (!models.length) {
+      return {
+        animation: false,
+        title: {
+          text: st.period === "daily" ? "No daily model usage in this month yet." : "No model usage in this period.",
+          left: "center", top: "middle",
+          textStyle: { color: css("--muted"), fontSize: 13, fontWeight: 400, fontFamily: getComputedStyle(document.body).fontFamily },
+        },
+        xAxis: { show: false }, yAxis: { show: false }, series: [],
+      };
+    }
     var labels = r.periods.map(function (p) { return st.period === "daily" ? +p.slice(8) : short(p).split(" ")[0]; });
     var max = 1;
     var series = models.map(function (m) {
@@ -221,14 +233,22 @@
     var src = document.getElementById(card.getAttribute("data-src"));
     if (!src || !window.echarts) return;
     var data = JSON.parse(src.textContent), kind = card.getAttribute("data-chart"), st = {};
-    var empty = kind === "trend" ? !(data.trend || []).some(function (m) { return m.tracked_usd > 0; })
-      : kind === "rank" ? !(data.monthly.models || []).length
-      // A line needs two days: one point alone draws nothing useful, so a card with a table
-      // fallback shows the table instead.
-      : !data.series.some(function (s) { return (s.daily || []).length > (card.classList.contains("nofallback") ? 0 : 1); });
-    if (empty) return;
-    card.querySelectorAll(".seg button[aria-pressed=true]").forEach(function (b) { st[b.parentNode.getAttributeNames().filter(function (a) { return a.indexOf("data-") === 0; })[0].slice(5)] = b.getAttribute("data-v"); });
+    var hasSpend = (data.series || []).some(function (s) { return (s.daily || []).some(function (v) { return v > 0; }); });
+    var hasTrend = (data.trend || []).some(function (m) { return m.tracked_usd > 0; });
+    var hasMonthlyRank = !!(data.monthly && (data.monthly.models || []).length);
+    var hasDailyRank = !!(data.daily && (data.daily.models || []).length);
+    var empty = kind === "trend" ? !hasTrend : kind === "rank" ? !(hasMonthlyRank || hasDailyRank) : !hasSpend;
     var plot = card.querySelector(".plot");
+    if (empty || !plot) {
+      card.querySelectorAll(".seg").forEach(function (s) { s.hidden = true; });
+      return;
+    }
+    card.querySelectorAll(".seg button[aria-pressed=true]").forEach(function (b) { st[b.parentNode.getAttributeNames().filter(function (a) { return a.indexOf("data-") === 0; })[0].slice(5)] = b.getAttribute("data-v"); });
+    if (kind === "rank" && !hasMonthlyRank && hasDailyRank) {
+      st.period = "daily";
+      card.querySelectorAll(".seg[data-period] button").forEach(function (x) { x.setAttribute("aria-pressed", x.getAttribute("data-v") === "daily" ? "true" : "false"); });
+      card.querySelectorAll("table[data-for]").forEach(function (t) { t.hidden = t.getAttribute("data-for") !== "daily-" + (st.metric || "rank"); });
+    }
     card.classList.add("drawn");
     var chart = echarts.init(plot, null, { renderer: "svg" });
     function draw() { chart.setOption(builders[kind](data, st, plot), true); }

@@ -679,6 +679,34 @@ Spend Over Time Has A Chart Over Its Table
     Should Start With    ${path}    /spend?by=month
     No Browser Errors
 
+Chart And Table Toggles Match Visible Content
+    [Documentation]    Every chart card with a Chart/Table toggle renders its SVG when Chart is active,
+    ...    switches to the fallback table when Table is clicked, and restores the chart when Chart is
+    ...    clicked again — across Overview, Setup detail, and My usage.
+    Sign In As    global
+    FOR    ${url}    IN    /    /setups/111122223333/dev
+        Go To    ${url}
+        Charts Should Render
+        ${cards}=    Count Elements    .card.chart:has([data-view])
+        Should Be True    ${cards} > 0
+        FOR    ${i}    IN RANGE    ${cards}
+            ${sel}=    Set Variable    .card.chart:has([data-view]) >> nth=${i}
+            ${c_pressed}=    Get Attribute    ${sel} >> [data-view] button[data-v=chart]    aria-pressed
+            Should Be Equal    ${c_pressed}    true
+            ${plot_vis}=    Run Javascript    getComputedStyle(document.querySelectorAll('.card.chart:has([data-view])')[${i}].querySelector('.plot')).display !== 'none'
+            Should Be True    ${plot_vis}    plot should be visible when Chart is active
+            Click    ${sel} >> [data-view] button[data-v=table]
+            ${t_pressed}=    Get Attribute    ${sel} >> [data-view] button[data-v=table]    aria-pressed
+            Should Be Equal    ${t_pressed}    true
+            ${fb_vis}=    Run Javascript    getComputedStyle(document.querySelectorAll('.card.chart:has([data-view])')[${i}].querySelector('.fallback')).display !== 'none'
+            Should Be True    ${fb_vis}    fallback table should be visible when Table is active
+            Click    ${sel} >> [data-view] button[data-v=chart]
+            ${c_pressed2}=    Get Attribute    ${sel} >> [data-view] button[data-v=chart]    aria-pressed
+            Should Be Equal    ${c_pressed2}    true
+        END
+    END
+    No Browser Errors
+
 Month Names Under The Trend Bars Never Overlap
     [Documentation]    The dashboard's trend card is narrow: labels thin out to fit its width, at any
     ...    device pixel ratio, and follow a resize. The month shown keeps its name.
