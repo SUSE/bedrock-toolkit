@@ -222,7 +222,14 @@ select{padding-right:28px}
 
 /* Bars */
 .hb{display:grid;grid-template-columns:minmax(80px,120px) minmax(40px,1fr) 72px 52px;gap:8px;align-items:center;margin:8px 0;font-size:13px}
-.hb>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb>span:first-child,.hb>a:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb>a:first-child{color:var(--text);text-decoration:none}
+.hb>a:first-child:hover{color:var(--brand);text-decoration:underline}
+.hb>a:first-child:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:3px}
+.region-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-4px 0 16px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);font-size:13px;color:var(--muted)}
+.region-notice b{color:var(--text);font-weight:600}
+.region-notice a{white-space:nowrap;flex-shrink:0}
+@media (max-width:640px){.region-notice{flex-direction:column;align-items:flex-start;gap:6px}}
 #no-access li code{word-break:normal;overflow-wrap:anywhere}
 .hb svg{display:block;width:100%;height:10px;border-radius:4px;background:var(--track)}
 .hb rect{fill:var(--brand2)}

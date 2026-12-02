@@ -139,6 +139,10 @@ func monthWhy(err error) string {
 	return why
 }
 
+// breakCardLimit is the maximum number of rows shown in each dashboard breakdown card;
+// the rest are behind "View all".
+const breakCardLimit = 10
+
 // breakRow is a row of a breakdown: its spend against the compare month, and a bar.
 type breakRow struct {
 	Key        string   `json:"key"`
@@ -151,6 +155,61 @@ type breakRow struct {
 	// Bar is the bar's width, in percent of the largest row; Share the row's share of the total.
 	Bar   float64 `json:"-"`
 	Share float64 `json:"share_percent"`
+	// Href links the row label (e.g. to a setup page); Title overrides the hover tooltip when set.
+	Href  string `json:"-"`
+	Title string `json:"-"`
+}
+
+func capBreakRows(rows []breakRow, n int) ([]breakRow, int) {
+	if len(rows) <= n {
+		return rows, len(rows)
+	}
+	return rows[:n], len(rows)
+}
+
+// setupBreakRows turns sorted dashboard setupRows into breakdown bar rows for the "By setup" card.
+// Display IDs are disambiguated with their account ID only when two visible setups share a display ID.
+func setupBreakRows(setups []setupRow, month string, compare bool) []breakRow {
+	dispCount := map[string]int{}
+	top, total := 0.0, 0.0
+	for _, s := range setups {
+		dispCount[s.Report.Display()]++
+		top = max(top, s.Stats.TrackedUSD)
+		total += s.Stats.TrackedUSD
+	}
+	out := make([]breakRow, 0, len(setups))
+	for _, s := range setups {
+		disp := s.Report.Display()
+		label := disp
+		if dispCount[disp] > 1 {
+			label = disp + " (" + s.Report.Account + ")"
+		}
+		title := disp + " · " + s.Report.Account
+		r := breakRow{
+			Key:   label,
+			USD:   s.Stats.TrackedUSD,
+			Users: s.Report.Users.Onboarded,
+			Href:  s.Href + "?month=" + url.QueryEscape(month),
+			Title: title,
+		}
+		if top > 0 {
+			r.Bar = s.Stats.TrackedUSD / top * 100
+		}
+		if total > 0 {
+			r.Share = float64(int(s.Stats.TrackedUSD/total*1000+0.5)) / 10
+		}
+		if compare {
+			was := 0.0
+			if s.Stats.CompareUSD != nil {
+				was = *s.Stats.CompareUSD
+			}
+			r.CompareUSD = &was
+			r.Change = usage.Change(s.Stats.TrackedUSD, was)
+			r.New = was == 0 && s.Stats.TrackedUSD > 0
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // breakRows makes rows of cur against prev (nil for no comparison), largest first.
@@ -374,14 +433,19 @@ type dashboard struct {
 	Query      dashQuery     `json:"query"`
 	Summary    fleet.Summary `json:"summary"`
 	// AsOf is when the oldest usage file's cost export was read.
-	AsOf      string     `json:"as_of,omitempty"`
-	Charts    chartData  `json:"charts"`
-	Regions   []breakRow `json:"regions"`
-	Products  []breakRow `json:"products"`
-	Groups    []breakRow `json:"groups"`
-	TopModels []topModel `json:"top_models"`
-	Setups    []setupRow `json:"setups"`
-	Notices   []notice   `json:"notices,omitempty"`
+	AsOf          string     `json:"as_of,omitempty"`
+	Charts        chartData  `json:"charts"`
+	Regions       []breakRow `json:"regions"`
+	RegionsTotal  int        `json:"-"`
+	Products      []breakRow `json:"products"`
+	ProductsTotal int        `json:"-"`
+	Groups        []breakRow `json:"groups"`
+	GroupsTotal   int        `json:"-"`
+	BySetup       []breakRow `json:"by_setup"`
+	BySetupTotal  int        `json:"-"`
+	TopModels     []topModel `json:"top_models"`
+	Setups        []setupRow `json:"setups"`
+	Notices       []notice   `json:"notices,omitempty"`
 	// ModelsUnsplit and RegionsUnsplit: no setup in the months shown splits its spend by model or
 	// by region called from, so the cards say why instead of ranking one "unknown".
 	ModelsUnsplit  bool `json:"models_unsplit,omitempty"`
@@ -566,7 +630,7 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	})
 	compare := q.CompareTo()
 	cur, prev := usageOf(v.Usage[q.Month], reports), usageOf(v.Usage[compare], reports)
-	d := dashboard{Query: q, Regions: []breakRow{}, Products: []breakRow{}, Groups: []breakRow{}, TopModels: []topModel{}, Setups: []setupRow{}}
+	d := dashboard{Query: q, Regions: []breakRow{}, Products: []breakRow{}, Groups: []breakRow{}, BySetup: []breakRow{}, TopModels: []topModel{}, Setups: []setupRow{}}
 	months := fleet.LastMonths(q.Month, 12)
 	byMonth := map[string]map[string]*usage.FleetUsage{}
 	products, regions := map[string]bool{}, map[string]bool{}
@@ -648,9 +712,9 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 	keep := func(rs []fleet.SliceUsage) []fleet.SliceUsage {
 		return slices.DeleteFunc(rs, func(r fleet.SliceUsage) bool { return q.CallRegion != "" && r.Key != q.CallRegion })
 	}
-	d.Regions = breakRows(keep(fleet.UsageByRegion(cur, q.Product)), keep(fleet.UsageByRegion(through, q.Product)), compare != "")
+	d.Regions, d.RegionsTotal = capBreakRows(breakRows(keep(fleet.UsageByRegion(cur, q.Product)), keep(fleet.UsageByRegion(through, q.Product)), compare != ""), breakCardLimit)
 	if len(d.Regions) == 1 && d.Regions[0].Key == usage.UnknownRegion {
-		d.Regions, d.RegionsUnsplit = []breakRow{}, true
+		d.Regions, d.RegionsTotal, d.RegionsUnsplit = []breakRow{}, 0, true
 	}
 	asSlices := func(ps []fleet.ProductUsage) []fleet.SliceUsage {
 		out := make([]fleet.SliceUsage, len(ps))
@@ -659,7 +723,7 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		}
 		return out
 	}
-	d.Products = breakRows(asSlices(fleet.UsageByProduct(cur, pick)), asSlices(fleet.UsageByProduct(through, pick)), compare != "")
+	d.Products, d.ProductsTotal = capBreakRows(breakRows(asSlices(fleet.UsageByProduct(cur, pick)), asSlices(fleet.UsageByProduct(through, pick)), compare != ""), breakCardLimit)
 
 	// Setups, and the groups from them.
 	ingroup := map[string]bool{}
@@ -713,7 +777,8 @@ func buildDashboard(v *data.View, q dashQuery, now time.Time) (dashboard, error)
 		gcur, gprev = append(gcur, fleet.SliceUsage{Key: "(no group)", TrackedUSD: cents(noGroup[0])}), append(gprev, fleet.SliceUsage{Key: "(no group)", TrackedUSD: cents(noGroup[1])})
 	}
 	slices.SortStableFunc(gcur, func(a, b fleet.SliceUsage) int { return cmp.Compare(b.TrackedUSD, a.TrackedUSD) })
-	d.Groups = breakRows(gcur, gprev, compare != "")
+	d.Groups, d.GroupsTotal = capBreakRows(breakRows(gcur, gprev, compare != ""), breakCardLimit)
+	d.BySetup, d.BySetupTotal = capBreakRows(setupBreakRows(d.Setups, q.Month, compare != ""), breakCardLimit)
 
 	if q.CallRegion != "" {
 		d.Notices = append(d.Notices, info("The models aren't split by region in the usage files: the model ranking shows every region."))

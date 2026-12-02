@@ -602,9 +602,12 @@ The dashboard (`/`) answers how much the fleet spends, where it's heading and wh
   first five, their spend and users and their move since the month before; in a narrow window
   it drops the users column rather than cut the model names. When no setup splits its spend by
   model (bedrock-admin up to 1.6.0), both cards say so rather than rank one `(unknown)` model.
-- Spend by the region users call from (as billed), by product and by group (for global and group
-  admins), with the change. The region card, too, says when no setup splits it. Spend outside any
-  group shows as `(no group)` once there is a group.
+- Breakdown cards: spend **By setup** (each row links to its setup page using its display ID),
+  **By product**, **By region called from** (as billed), and **By group** (for global and group
+  admins), each with its change against the compare month. Each card shows the top 10 rows and
+  leaves the rest behind **View all**. When no setup splits its spend by region called from, the
+  region breakdown collapses to a compact one-line notice instead of an empty card. Spend outside
+  any group shows as `(no group)` once there is a group.
 - The setups, with their groups (for global and group admins), status, users, spend, change,
   forecast and last report; search, sort,
   CSV, and a link to each setup's page. Setups uninstalled or moved before this month are left

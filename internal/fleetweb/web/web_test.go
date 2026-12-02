@@ -1985,3 +1985,98 @@ func TestPrincipalChipsAndNoARNLeak(t *testing.T) {
 		t.Errorf("/groups?format=csv: code=%d missing full ARN in CSV", code)
 	}
 }
+
+func TestDashboardBySetupCardAndLayoutTweaks(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	// Give a1 a display ID and add 10 more setups (12 total) + 12 products so top-10 capping is exercised.
+	snap.Reports[0].DisplayID = "team-a1"
+	for i := 1; i <= 10; i++ {
+		id := fmt.Sprintf("extra%02d", i)
+		snap.Reports = append(snap.Reports, fleet.Report{
+			Account:    testAccount,
+			ID:         id,
+			DisplayID:  fmt.Sprintf("extra-%02d", i),
+			Region:     "us-west-2",
+			Status:     fleet.StatusActive,
+			ReportedAt: now.Add(-time.Hour),
+			Users:      fleet.Counts{Onboarded: 1},
+		})
+		usd := float64(100 - i)
+		p := usage.FleetProduct{
+			Product: fmt.Sprintf("prod-%02d", i), ActiveUsers: 1, Onboarded: 1, TrackedUSD: usd,
+			Regions: []usage.FleetSlice{{Key: "us-east-1", ActiveUsers: 1, TrackedUSD: usd}},
+		}
+		snap.Usage["2026-05"][fleet.Key(testAccount, id)] = &usage.FleetUsage{
+			Schema: 1, Account: testAccount, ID: id, Month: "2026-05", AsOf: now.Format(time.RFC3339),
+			Days:     []usage.FleetDay{{Date: "2026-05-02", ActiveUsers: 1, TrackedUSD: usd, Products: []usage.FleetProduct{p}}},
+			Products: []usage.FleetProduct{p},
+		}
+	}
+	a.data.snap = snap
+	globalC := signIn(t, "idp-admins")
+	groupC := signIn(t, "idp-team-a")
+
+	// Global admin: By setup card renders top 10 of 12, ordered by spend, with display IDs, links, and "new" badge.
+	code, page, _ := a.get(t, "/", globalC)
+	if code != http.StatusOK {
+		t.Fatalf("/: %d", code)
+	}
+	for _, want := range []string{
+		`id="card-by-setup"`,
+		`Top 10 of 12 · `,
+		`href="/setups/444455556666/extra01?month=2026-05"`,
+		`>extra-01</a>`,
+		`class="n delta bad">new</span>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("/: missing %q", want)
+		}
+	}
+	// /api/dashboard exposes by_setup capped to 10 rows, sorted descending by spend.
+	var api struct {
+		BySetup  []breakRow `json:"by_setup"`
+		Products []breakRow `json:"products"`
+	}
+	code, raw, _ := a.get(t, "/api/dashboard", globalC)
+	if code != http.StatusOK || json.Unmarshal([]byte(raw), &api) != nil {
+		t.Fatalf("/api/dashboard: %d %s", code, raw)
+	}
+	if len(api.BySetup) != breakCardLimit {
+		t.Errorf("by_setup len = %d, want %d", len(api.BySetup), breakCardLimit)
+	}
+	if api.BySetup[0].Key != "extra-01" || !api.BySetup[0].New || api.BySetup[0].USD < api.BySetup[1].USD {
+		t.Errorf("by_setup[0..1] = %+v", api.BySetup[:2])
+	}
+	if len(api.Products) != breakCardLimit {
+		t.Errorf("products len = %d, want %d", len(api.Products), breakCardLimit)
+	}
+
+	// Group admin of team-a only sees team-a's setup (team-a1) in By setup, never extra-01 or b1.
+	code, raw, _ = a.get(t, "/api/dashboard", groupC)
+	if code != http.StatusOK || json.Unmarshal([]byte(raw), &api) != nil {
+		t.Fatalf("group /api/dashboard: %d", code)
+	}
+	if len(api.BySetup) != 1 || api.BySetup[0].Key != "team-a1" {
+		t.Errorf("group admin by_setup = %+v, want only team-a1", api.BySetup)
+	}
+
+	// When no setup splits by region, By region called from collapses to a compact notice instead of a card.
+	for _, m := range snap.Usage {
+		for _, u := range m {
+			for i := range u.Products {
+				u.Products[i].Regions = nil
+			}
+		}
+	}
+	code, page, _ = a.get(t, "/", globalC)
+	if code != http.StatusOK {
+		t.Fatalf("unsplit /: %d", code)
+	}
+	if strings.Contains(page, `id="card-by-region"`) {
+		t.Errorf("unsplit /: should not render full #card-by-region card")
+	}
+	if !strings.Contains(page, `id="region-collapsed"`) || !strings.Contains(page, "No setup splits its spend by region called from.") {
+		t.Errorf("unsplit /: missing compact #region-collapsed notice")
+	}
+}
