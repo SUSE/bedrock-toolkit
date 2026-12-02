@@ -62,6 +62,12 @@ aside nav a .lbl{flex:1;margin-left:10px}
 .menu-theme{display:flex;flex-direction:column;gap:4px;padding:4px 8px 8px;color:var(--muted);font-size:12px}
 .menu .seg{display:flex}.menu .seg button{flex:1;min-height:0}
 .menu-theme[hidden]{display:none}
+.menu-viewas{display:flex;flex-direction:column;gap:4px;padding:4px 8px 8px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.menu-viewas label{font-weight:500}
+.menu-viewas-row{display:flex;gap:6px;align-items:center}
+.menu-viewas select{flex:1;min-width:0;font-size:12px;padding:4px 6px;min-height:28px;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px}
+.menu-viewas .btn{padding:4px 8px;font-size:12px;min-height:28px;white-space:nowrap;color:var(--text);border:1px solid var(--line);background:var(--panel2)}
+.menu-viewas .btn:hover{background:var(--line)}
 nav.seg{display:flex;width:max-content;margin-top:8px;font-size:13px}
 .menu .ver{display:block;padding:4px 8px 8px;color:var(--muted);font-size:12px}
 .menu hr{border:0;border-top:1px solid var(--line);margin:0 0 8px}
@@ -345,4 +351,11 @@ pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:norm
 .links-cell{white-space:normal;line-height:1.6}
 .links-cell a{white-space:nowrap}
 .links-cell .sep{color:var(--muted)}
+.cell-act{text-align:right;white-space:nowrap}
+.cell-form{display:inline}
+.cell-btn{padding:4px 10px;font-size:12px;min-height:28px}
+.viewas-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:0 0 14px;padding:9px 14px;border:1px solid var(--warn-ink);border-left:4px solid var(--warn-ink);border-radius:10px;background:var(--warn-soft);color:var(--text);font-size:13px}
+.viewas-text{display:inline-flex;align-items:center;gap:8px}
+.viewas-text .ico{color:var(--warn-ink);flex:none}
+.viewas-exit{padding:4px 10px;font-size:12px;min-height:28px;font-weight:600;background:var(--panel);border:1px solid var(--line);color:var(--text)}
 @media (max-width:520px){.kv{grid-template-columns:1fr;gap:2px}.kv dd{margin-bottom:10px}.filterbar-clear{margin-left:0}}

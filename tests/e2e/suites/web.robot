@@ -158,7 +158,7 @@ Groups Page Shows Members And Admins Without A Month Picker
     Click And Wait For Navigation    table#t0 tbody tr td:first-child a >> nth=0
     ${path}=    Current Path
     Should Contain    ${path}    group=${group}
-    ${picked}=    Run JavaScript    document.querySelector('select[name="group"]').value
+    ${picked}=    Run JavaScript    document.querySelector('form.filters select[name="group"]').value
     Should Be Equal    ${picked}    ${group}    Group filter is selected on the group's dashboard
     ${bar}=    Get Text    .groupbar
     Should Contain    ${bar}    ${group}
@@ -171,9 +171,9 @@ Shared Filters Persist Across Pages Until Cleared
     ...    the sidebar to pages that support them, drop unsupported filters cleanly, show the active
     ...    filter bar, and reset everything with Clear filters.
     Sign In As    global
-    @{groups}=    Option Values    select[name="group"]
+    @{groups}=    Option Values    form.filters select[name="group"]
     ${grp}=    Set Variable    ${groups}[1]
-    Select And Wait For Navigation    select[name="group"]    ${grp}
+    Select And Wait For Navigation    form.filters select[name="group"]    ${grp}
     @{products}=    Option Values    select[name="product"]
     ${prod}=    Set Variable    ${products}[1]
     Select And Wait For Navigation    select[name="product"]    ${prod}
@@ -186,7 +186,7 @@ Shared Filters Persist Across Pages Until Cleared
     ${path}=    Current Path
     Should Contain    ${path}    group=${grp}
     Should Contain    ${path}    product=${prod}
-    ${gval}=    Run JavaScript    document.querySelector('select[name="group"]').value
+    ${gval}=    Run JavaScript    document.querySelector('form.filters select[name="group"]').value
     ${pval}=    Run JavaScript    document.querySelector('select[name="product"]').value
     Should Be Equal    ${gval}    ${grp}
     Should Be Equal    ${pval}    ${prod}
@@ -200,6 +200,29 @@ Shared Filters Persist Across Pages Until Cleared
     ${bar_count}=    Count Elements    .filterbar
     Should Be Equal As Integers    ${bar_count}    0
     No Browser Errors
+
+Global Admin Can Preview As Group Admin And Exit
+    [Documentation]    A global admin can preview a group's exact group-admin view from /groups,
+    ...    sees the persistent banner and scoped navigation/data, and returns to global admin with
+    ...    one click on Exit preview.
+    Sign In As    global
+    Go To    /groups
+    ${group}=    Get Text    table#t0 tbody tr td:first-child a >> nth=0
+    Click And Wait For Navigation    table#t0 tbody tr td.cell-act button >> nth=0
+    ${banner}=    Get Text    .viewas-bar
+    Should Contain    ${banner}    Viewing as group admin of
+    Should Contain    ${banner}    ${group}
+    ${admin_links}=    Count Elements    nav a[href="/access"]
+    Should Be Equal As Integers    ${admin_links}    0    admin-only nav hidden in preview
+    ${status}=    Go To    /access
+    Should Be Equal As Integers    ${status}    403    /access forbidden in group-admin preview
+    Go To    /
+    Click And Wait For Navigation    .viewas-bar button.viewas-exit
+    ${banner_after}=    Count Elements    .viewas-bar
+    Should Be Equal As Integers    ${banner_after}    0
+    ${status}=    Go To    /access
+    Should Be Equal As Integers    ${status}    200    global admin access restored after exit
+    No Browser Errors Except Status Pages
 
 Filters Stay In The URL
     Sign In As    global

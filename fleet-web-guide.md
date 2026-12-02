@@ -738,6 +738,14 @@ can't show (not `YYYY-MM`, in the future, or older than it keeps) is dropped wit
 refused, and a valid month with no data in your scope falls back to the newest available month with
 a note. On **Usage overview**, filtering by a group also shows a **Group** summary strip listing
 that group's linked members and admins.
+
+Global admins can also preview the exact **group admin** experience for any fleet group: click
+**View as admin** on a group's row in **Groups**, or choose a group under **View as group admin**
+in the account menu. Preview state is stored in the authenticated session cookie (cleared on
+sign-out and fresh sign-in), narrows the session through the same server-side RBAC path as a real
+group admin (hiding other groups, admin-only pages, and full IAM ARNs), logs `view-as` /
+`view-as-exit` events to the audit log, and shows a persistent **Viewing as group admin of …**
+banner with a one-click **Exit preview** button.
 The pages have no download button; `fleet report --format csv` is the main export. For scripts,
 adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
 same filters and order, for the signed-in user.

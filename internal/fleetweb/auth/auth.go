@@ -47,6 +47,10 @@ type Principal struct {
 	IssuedAt int64 `json:"iat,omitempty"`
 	// CSRF is the session's token for forms.
 	CSRF string `json:"csrf"`
+	// ViewAsGroup, when non-empty, narrows a global admin's session to preview that group's
+	// group-admin view. Stored inside the authenticated session cookie and cleared on sign-in
+	// and sign-out.
+	ViewAsGroup string `json:"view_as_group,omitempty"`
 }
 
 // Caller is the principal's parsed identity.
@@ -415,6 +419,40 @@ func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 	a.setCookie(w, a.session, "", -1)
 	a.setFreshLoginCookie(w, -1)
 	http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
+}
+
+// SetViewAs updates the session cookie's ViewAsGroup for a global admin and writes an audit event.
+// Passing group == "" exits preview mode.
+func (a *Auth) SetViewAs(w http.ResponseWriter, r *http.Request, p *Principal, group string) error {
+	prev := p.ViewAsGroup
+	next := *p
+	next.ViewAsGroup = group
+	maxAge := int(time.Unix(next.Expires, 0).Sub(a.now()).Seconds())
+	if maxAge < 1 {
+		maxAge = 1
+	}
+	v, err := a.seal(a.session, next)
+	if err != nil {
+		return err
+	}
+	a.setCookie(w, a.session, v, maxAge)
+	c := next.Caller()
+	ev := a.event(r, c, next.ARN)
+	ev.Roles = "global"
+	if group != "" {
+		ev.Event = "view-as"
+		ev.Detail = "viewing as group admin of " + group
+	} else {
+		ev.Event = "view-as-exit"
+		if prev != "" {
+			ev.Detail = "exited view as group admin of " + prev
+		} else {
+			ev.Detail = "exited view as group admin"
+		}
+	}
+	a.audit(r.Context(), ev)
+	a.cfg.Log.Info(ev.Event, "arn", next.ARN, "group", group, "prev", prev)
+	return nil
 }
 
 // Cleanup is how often expired nonces and codes are deleted.

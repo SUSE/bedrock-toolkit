@@ -63,6 +63,8 @@ type query struct {
 	own map[string]*usage.FleetUsage
 	// url is the request's, for links to other months (nil in tests that don't need them).
 	url *url.URL
+	// csrf is the session's CSRF token, for inline POST actions (such as "View as admin").
+	csrf string
 }
 
 // accountLabel is an account ID, or "name (ID)" when it has a configured name; s may be
@@ -218,6 +220,16 @@ type cellLink struct {
 	Muted bool
 }
 
+// cellPost is an inline CSRF-protected POST button rendered inside a table cell.
+type cellPost struct {
+	Action string
+	Field  string
+	Value  string
+	CSRF   string
+	Label  string
+	Title  string
+}
+
 // cell is one table cell; Bar draws a meter after the text.
 type cell struct {
 	Text    string
@@ -232,6 +244,8 @@ type cell struct {
 	Sub  string
 	// Links renders a compact list of items (linked or plain with tooltips) in the cell.
 	Links []cellLink
+	// Post renders an inline CSRF-protected POST button (omitted from CSV).
+	Post *cellPost
 	// SortNum is the value the cell sorts by when its text doesn't say it (a time).
 	SortNum *float64
 	// Key is an identifier (setup, account, email, region, model): kept on one line, cut with an
@@ -527,7 +541,7 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 		return res, err
 	case "group":
 		m, _ := settleMonth(v.Usage, reports, cur, func(string) string { return "/groups" })
-		return byGroup(groups, reports, usageOf(v.Usage[m], reports), m, cur, q.names, v.Access.Global), nil
+		return byGroup(groups, reports, usageOf(v.Usage[m], reports), m, cur, q.names, v.Access.Global, q.csrf), nil
 	}
 	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
 }
@@ -866,7 +880,7 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 	return res, nil
 }
 
-func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month, cur string, names map[string]string, showARN bool) result {
+func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month, cur string, names map[string]string, showARN bool, csrf string) result {
 	byName := make(map[string]fleet.Group, len(groups))
 	var sums []fleet.GroupSummary
 	for _, g := range groups {
@@ -879,7 +893,12 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		sub = fmt.Sprintf("Fleet groups · %s (%s not billed yet) — click a group to open its dashboard.", longMonth(month), longMonth(cur))
 	}
 	res := result{Title: viewTitles["group"], Subtitle: sub, CSVHeader: []string{"GROUP", "MEMBERS", "ADMINS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}}
-	t := table{Header: []string{"Group", "Members", "Admins", "Setups", "Onboarded", "Active", "Spend (USD)"}}
+	canPreview := showARN && csrf != ""
+	header := []string{"Group", "Members", "Admins", "Setups", "Onboarded", "Active", "Spend (USD)"}
+	if canPreview {
+		header = append(header, "")
+	}
+	t := table{Header: header}
 	for _, g := range sums {
 		active, csvActive := "-", ""
 		if g.Active != nil {
@@ -907,7 +926,18 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		if len(admLinks) == 0 {
 			admCell = cell{Text: "—", Class: "flat"}
 		}
-		t.Rows = append(t.Rows, []cell{name, memCell, admCell, num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
+		row := []cell{name, memCell, admCell, num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)}
+		if canPreview {
+			row = append(row, cell{Post: &cellPost{
+				Action: "/view-as",
+				Field:  "group",
+				Value:  g.Group,
+				CSRF:   csrf,
+				Label:  "View as admin",
+				Title:  "Preview as group admin of " + g.Group,
+			}})
+		}
+		t.Rows = append(t.Rows, row)
 		res.CSVRows = append(res.CSVRows, []string{g.Group, strings.Join(g.Members, ", "), strings.Join(csvAdmins, ", "), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
 	}
 	t.Empty = "No groups yet: bedrock-fleet group add makes one."

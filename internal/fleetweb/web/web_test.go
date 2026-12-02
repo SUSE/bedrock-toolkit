@@ -1012,6 +1012,134 @@ func TestSharedFiltersCarryAndReset(t *testing.T) {
 	}
 }
 
+func TestViewAsGroupAdmin(t *testing.T) {
+	a := newApp(t)
+	post := func(path string, c *http.Cookie, form url.Values) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, a.srv.URL+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(c)
+		res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res
+	}
+	csrfOf := func(body string) string {
+		i := strings.Index(body, `name="csrf" value="`)
+		if i < 0 {
+			t.Fatalf("no csrf token in page")
+		}
+		tok := body[i+len(`name="csrf" value="`):]
+		return tok[:strings.IndexByte(tok, '"')]
+	}
+
+	// Global admin sees the entry points in /groups and the account menu.
+	globalCookie := signIn(t, "idp-admins")
+	_, body, _ := a.get(t, "/groups", globalCookie)
+	tok := csrfOf(body)
+	for _, want := range []string{`class="menu-viewas"`, `View as admin`, `action="/view-as"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("global admin /groups missing %q", want)
+		}
+	}
+
+	// Non-global admins (group admin and account admin) cannot see or invoke /view-as.
+	for _, role := range []string{"idp-team-a", "acct-b-admin"} {
+		nc := signIn(t, role)
+		_, nb, _ := a.get(t, "/", nc)
+		if strings.Contains(nb, `menu-viewas`) || strings.Contains(nb, `viewas-bar`) {
+			t.Errorf("%s should not see view-as controls", role)
+		}
+		ntok := csrfOf(nb)
+		res := post("/view-as", nc, url.Values{"csrf": {ntok}, "group": {"team-a"}})
+		if res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s POST /view-as: got %d, want 403", role, res.StatusCode)
+		}
+	}
+
+	// Invalid CSRF and unknown group are rejected.
+	if res := post("/view-as", globalCookie, url.Values{"csrf": {"wrong"}, "group": {"team-a"}}); res.StatusCode != http.StatusForbidden {
+		t.Errorf("bad csrf: got %d, want 403", res.StatusCode)
+	}
+	if res := post("/view-as", globalCookie, url.Values{"csrf": {tok}, "group": {"no-such-group"}}); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("unknown group: got %d, want 400", res.StatusCode)
+	}
+
+	// Global admin enters preview mode for team-a.
+	res := post("/view-as", globalCookie, url.Values{"csrf": {tok}, "group": {"team-a"}})
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/" {
+		t.Fatalf("enter view-as: %d -> %q", res.StatusCode, res.Header.Get("Location"))
+	}
+	var previewCookie *http.Cookie
+	for _, c := range res.Cookies() {
+		if c.Name == globalCookie.Name {
+			previewCookie = c
+		}
+	}
+	if previewCookie == nil {
+		t.Fatal("enter view-as did not set updated session cookie")
+	}
+
+	// While previewing team-a: banner is visible, scope matches a real team-a group admin.
+	code, body, _ := a.get(t, "/", previewCookie)
+	if code != http.StatusOK {
+		t.Fatalf("preview /: %d", code)
+	}
+	for _, want := range []string{`class="viewas-bar"`, `Viewing as group admin of <strong>team-a</strong>`, `Exit preview`, `a1`, `Group: team-a`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview / missing %q", want)
+		}
+	}
+	for _, leak := range []string{`444455556666`, `b1`, `href="/access"`, `href="/audit"`} {
+		if strings.Contains(body, leak) {
+			t.Errorf("preview / leaked %q", leak)
+		}
+	}
+	for _, forbidden := range []string{"/access", "/audit"} {
+		if c, _, _ := a.get(t, forbidden, previewCookie); c != http.StatusForbidden {
+			t.Errorf("preview %s: got %d, want 403", forbidden, c)
+		}
+	}
+	if c, _, _ := a.get(t, "/setups/444455556666/b1", previewCookie); c != http.StatusNotFound {
+		t.Errorf("preview out-of-group setup: got %d, want 404", c)
+	}
+	// /groups while previewing hides other groups from the table, hides full reader ARNs, and omits the preview button.
+	_, gbody, _ := a.get(t, "/groups", previewCookie)
+	_, tbody, _ := strings.Cut(gbody, "<tbody>")
+	if !strings.Contains(tbody, "team-a") || strings.Contains(tbody, "team-b") || strings.Contains(tbody, "999988887777") || strings.Contains(tbody, "View as admin") {
+		t.Errorf("preview /groups table leaked global info:\n%s", tbody)
+	}
+
+	// Exit preview mode restores global admin view.
+	res = post("/view-as", previewCookie, url.Values{"csrf": {tok}, "group": {""}})
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/" {
+		t.Fatalf("exit view-as: %d -> %q", res.StatusCode, res.Header.Get("Location"))
+	}
+	var exitedCookie *http.Cookie
+	for _, c := range res.Cookies() {
+		if c.Name == globalCookie.Name {
+			exitedCookie = c
+		}
+	}
+	if exitedCookie == nil {
+		t.Fatal("exit view-as did not set updated session cookie")
+	}
+	code, body, _ = a.get(t, "/access", exitedCookie)
+	if code != http.StatusOK || strings.Contains(body, `class="viewas-bar"`) {
+		t.Errorf("after exit /access: code=%d, banner still present=%v", code, strings.Contains(body, `class="viewas-bar"`))
+	}
+
+	// If the previewed group is deleted from the snapshot, the request falls back cleanly.
+	origGroups := a.data.snap.Groups
+	a.data.snap.Groups = nil
+	code, body, _ = a.get(t, "/", previewCookie)
+	a.data.snap.Groups = origGroups
+	if code != http.StatusOK || strings.Contains(body, `class="viewas-bar"`) {
+		t.Errorf("deleted group preview: code=%d, banner still present=%v", code, strings.Contains(body, `class="viewas-bar"`))
+	}
+}
+
 func TestAuditPage(t *testing.T) {
 	a := newApp(t, func(s *Server) { s.AuditRetention = 30 * 24 * time.Hour })
 	a.st.n = 250

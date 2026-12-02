@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /audit", s.audit)
 	mux.HandleFunc("GET /access", s.access)
+	mux.HandleFunc("POST /view-as", s.viewAs)
 	mux.HandleFunc("GET /{$}", s.dashboard)
 	mux.HandleFunc("GET /api/dashboard", s.dashboardAPI)
 	mux.HandleFunc("GET /api/search", s.searchAPI)
@@ -233,7 +234,62 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, api bool) (*au
 		}
 		return nil, nil, data.Access{}, false
 	}
-	return p, snap, data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports), true
+	access := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports)
+	if p.ViewAsGroup != "" {
+		if access.Global && groupExists(snap.Groups, p.ViewAsGroup) {
+			access = data.Access{Groups: []string{p.ViewAsGroup}}
+		} else {
+			p.ViewAsGroup = ""
+		}
+	}
+	return p, snap, access, true
+}
+
+func groupExists(groups []fleet.Group, name string) bool {
+	for _, g := range groups {
+		if g.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// viewAs lets a global admin enter, switch, or exit "View as group admin of X" preview mode.
+func (s *Server) viewAs(w http.ResponseWriter, r *http.Request) {
+	p, err := s.Auth.Session(w, r)
+	if err != nil {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	if !s.Auth.CheckCSRF(r, p) {
+		auth.Error(w, http.StatusForbidden, "Invalid form token. Reload the page and try again.")
+		return
+	}
+	snap := s.Data.Current()
+	if snap == nil {
+		w.Header().Set("Retry-After", "30")
+		auth.ErrorTitled(w, http.StatusServiceUnavailable, "Still loading", "The app is still loading the reports. Try again in a minute.")
+		return
+	}
+	realAccess := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports)
+	if !realAccess.Global {
+		auth.Error(w, http.StatusForbidden, "Only global admins can preview another group's view.")
+		return
+	}
+	group := strings.TrimSpace(r.PostFormValue("group"))
+	if group != "" && !groupExists(snap.Groups, group) {
+		auth.Error(w, http.StatusBadRequest, fmt.Sprintf("Unknown group %q.", group))
+		return
+	}
+	if err := s.Auth.SetViewAs(w, r, p, group); err != nil {
+		auth.Error(w, http.StatusInternalServerError, "Can't update preview mode.")
+		return
+	}
+	dest := "/"
+	if group == "" {
+		dest = auth.SafeNext(r.PostFormValue("next"))
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // fail writes an error: a page, or for the API a JSON object.
@@ -327,6 +383,12 @@ type page struct {
 	BackToCurrent string
 	FilterChips   []filterChip
 	ClearFilters  string
+	// ViewAsGroup is non-empty when a global admin is previewing a group admin's view.
+	// RealGlobal is true when the signed-in caller's underlying access is global admin
+	// (even while previewing a group), and AllGroups lists every group they can preview.
+	ViewAsGroup string
+	RealGlobal  bool
+	AllGroups   []string
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -353,7 +415,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	vals.Set("by", by)
 	q, err := parseQuery(vals, now)
-	q.names, q.own = s.names(), v.Own()
+	q.names, q.own, q.csrf = s.names(), v.Own(), p.CSRF
 	if q.By == "user" && len(q.Accounts) == 0 {
 		// The users view lists one account; with only one to see, show it rather than ask.
 		if acc := accountsOf(v.Reports); len(acc) == 1 {
@@ -448,7 +510,15 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		nav = "spend"
 	}
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.ID, Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups)}
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.ID, Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups), ViewAsGroup: p.ViewAsGroup}
+	if snap := s.Data.Current(); snap != nil {
+		if v.Access.Global || data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports).Global {
+			pg.RealGlobal = true
+			for _, g := range snap.Groups {
+				pg.AllGroups = append(pg.AllGroups, g.Name)
+			}
+		}
+	}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)
 	}
