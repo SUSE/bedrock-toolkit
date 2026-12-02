@@ -263,9 +263,9 @@ type page struct {
 	Title string
 	// Nav is the sidebar entry of the page.
 	Nav string
-	// Crumbs are where the page is, never the page's title again: its section on a top-level page
-	// ("Fleet", "Fleet / Admin", none on your own pages), the trail on a deeper one
-	// ("Fleet / Setups / dev").
+	// Crumbs are shown only on deeper pages as a trail back to their parent (for example,
+	// "Setups / dev"). Top-level pages leave Crumbs empty because the sidebar and H1 already
+	// name the page.
 	Crumbs []crumb
 	View   string
 	Views  []string
@@ -440,8 +440,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		nav = "spend"
 	}
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.ID, Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups),
-		Crumbs: fleetCrumbs}
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.ID, Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups)}
 	for _, g := range v.Groups {
 		pg.Groups = append(pg.Groups, g.Name)
 	}

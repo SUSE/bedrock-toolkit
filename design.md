@@ -847,8 +847,8 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   database or the last bucket sync fails), then one account row (initials, name, role) that opens a
   menu (a `details` element, no ARIA menu role; app.js keeps `aria-expanded` and closes it on Esc or
   an outside click) with the theme (light, dark or system), docs, the version and Sign out. The top bar has the
-  breadcrumbs (where the page is, never its H1 again: the section on a top-level page, "Fleet" or
-  "Fleet / Admin", none on the person's own pages, the trail on a deeper one), a search (a `dialog` with an ARIA combobox and listbox, opened by its button or
+  breadcrumbs (shown only on deeper pages as a trail back to their parent, e.g. "Setups / dev";
+  empty on top-level pages where the sidebar and H1 already name the page), a search (a `dialog` with an ARIA combobox and listbox, opened by its button or
   ⌘K/Ctrl+K, over `/api/search`: the scope's installed setups, accounts, report users and models
   with spend this month or last, fetched once per page and filtered in the browser; `no-store`), a
   Needs attention popover (stale setups, setups whose daily usage stopped, each setup counted once

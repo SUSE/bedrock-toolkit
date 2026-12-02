@@ -78,12 +78,6 @@ func (pg page) AttentionCount() int {
 	return n
 }
 
-// The crumbs of a top-level page: its section, as its H1 names the page.
-var (
-	fleetCrumbs = []crumb{{"Fleet", "/"}}
-	adminCrumbs = []crumb{{"Fleet", "/"}, {"Admin", ""}}
-)
-
 // ScopeChip is the top bar's scope, what the person sees, never the page: "Global admin", the first
 // group (else account or setup) and how many more groups and accounts, or a Bedrock user's setup.
 func (pg page) ScopeChip() string {

@@ -143,8 +143,9 @@ var (
 	tagRE    = regexp.MustCompile(`<[^>]*>`)
 )
 
-// TestTopBarNamesPlaceAndScope: the crumbs say where a page is, never its title (the H1) again, and
-// the pill is the scope chip, the same on every page of a role, never the page's name.
+// TestTopBarNamesPlaceAndScope: top-level pages have no breadcrumbs (the sidebar and H1 already
+// name the page), deeper pages show a trail back to their parent, and the pill is the scope chip,
+// the same on every page of a role, never the page's name.
 func TestTopBarNamesPlaceAndScope(t *testing.T) {
 	a := newApp(t)
 	snap := snapshot()
@@ -158,9 +159,13 @@ func TestTopBarNamesPlaceAndScope(t *testing.T) {
 		pages  map[string]string // path: its crumbs
 	}{
 		{"global admin", signIn(t, "idp-admins"), "Global admin", map[string]string{
-			"/": "Fleet", "/setups": "Fleet", "/products": "Fleet", "/access": "Fleet / Admin", "/audit": "Fleet / Admin",
-			"/setups/444455556666/b1": "Fleet / Setups / b1", "/profile": ""}},
-		{"group admin", signIn(t, "idp-team-a"), "Group: team-a", map[string]string{"/": "Fleet", "/users": "Fleet", "/profile": ""}},
+			"/": "", "/setups": "", "/groups": "", "/users": "", "/regions": "", "/models": "", "/products": "",
+			"/spend": "", "/access": "", "/audit": "",
+			"/setups/444455556666/b1": "Setups / b1", "/profile": ""}},
+		{"group admin", signIn(t, "idp-team-a"), "Group: team-a", map[string]string{
+			"/": "", "/setups": "", "/users": "", "/setups/111122223333/a1": "Setups / a1", "/profile": ""}},
+		{"account admin", signIn(t, "idp-acct-b"), "Account: 444455556666", map[string]string{
+			"/": "", "/setups": "", "/users": "", "/setups/444455556666/b1": "Setups / b1", "/profile": ""}},
 		{"Bedrock user", signIn(t, "bedrock-user-b1-bsmith"), "Bedrock user · b1", map[string]string{"/me": "", "/profile": ""}},
 	} {
 		for path, crumbs := range c.pages {

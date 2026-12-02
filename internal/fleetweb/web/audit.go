@@ -58,7 +58,6 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	now := s.Now().UTC()
 	pg := s.page(p, v, query{By: "audit", Months: 6, Sort: "spend"}, now)
 	pg.Title, pg.Nav = "Sign-ins", "audit"
-	pg.Crumbs = adminCrumbs
 	a := &auditPage{Roles: auditRoles, Retention: retention(s.AuditRetention)}
 	pg.Audit = a
 	events, people, err := s.Store.AuditOptions(r.Context())

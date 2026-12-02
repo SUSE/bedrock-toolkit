@@ -67,7 +67,6 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	pg := s.page(p, v, query{By: "setup", Month: q.Month, Group: q.Group, Product: q.Product}, now)
 	pg.Title, pg.Nav, pg.Dash = "Dashboard", "dashboard", &d
 	pg.Pickers.Account, pg.Pickers.ID, _, _ = pickers(v, query{By: "dashboard", Accounts: q.Accounts, IDs: q.IDs}, s.names())
-	pg.Crumbs = []crumb{{"Fleet", ""}}
 	code := http.StatusOK
 	if err != nil {
 		pg.Error, code = err.Error(), http.StatusBadRequest
@@ -103,7 +102,6 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	now := s.Now().UTC()
 	pg := s.page(p, v, query{By: "setup"}, now)
 	pg.Title, pg.Nav = "Access", "access"
-	pg.Crumbs = adminCrumbs
 	a := &accessPage{GlobalRoles: s.GlobalRoles}
 	for _, g := range v.Groups {
 		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, Readers: g.Readers})

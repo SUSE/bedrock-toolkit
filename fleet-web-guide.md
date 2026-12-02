@@ -639,10 +639,9 @@ closes the menu. The button next to the logo collapses the sidebar to icons; the
 in this browser. The rail keeps the freshness icon (amber when stale) and your initials, which
 open the same menu.
 
-The top bar shows where you are on the left and three things on the right. Where you are is the
-page's section, as its title names the page: **Fleet** on the report pages, **Fleet / Admin** on
-Access and Sign-ins, nothing on your own pages (My usage, Your profile), and the trail on a deeper
-page (**Fleet / Setups / dev**).
+The top bar shows a breadcrumb trail on the left for deeper pages (such as **Setups / dev** on a
+setup page; top-level pages leave it empty because the sidebar and heading already name where you
+are) and three things on the right:
 
 - **Search** (or ⌘K on a Mac, Ctrl+K elsewhere) finds setups (by ID), accounts (by name or ID),
   users (by email) and models in your scope. Arrow keys move through the results, Enter opens one

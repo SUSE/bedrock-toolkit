@@ -180,6 +180,8 @@ A Setup Has Its Own Page
     Should Start With    ${h1}    dev
     ${tabs}=    Count Elements    nav.tabs
     Should Be Equal As Integers    ${tabs}    0
+    ${crumbs}=    Get Text    .crumbs
+    Should Be Equal    ${crumbs}    Setups / dev
     ${charts}=    Charts Should Render
     Should Be Equal As Integers    ${charts}    1
     Page Should Contain    us-west-2
@@ -573,7 +575,7 @@ Top Bar Search Opens What It Finds In Scope
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
     Should Be Equal    ${chip}    Global admin
     ${crumbs}=    Get Text    .crumbs
-    Should Be Equal    ${crumbs}    Fleet    a top-level page's crumbs are its section, not its title
+    Should Be Empty    ${crumbs}    top-level pages have no breadcrumbs; the sidebar and H1 name the page
     Sign In As    group
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
     Should Be Equal    ${chip}    Group: platform-team
