@@ -187,7 +187,7 @@ and the record is the role tag and CloudTrail. Pause overrides in the file (for 
 
 | Step | Creates or checks | Why |
 | --- | --- | --- |
-| 1.1 | A CUR 2.0 cost export `bedrock-cur-<id>` with caller identity, and its private bucket `bedrock-cur-<account>-<id>` (writable only by Data Exports, with any `cost_export.tags`) | The only source of who made each call, including calls no budget sees. Cost Explorer can't group by caller. |
+| 1.1 | A CUR 2.0 cost export `bedrock-cur-<id>` with caller identity, and its private bucket `bedrock-cur-<account>-<id>` (writable only by Data Exports, with any `cost_export.tags`); with `cost_export.shared_with`, checks another setup's instead ([section 10](#10-the-id-several-setups-in-one-account)) | The only source of who made each call, including calls no budget sees. Cost Explorer can't group by caller. |
 | 1.2 | The `bedrock-deny-<id>` policy (path `/bedrock/`) | The pause: one policy per setup that denies `bedrock:InvokeModel`, `InvokeModelWithResponseStream`, `CreateModelInvocationJob`, `CallWithBearerToken` and `bedrock-agentcore:InvokeGateway` (web search) |
 | 1.3 | The budget actions role `bedrock-budget-actions-<id>` | AWS Budgets needs a role to attach the policy. It may only attach and detach `bedrock-deny-<id>` on the id's roles under `/bedrock-users/<id>/` and on IAM users tagged `bedrock-admin:id=<id>`. |
 | 1.4 | The monthly Lambda `bedrock-monthly-unpause-<id>` (1024 MB), its schedule (06:00 UTC on the 1st) and the daily schedule `bedrock-daily-<id>` (07:00 UTC) | Re-arms every pause of the id's users each month, after saving a snapshot; writes each user's daily usage file and, with `report:`, sends the central report. See [section 8](#8-the-monthly-lambda-snapshots-and-central-reports). |
@@ -523,7 +523,8 @@ no Lambda code, and Step 1.4 shows a conflict.
 
 AWS Budgets keeps no history of limits or pause states, so the Lambda saves one before it re-arms:
 `s3://<bucket>/<snapshot_prefix>/YYYY-MM.json` in the cost export bucket (default prefix
-`bedrock-admin/snapshots`). The Lambda's role may write only there; the bucket is in the same
+`bedrock-admin/snapshots`, or `bedrock-admin/snapshots-<id>` for a setup with
+`cost_export.shared_with`, a sibling folder the owner's Lambda can't write). The Lambda's role may write only there; the bucket is in the same
 account, so the bucket policy needs no change.
 
 | Field | Content |
@@ -716,6 +717,22 @@ for teams with their own admins, models or settings.
   file has a role with the new id, names the old users missing from the file, and refuses
   `--delete-data` when both ids share the cost export bucket. Its report has status `moved` and
   `moved_to`, so `fleet report` shows the old setup as moved and leaves it out of the totals.
+- AWS allows five cost exports per account. A new setup with `cost_export.shared_with: <owner>`
+  reads the owner's export and bucket (their names default to the owner's) instead of making its
+  own:
+  - `plan`/`apply` never create or change them. They show `shared with <tag id>`, and a conflict
+    when they're missing, untagged or write elsewhere than `cost_export` says.
+  - Sharing is for new setups only: an id that already has `bedrock-cur-<id>`, or whose Lambda
+    reads another bucket, is a conflict; it moves to a new id that shares instead.
+  - The setups that read a bucket are the account's setups whose Lambda has it in
+    `SNAPSHOT_BUCKET`. While there are any, the owner can't rename the export or change its
+    destination (a conflict naming them).
+  - `uninstall` and `move` of the tag holder keep the export and bucket and retag both
+    `bedrock-admin:id=<first remaining reader>`, export first; `--delete-data` keeps the bucket. A
+    sharer's `uninstall` keeps them and, with `--delete-data`, deletes only its snapshot and usage
+    prefixes.
+  - Usage files are already per id (`bedrock-admin/usage/<id>/`), and the Lambda's permissions are
+    scoped to the id's prefixes, so sharers can't read or overwrite each other's files.
 - Shared by every setup in the account (org level): the `iamPrincipal/owner` cost allocation tag
   (Step 1.6) and the block on direct model calls, and Identity Center itself.
 
@@ -787,7 +804,7 @@ and a real AWS account:
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS |
-| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role, `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |

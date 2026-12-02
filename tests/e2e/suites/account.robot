@@ -1,7 +1,8 @@
 *** Settings ***
 Documentation       The account setup (Steps 1.1-1.8 but web search): apply, plan, drift, bedrock-admin block,
 ...                 doctor, models, export, central reporting (fleet init, apply, the daily Lambda report,
-...                 fleet report, by month), a second setup in the same account (setups lists both), and uninstall. The run's setup has
+...                 fleet report, by month), a second setup in the same account (setups lists both), a setup sharing
+...                 another's cost export, and uninstall. The run's setup has
 ...                 its own id (e2e<hex>) and is removed at the end, with its bucket.
 Resource            ../resources/common.resource
 Suite Setup         Start Account Run
@@ -304,6 +305,38 @@ Move Replaces Another Setup
     Plan Should Show No Changes
     [Teardown]    Run Keywords    Remove User    x    AND    Apply    rc=any
     ...    AND    Run Keyword If Test Failed    Admin    move    --from    ${old}    --yes    --delete-data    rc=any
+
+A New Setup Can Share Another's Cost Export
+    [Documentation]    With cost_export.shared_with, a setup reads the owner's export and bucket and makes
+    ...    neither. Uninstalling the owner keeps them for the sharer and hands it the id tag; the
+    ...    sharer's own uninstall --delete-data then removes them.
+    ${owner}=    Set Variable    ${ID}o
+    ${sharer}=    Set Variable    ${ID}s
+    ${fo}=    Write Config With Id    ${owner}
+    ${fs}=    Write Config With Id    ${sharer}    shared_with=${owner}
+    Admin    apply    --yes    config=${fo}
+    Admin    apply    --yes    config=${fs}
+    Lambda Should Exist    ${sharer}
+    Cost Export Should Not Exist    ${sharer}
+    Bucket Should Not Exist    ${sharer}
+    ${p}=    Admin    plan    --json    config=${fs}
+    Plan Should Have No Changes    ${p}
+    ${status}=    Evaluate    " ".join(str(i.get("status", "")) for i in $p["items"])
+    Should Contain    ${status}    shared with ${owner}
+    Admin    uninstall    --yes    --delete-data    config=${fo}
+    Lambda Should Not Exist    ${owner}
+    Cost Export Should Exist    ${owner}
+    Bucket Should Exist    ${owner}
+    Cost Export Id Tag Should Be    ${owner}    ${sharer}
+    Bucket Id Tag Should Be    ${owner}    ${sharer}
+    ${p}=    Admin    plan    --json    config=${fs}
+    Plan Should Have No Changes    ${p}
+    Admin    uninstall    --yes    --delete-data    config=${fs}
+    Cost Export Should Not Exist    ${owner}
+    Bucket Should Not Exist    ${owner}
+    Lambda Should Not Exist    ${sharer}
+    [Teardown]    Run Keywords    Admin    uninstall    --yes    --delete-data    config=${fs}    rc=any
+    ...    AND    Admin    uninstall    --yes    --delete-data    config=${fo}    rc=any
 
 Uninstall Keeps The Bucket
     Admin    uninstall    --yes

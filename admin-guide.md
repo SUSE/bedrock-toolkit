@@ -410,9 +410,10 @@ users:                          # or: users: !include users.yaml
 | `additional_notify_emails` | Optional list of email addresses for spend alerts and budget-triggered pauses. A user's list adds to `defaults.additional_notify_emails`; `[]` adds nothing and does not remove defaults. Duplicates are ignored, including the primary `notify` address, and recipient comparisons ignore case. AWS Budgets allows up to 10 distinct email recipients in total. |
 | `iam_user` (per user) | Optional. An existing IAM user the user signs in with instead of (or as well as) SSO; see [IAM users](#users-without-sso-iam-users). Letters, digits and `+=,.@_-`, up to 64. Each IAM user may belong to one user. |
 | `name` (per user) | Overrides the name derived from the email (`achen@example.com` → `achen`). At most 30 characters, so the role name fits IAM's 64. The role is `bedrock-user-<id>-<name>`, the budget `bedrock-<id>-<name>`. |
-| `cost_export.bucket` | Default `bedrock-cur-<account>-<id>`. |
-| `cost_export.name` | Export name. Default `bedrock-cur-<id>`. |
-| `cost_export.snapshot_prefix` | Where the Lambda writes snapshots in the bucket. Default `bedrock-admin/snapshots`. |
+| `cost_export.bucket` | Default `bedrock-cur-<account>-<id>` (the `shared_with` id when set). |
+| `cost_export.name` | Export name. Default `bedrock-cur-<id>` (the `shared_with` id when set). |
+| `cost_export.shared_with` | Optional, for a new setup only. The id of another setup in the account whose cost export and bucket this setup reads instead of making its own; see [More than five setups in one account](#more-than-five-setups-in-one-account). Not with `cost_export.tags`. |
+| `cost_export.snapshot_prefix` | Where the Lambda writes snapshots in the bucket. Default `bedrock-admin/snapshots`, or `bedrock-admin/snapshots-<id>` with `shared_with`. |
 | `cost_export.tags` | Optional. Extra tags on the cost export bucket, as a map. Use it when a cleanup job in your org deletes buckets without a certain tag, for example `tags: {pcw_ignore: "1"}`. `apply` sets them when it creates the bucket and adds missing or changed ones later; it never removes tags. At most 49 (S3 allows 50 tags per bucket and bedrock-admin uses one for `bedrock-admin:id`); keys may not start with `aws:` or be `bedrock-admin:id`. |
 | `report.bucket`, `report.region` | Optional. The central report bucket and its region, from your central admin; see [Central reporting](#central-reporting-optional). Both or neither. |
 | `report.include_emails` | Default false. True also sends each user's email, product, set up and paused. |
@@ -1116,7 +1117,7 @@ bedrock-admin uninstall          # add --delete-data to also delete the cost exp
 <summary>Details</summary>
 
 `uninstall` removes this id's schedules, Lambda, roles, `bedrock-deny-<id>`, web search gateway and
-cost export, and sends a last central report marked `uninstalled` when `report:` is set. Other setups in the account are left alone. It asks first; without a terminal it needs `--yes`.
+cost export, and sends a last central report marked `uninstalled` when `report:` is set. Other setups in the account are left alone; a cost export and bucket they [share](#more-than-five-setups-in-one-account) are kept for them. It asks first; without a terminal it needs `--yes`.
 
 It refuses while personal roles remain:
 
@@ -1141,7 +1142,8 @@ AWS account could claim it. In a terminal, `uninstall` asks again before deletin
 Each `bedrock.yaml` is one setup, named by its `id`. Every name `apply` creates
 ends in the id, and everything is tagged `bedrock-admin:id` with it (schedules can't be tagged, so
 the id is in the schedule's description). So several setups can share one AWS account, each with its
-own users, budgets, `models:`, pause policy, monthly Lambda, cost export and bucket:
+own users, budgets, `models:`, pause policy, monthly Lambda, cost export and bucket (a new setup can
+[share another's cost export](#more-than-five-setups-in-one-account)):
 
 Several teams don't need several setups. If one admin runs them all and they can share `models:`
 and the pause policy, keep one setup and give each team's users their own `product:`: spend is
@@ -1239,6 +1241,34 @@ old cost export bucket unless you pass `--delete-data`, and refuses `--delete-da
 setup writes to the same bucket. Its last central report is marked `moved`, so `fleet report` shows
 the old setup as `moved to <new>` until the month ends, and leaves it out of the totals; its months
 stay in the usage views.
+
+### More than five setups in one account
+
+AWS allows five cost exports per account, so a sixth setup's `apply` fails with
+`ServiceQuotaExceededException: Account has reached the resource limit of 5`. First consider one
+setup with a `product:` per team (above). Otherwise, let the new setup read an existing setup's cost
+export instead of making its own:
+
+```yaml
+id: team6
+cost_export:
+  shared_with: team1    # reads bedrock-cur-team1 in bedrock-cur-<account>-team1
+```
+
+- `apply` doesn't create or change the export or bucket; `plan` shows them as `shared with team1`.
+  Set up `team1` first. If `team1` set `cost_export.name`, `bucket` or `prefix`, set the same values.
+- The new setup writes its snapshots to `bedrock-admin/snapshots-team6` and its users' usage files
+  under `bedrock-admin/usage/team6/`, so neither setup reads or overwrites the other's.
+- `team1` can't rename the export or point it at another bucket while other setups read it; `plan`
+  shows that as a conflict naming them.
+- Uninstalling or moving `team1` keeps the export and bucket for the setups still reading them and
+  tags them `bedrock-admin:id=<first of them>` (`--delete-data` keeps the bucket too). Uninstalling
+  `team6` keeps them; with `--delete-data` it deletes only `team6`'s snapshots and usage files.
+- Sharing is for new setups only: `plan` refuses `shared_with` for an id that already has its own
+  export. To free an export, set up a new id with `shared_with` and `move` the old one to it, as in
+  [List, change or remove a setup](#list-change-or-remove-a-setup).
+- Every admin of a setup that reads or owns a shared export needs this version of `bedrock-admin`:
+  an older one doesn't know `shared_with` and would delete the owner's export on `uninstall`.
 
 ## Several accounts
 
@@ -1351,6 +1381,7 @@ The end-to-end tests run the real binaries against a real AWS account, by hand, 
 | Capture an account in a file | `bedrock-admin export > bedrock.yaml` |
 | Check my setup | `bedrock-admin doctor` |
 | Stop direct model calls | `bedrock-admin block policy`, send the file to your org admin; then `bedrock-admin block status` |
+| Set up past five setups in an account | `cost_export: {shared_with: <id>}` in the new file, then `apply` |
 | Move users to a new id | New `id:`, `apply`, users rerun `bedrock setup --id <new> --yes`, then `bedrock-admin move --from <old>` |
 | Remove everything | `users: []`, `bedrock-admin apply --yes`, then `bedrock-admin uninstall` |
 | Set up a user's machine | The commands `apply` printed (the user runs them) |

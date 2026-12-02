@@ -320,12 +320,14 @@ class BedrockE2E:
         path.write_text(text)
         return str(path)
 
-    def write_config_with_id(self, id_, *xs, name=None):
+    def write_config_with_id(self, id_, *xs, name=None, shared_with=None):
         """Writes a copy of the config with another id (a second setup in the account) and users xs;
-        returns its path."""
+        with shared_with, the setup reads that id's cost export. Returns its path."""
         cfg = json.loads(json.dumps(self.cfg))
         cfg["id"] = id_
         cfg["users"] = [{"email": self.user_email(x)} for x in xs]
+        if shared_with:
+            cfg["cost_export"] = {"shared_with": shared_with}
         return self.write_config(name or f"{id_}.yaml", cfg)
 
     # ---------------------------------------------------------------- running the CLIs
@@ -692,6 +694,28 @@ class BedrockE2E:
         name = self.names(id_)["export"]
         if name in self._exports():
             raise Failure(f"cost export {name} still exists")
+
+    def cost_export_id_tag_should_be(self, owner, value):
+        """The bedrock-admin:id tag of setup owner's cost export."""
+        c = self._session("admin").client("bcm-data-exports", region_name="us-east-1")
+        name = self.names(owner)["export"]
+        arns = [e["ExportArn"] for p in c.get_paginator("list_exports").paginate() for e in p["Exports"]
+                if e["ExportName"] == name]
+        if not arns:
+            raise Failure(f"no cost export {name}")
+        tags = {t["Key"]: t["Value"] for t in c.list_tags_for_resource(ResourceArn=arns[0])["ResourceTags"]}
+        if tags.get("bedrock-admin:id") != value:
+            raise Failure(f"cost export {name}: id tag {tags.get('bedrock-admin:id')!r}, expected {value!r}")
+
+    def bucket_id_tag_should_be(self, owner, value):
+        """The bedrock-admin:id tag of setup owner's cost export bucket."""
+        bucket = self.names(owner)["bucket"]
+        s3 = self._session("admin").client("s3")
+        region = s3.get_bucket_location(Bucket=bucket).get("LocationConstraint") or "us-east-1"
+        tags = self._session("admin").client("s3", region_name=region).get_bucket_tagging(Bucket=bucket)["TagSet"]
+        got = {t["Key"]: t["Value"] for t in tags}.get("bedrock-admin:id")
+        if got != value:
+            raise Failure(f"bucket {bucket}: id tag {got!r}, expected {value!r}")
 
     def cost_allocation_tag_should_be_active(self, key="iamPrincipal/owner"):
         ce = self._session("admin").client("ce", region_name="us-east-1")
