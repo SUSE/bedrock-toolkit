@@ -372,6 +372,9 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, p Principal, next 
 	// A person without access gets a session too: every page then says who they are and how to get
 	// access, and the access is resolved again on every request.
 	a.setCookie(w, a.session, v, int(a.cfg.SessionTTL/time.Second))
+	// One-shot marker read and cleared by app.js so in-app Back/Forward starts empty after a fresh
+	// sign-in and never reaches pages visited before that sign-in.
+	a.setFreshLoginCookie(w, 300)
 	if roles == "" {
 		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no access for "+p.ARN
 	} else {
@@ -410,6 +413,7 @@ func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 		a.audit(r.Context(), ev)
 	}
 	a.setCookie(w, a.session, "", -1)
+	a.setFreshLoginCookie(w, -1)
 	http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
 }
 
@@ -491,6 +495,19 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) (ip, raw string) {
 func (a *Auth) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true,
 		Secure: a.secure, SameSite: http.SameSiteLaxMode})
+}
+
+// FreshLoginCookie is the non-HttpOnly one-shot cookie set on sign-in and consumed by app.js to
+// reset the tab's in-app page history stack.
+const FreshLoginCookie = "bedrock_fleet_fresh_login"
+
+func (a *Auth) setFreshLoginCookie(w http.ResponseWriter, maxAge int) {
+	val := "1"
+	if maxAge < 0 {
+		val = ""
+	}
+	http.SetCookie(w, &http.Cookie{Name: FreshLoginCookie, Value: val, Path: "/", MaxAge: maxAge,
+		HttpOnly: false, Secure: a.secure, SameSite: http.SameSiteLaxMode})
 }
 
 // seal encrypts v; name is authenticated too, so one cookie can't stand in for another.

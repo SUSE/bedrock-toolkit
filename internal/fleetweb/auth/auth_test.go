@@ -399,6 +399,15 @@ func TestDevSignIn(t *testing.T) {
 	if err != nil || resp.Header.Get("Location") != "/setups?by=user" {
 		t.Fatalf("dev sign-in next: %v %v", err, resp.Header)
 	}
+	var fresh *http.Cookie
+	for _, ck := range resp.Cookies() {
+		if ck.Name == FreshLoginCookie {
+			fresh = ck
+		}
+	}
+	if fresh == nil || fresh.Value != "1" || fresh.HttpOnly || fresh.MaxAge <= 0 {
+		t.Fatalf("expected non-HttpOnly fresh-login marker cookie on sign-in, got %+v", fresh)
+	}
 	p := me(t, c, ap.srv.URL+"/")
 	if p == nil || p.ARN != "arn:aws:sts::"+acct+":assumed-role/AWSReservedSSO_Admin_abc/dev@localhost" {
 		t.Fatalf("dev sign-in: %+v", p)

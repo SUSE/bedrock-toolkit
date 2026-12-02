@@ -641,7 +641,8 @@ open the same menu.
 
 The top bar has **Back and Forward** (`‹` `›`, when JavaScript is on) at its left start — moving
 through pages you have visited in this tab without leaving the app or returning to sign-in (below
-640 px wide, only Back is shown) — followed by a breadcrumb trail on deeper pages (such as
+640 px wide, only Back is shown; the stack survives reloads in the same tab and clears on sign-out
+or a fresh sign-in) — followed by a breadcrumb trail on deeper pages (such as
 **Setups / dev** on a setup page; top-level pages leave it empty because the sidebar and heading
 already name where you are). On the right sit:
 

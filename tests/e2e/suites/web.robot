@@ -583,10 +583,12 @@ Top Bar Search Opens What It Finds In Scope
     ${before_nav}=    Run JavaScript    location.pathname + location.search
     Click And Wait For Navigation    nav a[href="/setups"]
     Click And Wait For Navigation    nav a[href="/users"]
+    Reload Page
+    Wait Until Visible    \#histnav
     ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
     Should Be True    ${fwd_disabled}    forward is disabled at the end of history
     ${back_disabled}=    Run JavaScript    document.getElementById("hist-back").disabled
-    Should Not Be True    ${back_disabled}    back is enabled after navigating
+    Should Not Be True    ${back_disabled}    back stays enabled after a reload
     Click And Wait For Navigation    \#hist-back
     ${path}=    Current Path
     Should Be Equal    ${path}    /setups
@@ -599,6 +601,11 @@ Top Bar Search Opens What It Finds In Scope
     ${path}=    Current Path
     Should Be Equal    ${path}    /setups
     Sign In As    group
+    Wait Until Visible    \#histnav
+    ${back_disabled}=    Run JavaScript    document.getElementById("hist-back").disabled
+    ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
+    Should Be True    ${back_disabled}    back is disabled on the first page after a fresh sign-in
+    Should Be True    ${fwd_disabled}    forward is disabled on the first page after a fresh sign-in
     ${chip}=    Get Text    .scope >> span[aria-hidden=true]
     Should Be Equal    ${chip}    Group: platform-team
     Wait Until Visible    \#find-open

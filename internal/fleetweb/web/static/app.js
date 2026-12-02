@@ -491,8 +491,18 @@
   // (never off-site or back to sign-in), keeping query-string filter/month/sort changes as steps.
   function histNav() {
     var wrap = document.getElementById("histnav"), back = document.getElementById("hist-back"), fwd = document.getElementById("hist-fwd");
-    if (!wrap || !back || !fwd) return;
     var key = "bedrock-fleet:hist", dirKey = "bedrock-fleet:hist-dir", max = 50;
+    function clearHist() {
+      try { sessionStorage.removeItem(key); sessionStorage.removeItem(dirKey); } catch (e) {}
+    }
+    document.querySelectorAll('form[action="/logout"]').forEach(function (f) {
+      f.addEventListener("submit", clearHist);
+    });
+    if (!wrap || !back || !fwd) return;
+    if (/(?:^|;\s*)bedrock_fleet_fresh_login=1(?:;|$)/.test(document.cookie)) {
+      document.cookie = "bedrock_fleet_fresh_login=; Path=/; Max-Age=0; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+      clearHist();
+    }
     function allowed(path) {
       return path && path.charAt(0) === "/" && path.charAt(1) !== "/" &&
         !/^\/(login|logout|callback|auth)(\/|\?|$)/.test(path);
