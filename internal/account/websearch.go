@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	actypes "github.com/aws/aws-sdk-go-v2/service/bedrockagentcorecontrol/types"
 
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/iamrole"
 	"github.com/SUSE/bedrock-toolkit/internal/plan"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
@@ -218,4 +220,39 @@ func roleNotReady(err error) bool {
 func isUnsupportedRegion(err error) bool {
 	m := strings.ToLower(err.Error())
 	return strings.Contains(m, "no such host") || strings.Contains(m, "unknownendpoint") || strings.Contains(m, "not supported")
+}
+
+// DeployedWebSearch reads the deployed web_search settings for id in region from AgentCore
+// (falling back to the Lambda's REPORT_SETUP when AgentCore cannot be queried).
+func DeployedWebSearch(ctx context.Context, c *awsx.Clients, id, region string) (config.WebSearch, error) {
+	if !slices.Contains(config.WebSearchRegions, region) {
+		return config.WebSearch{}, nil
+	}
+	if c.AgentCore == nil {
+		if c.Lambda != nil && DeployedWebSearchFlag(ctx, c.Lambda, id) {
+			return config.WebSearch{Enabled: true}, nil
+		}
+		return config.WebSearch{}, nil
+	}
+	g, err := websearch.FindGateway(ctx, c.AgentCore, policy.WebSearchGateway(id))
+	if err != nil {
+		if awsx.IsAccessDenied(err) || isUnsupportedRegion(err) {
+			if c.Lambda != nil && DeployedWebSearchFlag(ctx, c.Lambda, id) {
+				return config.WebSearch{Enabled: true}, nil
+			}
+			return config.WebSearch{}, nil
+		}
+		return config.WebSearch{}, err
+	}
+	if g == nil || (g.OwnerID != "" && g.OwnerID != id) {
+		return config.WebSearch{}, nil
+	}
+	ws := config.WebSearch{Enabled: true}
+	t, err := websearch.FindTarget(ctx, c.AgentCore, g.ID, policy.WebSearchTarget)
+	if err == nil && t != nil && len(t.Exclude) > 0 {
+		ex := slices.Clone(t.Exclude)
+		slices.Sort(ex)
+		ws.ExcludeDomains = ex
+	}
+	return ws, nil
 }

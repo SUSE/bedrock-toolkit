@@ -439,3 +439,20 @@ func DeployedDisplayID(ctx context.Context, l interface {
 	}
 	return s.DisplayID
 }
+
+// DeployedWebSearchFlag reports whether the id's deployed Lambda REPORT_SETUP env has web_search: true.
+func DeployedWebSearchFlag(ctx context.Context, l interface {
+	GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
+}, id string) bool {
+	f, err := l.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(policy.LambdaName(id))})
+	if err != nil || f.Environment == nil || f.Environment.Variables[EnvReportSetup] == "" {
+		return false
+	}
+	var s struct {
+		WebSearch bool `json:"web_search"`
+	}
+	if json.Unmarshal([]byte(f.Environment.Variables[EnvReportSetup]), &s) != nil {
+		return false
+	}
+	return s.WebSearch
+}

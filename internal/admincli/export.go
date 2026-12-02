@@ -431,8 +431,9 @@ func sharedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) (b
 	return true, nil
 }
 
-// deployedSettings fills the cost export and report settings that cfg doesn't set from what the
-// account has for cfg.ID: the cost export named for the id and the Lambda's report settings.
+// deployedSettings fills the cost export, report and web_search settings that cfg doesn't set from
+// what the account has for cfg.ID: the cost export named for the id (or shared via the Lambda), the
+// Lambda's report settings, and the AgentCore web search gateway.
 func deployedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) error {
 	if cfg.CostExport.Name == "" {
 		cfg.CostExport.Name = policy.ExportName(cfg.ID)
@@ -443,17 +444,21 @@ func deployedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) 
 			return err
 		}
 		if arn == "" {
-			if ok, err := sharedSettings(ctx, c, cfg); err != nil || ok {
+			ok, err := sharedSettings(ctx, c, cfg)
+			if err != nil {
 				return err
 			}
-			return fmt.Errorf("no cost export named %s; pass -f with a file that sets cost_export", cfg.CostExport.Name)
+			if !ok {
+				return fmt.Errorf("no cost export named %s; pass -f with a file that sets cost_export", cfg.CostExport.Name)
+			}
+		} else {
+			x, err := c.Exports.GetExport(ctx, &bcmdataexports.GetExportInput{ExportArn: aws.String(arn)})
+			if err != nil {
+				return err
+			}
+			d := x.Export.DestinationConfigurations.S3Destination
+			cfg.CostExport.Bucket, cfg.CostExport.Prefix = aws.ToString(d.S3Bucket), aws.ToString(d.S3Prefix)
 		}
-		x, err := c.Exports.GetExport(ctx, &bcmdataexports.GetExportInput{ExportArn: aws.String(arn)})
-		if err != nil {
-			return err
-		}
-		d := x.Export.DestinationConfigurations.S3Destination
-		cfg.CostExport.Bucket, cfg.CostExport.Prefix = aws.ToString(d.S3Bucket), aws.ToString(d.S3Prefix)
 	}
 	if !cfg.Report.Enabled() {
 		r, err := account.DeployedReport(ctx, c.Lambda, cfg.ID)
@@ -461,6 +466,13 @@ func deployedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) 
 			return err
 		}
 		cfg.Report = r
+	}
+	if !cfg.WebSearch.Enabled {
+		ws, err := account.DeployedWebSearch(ctx, c, cfg.ID, cfg.Region)
+		if err != nil {
+			return err
+		}
+		cfg.WebSearch = ws
 	}
 	return nil
 }
