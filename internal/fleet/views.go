@@ -170,10 +170,13 @@ func SummarizeGroup(g Group, reports []Report, us map[string]*usage.FleetUsage, 
 		}
 		row.Setups++
 		row.Onboarded += r.Users.Onboarded
-		if r.Month == month {
+		u := us[Key(r.Account, r.ID)]
+		if u != nil && u.Month == month {
+			row.SpendUSD += Tracked(u, Pick{})
+		} else if r.Month == month {
 			row.SpendUSD += r.SpendUSD
 		}
-		if n, _, ok := Active(us[Key(r.Account, r.ID)], month); ok {
+		if n, _, ok := Active(u, month); ok {
 			if row.Active == nil {
 				row.Active = new(int)
 			}

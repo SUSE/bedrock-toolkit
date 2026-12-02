@@ -3,6 +3,8 @@ package fleet
 import (
 	"strings"
 	"testing"
+
+	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
 
 func TestNoPeopleWhy(t *testing.T) {
@@ -41,5 +43,37 @@ func TestListUsersGroupsCountsOnly(t *testing.T) {
 	}
 	if got := out.CountsOnly[0].Summary(); !strings.HasPrefix(got, "2 setups (10 onboarded users) send counts only, so their users aren't listed") {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestSummarizeGroupUsesMonthlyUsage(t *testing.T) {
+	g := Group{Name: "dev-test", Members: []string{"111122223333/a", "444455556666/b"}}
+	reports := []Report{
+		{Account: "111122223333", ID: "a", Status: StatusActive, Month: "2026-12", SpendUSD: 0, Users: Counts{Onboarded: 10}},
+		{Account: "444455556666", ID: "b", Status: StatusActive, Month: "2026-12", SpendUSD: 5, Users: Counts{Onboarded: 20}},
+	}
+	us := map[string]*usage.FleetUsage{
+		Key("111122223333", "a"): {
+			Month: "2026-11", AsOf: "2026-11-30T21:00:00Z",
+			Days:     []usage.FleetDay{{Date: "2026-11-15", TrackedUSD: 227.0}},
+			Products: []usage.FleetProduct{{Product: "suseai", TrackedUSD: 227.0, ActiveUsers: 4, Onboarded: 10}},
+		},
+		Key("444455556666", "b"): {
+			Month: "2026-11", AsOf: "2026-11-30T21:00:00Z",
+			Days:     []usage.FleetDay{{Date: "2026-11-20", TrackedUSD: 44.0}},
+			Products: []usage.FleetProduct{{Product: "trento", TrackedUSD: 44.0, ActiveUsers: 8, Onboarded: 20}},
+		},
+	}
+	got := SummarizeGroup(g, reports, us, "2026-11")
+	if got.SpendUSD != 271.0 {
+		t.Errorf("SpendUSD = %.2f, want 271.00", got.SpendUSD)
+	}
+	if got.Active == nil || *got.Active != 12 {
+		t.Errorf("Active = %v, want 12", got.Active)
+	}
+	// Without monthly usage, fall back to report spend when report.Month matches.
+	gotFallback := SummarizeGroup(g, reports, nil, "2026-12")
+	if gotFallback.SpendUSD != 5.0 {
+		t.Errorf("fallback SpendUSD = %.2f, want 5.00", gotFallback.SpendUSD)
 	}
 }
