@@ -48,7 +48,7 @@ The Dashboard Shows Cards And Charts
     END
     ${rows}=    Count Elements    table#setups tbody tr
     Should Be Equal As Integers    ${rows}    4    the four installed setups; the removed two are hidden
-    ${setup_card}=    Count Elements    #card-by-setup .hb a
+    ${setup_card}=    Count Elements    \#card-by-setup .hb a
     Should Be Equal As Integers    ${setup_card}    4    By setup card lists each visible setup as a link
     Page Should Contain    platform
     ${admin}=    Count Elements    aside nav a[href="/access"]
