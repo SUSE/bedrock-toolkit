@@ -92,10 +92,17 @@ const SpendFromUsage = "usage"
 const UsageFreshness = 48 * time.Hour
 
 // exportBehind is whether u's cost export was last written more than UsageFreshness before the run
-// that read it: AWS stopped delivering it. False when the file doesn't say.
+// that read it, or a modern daily run (UpdatedAt set) found no export for the month at all more
+// than UsageFreshness into the month: AWS stopped delivering it or the export is missing.
 func exportBehind(u *usage.FleetUsage) bool {
-	e := u.Exported()
-	return !e.IsZero() && u.Refreshed().Sub(e) > UsageFreshness
+	if e := u.Exported(); !e.IsZero() {
+		return u.Refreshed().Sub(e) > UsageFreshness
+	}
+	if u.UpdatedAt == "" || u.AsOf != "" {
+		return false
+	}
+	start, err := time.Parse("2006-01", u.Month)
+	return err == nil && u.Refreshed().Sub(start) > UsageFreshness
 }
 
 // UseTrackedSpend replaces each report's spend, and its products' spend, with the tracked spend of
@@ -326,7 +333,11 @@ func StoppedExports(reports []Report, us map[string]*usage.FleetUsage) []Stopped
 		case ref.Sub(at) > UsageFreshness:
 			out = append(out, Stopped{Account: r.Account, ID: r.ID, Cause: StoppedRun, Since: at.UTC().Format(time.RFC3339)})
 		case exportBehind(u):
-			out = append(out, Stopped{Account: r.Account, ID: r.ID, Cause: StoppedExport, Since: u.Exported().UTC().Format(time.RFC3339)})
+			since := ""
+			if e := u.Exported(); !e.IsZero() {
+				since = e.UTC().Format(time.RFC3339)
+			}
+			out = append(out, Stopped{Account: r.Account, ID: r.ID, Cause: StoppedExport, Since: since})
 		}
 	}
 	slices.SortFunc(out, func(a, b Stopped) int {
@@ -359,6 +370,9 @@ func StoppedUsage(reports []Report, us, own map[string]*usage.FleetUsage, month 
 // run that fails (it checks the resources, which are fine). A later report from apply doesn't mean the daily run
 // works: apply writes the report, not the usage.
 func StoppedWhy(r Report, cause, since string) string {
+	if cause == StoppedExport && since == "" {
+		return "AWS hasn't written a cost export for this month; check the export in that account (bedrock-admin doctor)"
+	}
 	t, err := time.Parse(time.RFC3339, since)
 	if err != nil {
 		return ""

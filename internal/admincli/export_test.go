@@ -323,3 +323,20 @@ func TestDeployedSettingsExportPlanRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip invoke policy drifted from live web_search=true state")
 	}
 }
+
+func TestAccountConflicts(t *testing.T) {
+	p := &plan.Plan{Items: []*plan.Item{
+		{Section: "account", Step: "1.1", Target: "cost export bucket bedrock-cur-111122223333-old", Op: plan.Conflict},
+		{Section: "account", Step: "1.1", Target: "cost export bedrock-cur-old", Op: plan.Conflict},
+		{Section: "account", Step: "1.4", Target: "Lambda bedrock-monthly-unpause-acme", Op: plan.Create},
+		{Section: "users", Target: "alice@example.com", Op: plan.Conflict},
+	}}
+	got := accountConflicts(p)
+	want := []string{
+		"Step 1.1 cost export bucket bedrock-cur-111122223333-old",
+		"Step 1.1 cost export bedrock-cur-old",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("accountConflicts = %v, want %v", got, want)
+	}
+}

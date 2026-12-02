@@ -673,7 +673,7 @@ role to the account (`fleet account set`, below).
   older files, its S3 LastModified) is over 2 days behind the newest file or the setup's own report
   (`fleet.StoppedUsage`; in the current month a setup without a file yet is checked with its
   report's month's file), and `export stopped` when its `export_at` is over 2 days behind its
-  `updated_at`; a note says since when, and the JSON lists them under `stopped`. The last charge
+  `updated_at`, or missing altogether more than 2 days into the month on a modern daily run; a note says since when (or that no export was written for the month), and the JSON lists them under `stopped`. The last charge
   (`as_of`) doesn't count: a setup with little use has an old one. `--by user` lists users, one line each (account, id, email,
   product, kind, set up, paused, regions called from, budget spend and limit, forecast), of the active setups in the `--account` accounts only (required; with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
   (`include_emails` false, or missing: an older version). It refuses `--format`, which holds no

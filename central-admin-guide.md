@@ -210,7 +210,7 @@ Lambda in that account, in the CloudWatch log group the note names
 (`/aws/lambda/bedrock-monthly-unpause-<id>`): `bedrock-admin doctor` checks the Lambda's resources,
 not its runs, so it can be all green while every run fails. See
 [A daily run that fails](admin-guide.md#a-daily-run-that-fails) for the fix. `export stopped` means the Lambda runs, but the AWS cost export
-it reads hasn't been written for over 2 days: check the export in that account, also with
+it reads hasn't been written for over 2 days (or hasn't been written at all more than 2 days into the month): check the export in that account, also with
 `bedrock-admin doctor`. Either way the setup's spend after that date is missing, and `--json` lists
 it under `stopped`. A setup with little use isn't flagged: its last charge (`as_of`) can be weeks
 old while its daily run still rewrites the file each day.

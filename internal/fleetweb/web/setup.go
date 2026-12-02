@@ -165,11 +165,14 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		return map[string]*usage.FleetUsage{k: u}
 	}
 	main := monthSeries(one(cur), q.Month, fleet.Pick{}, now)
-	if at := p.Detail.Stats.StoppedAt; len(at) >= len("2006-01-02") {
-		// After its export stopped, the setup's spend is unknown, not $0.
-		last := at[:len("2006-01-02")]
+	if p.Detail.Stats.StoppedCause != "" {
+		// After its export stopped (or when no export was written for the month), spend is unknown, not $0.
+		last := ""
+		if len(p.Detail.Stats.StoppedAt) >= len("2006-01-02") {
+			last = p.Detail.Stats.StoppedAt[:len("2006-01-02")]
+		}
 		for i := range main.Daily {
-			if fmt.Sprintf("%s-%02d", q.Month, i+1) > last {
+			if last == "" || fmt.Sprintf("%s-%02d", q.Month, i+1) > last {
 				main.Daily[i], main.Cumul[i] = nil, nil
 			}
 		}

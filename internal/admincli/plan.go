@@ -31,6 +31,16 @@ func needsYes(p *plan.Plan) []string {
 	return out
 }
 
+func accountConflicts(p *plan.Plan) []string {
+	var out []string
+	for _, it := range p.Items {
+		if it.Section == "account" && it.Op == plan.Conflict {
+			out = append(out, itemLabel(it))
+		}
+	}
+	return out
+}
+
 // accountEnv is the account setup as this bedrock-admin wants it; plan, apply, doctor and uninstall
 // must agree on it (the Lambda's settings include the version). out gets progress, or nil.
 func (a *App) accountEnv(cfg *config.Config, c *awsx.Clients, out io.Writer) *account.Env {
@@ -182,6 +192,13 @@ Exit 2 when something is still pending afterwards (for example a conflict, or a 
 					return cli.Exit(cli.Problem)
 				}
 				return nil
+			}
+			if conflicts := accountConflicts(p); len(conflicts) > 0 {
+				if !a.JSON {
+					plan.Render(a.Out, p, true)
+				}
+				return &cli.ExitError{Code: cli.Problem, Err: fmt.Errorf("account setup has conflicts (%s); resolve them first, nothing was changed",
+					strings.Join(conflicts, ", "))}
 			}
 			if needYes := needsYes(p); len(needYes) > 0 && !a.Yes {
 				if !a.JSON {

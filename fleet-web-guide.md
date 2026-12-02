@@ -698,7 +698,8 @@ when the setup's daily run last wrote its file (`updated_at`) more than 2 days b
 file in view or, for a setup on its own, before its own latest report: its status reads **daily
 run stopped**, and the notice says since when and to check the errors of the setup's daily-run
 Lambda in that account, naming its CloudWatch log group. A report from a manual `apply` doesn't count as a run. When the run is
-fine but the AWS cost export it reads is over 2 days older than the run, the status reads
+fine but the AWS cost export it reads is over 2 days older than the run (or missing altogether
+more than 2 days into the month), the status reads
 **export stopped**. The last charge doesn't count, so a setup with little use isn't flagged. Such
 a setup has no forecast, and its days after its usage stopped show **—** rather than $0, here and
 in `bedrock-fleet show`.

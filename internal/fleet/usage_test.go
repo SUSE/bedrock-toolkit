@@ -230,4 +230,23 @@ func TestStoppedUsageByDailyRun(t *testing.T) {
 	if got := StoppedUsage(rs[:2:2], cur, own, "2026-04", june); len(got) != 0 {
 		t.Errorf("past month: %+v", got)
 	}
+	// A modern daily run (UpdatedAt set) that found no cost export for the month at all is flagged
+	// once more than UsageFreshness (48h) into the month, and its spend isn't treated as tracked.
+	usMissing := map[string]*usage.FleetUsage{
+		Key("1", "busy"):    us[Key("1", "busy")],
+		Key("4", "missing"): at(&usage.FleetUsage{Account: "4", ID: "missing", Month: "2026-05"}, fresh, ""),
+	}
+	rsMissing := []Report{
+		rs[0],
+		{Account: "4", ID: "missing", Month: "2026-05", Status: StatusActive, Source: SourceLambda, ReportedAt: now},
+	}
+	if got := StoppedUsage(rsMissing, usMissing, nil, "2026-05", now); len(got) != 1 || got[0].ID != "missing" || got[0].Cause != StoppedExport || got[0].Since != "" {
+		t.Fatalf("missing export mid-month: %+v", got)
+	} else if w := StoppedWhy(rsMissing[1], got[0].Cause, got[0].Since); w != "AWS hasn't written a cost export for this month; check the export in that account (bedrock-admin doctor)" {
+		t.Errorf("missing export why: %q", w)
+	}
+	UseTrackedSpend(rsMissing, usMissing)
+	if rsMissing[1].SpendFrom == SpendFromUsage {
+		t.Errorf("missing export should not replace report spend with $0 tracked spend")
+	}
 }
