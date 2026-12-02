@@ -214,8 +214,12 @@ create and update needs `CAPABILITY_AUTO_EXPAND`; without it CloudFormation refu
 
 With `RetainOnDelete=true`, the Elastic IPs are kept when the stack is updated or deleted, so an
 allow-list or DNS record that uses them stays right; release one with `aws ec2 release-address`
-once it's no longer needed. After `SecondIp=true`, the second IP serves within a few minutes; wait
-for it before turning it off again, or the update fails and rolls back.
+once it's no longer needed. Before handing an Elastic IP to DNS, pin its allocation ID (`eipalloc-...`,
+from `aws ec2 describe-addresses --public-ips <ip>`) in `IP_ALLOCATION_ID` (and `SECOND_IP_ALLOCATION_ID`
+with `SecondIp=true`) in your `ENV_FILE`: upgrades on an existing stack keep the stack's own `Ip`
+resource safely, and any future teardown + reinstall reattaches the exact same IP. After `SecondIp=true`,
+the second IP serves within a few minutes; wait for it before turning it off again, or the update fails
+and rolls back.
 
 The load balancer keeps each client's IP (client IP preservation), so the Sign-ins page shows it
 without trusting any `X-Forwarded-For`. A deploy takes about two minutes (rolling, with a circuit
@@ -232,11 +236,13 @@ breaker that rolls back a task that never becomes ready).
    ```
 
    Then ask: "Please add the CNAME record `<Name>` with the value `<Value>` to the `example.com`
-   zone, to validate an AWS certificate for fleet.example.com." Once ACM says `ISSUED`, deploy
-   with `CertificateArn`.
-2. After the deploy: "Please add an A record `fleet.example.com` pointing to `<PublicIps>` (one
-   record per IP). These IPs are fixed." Without your own domain, `LoadBalancerDnsName` resolves
-   to the same IPs, but a certificate can't be issued for it.
+   zone to validate an AWS certificate for `fleet.example.com`, and **keep it in DNS** so ACM can
+   renew the certificate automatically." Once ACM says `ISSUED`, set `DOMAIN_NAME` and
+   `CERTIFICATE_ARN` (and clear `BASE_URL`) and run `env-upgrade`.
+2. After the deploy (and after pinning `IP_ALLOCATION_ID` in your `ENV_FILE`): "Please add an A
+   record `fleet.example.com` pointing to `<PublicIps>` (one record per IP). These IPs are fixed."
+   Without your own domain, `LoadBalancerDnsName` resolves to the same IPs, but a certificate can't
+   be issued for it.
 
 Before DNS and the certificate exist, test with `CertificateArn` empty (plain TCP on port 80),
 `AllowedCidr=<your IP>/32` and `BaseUrl=http://localhost:18080`. Forward that port to the IP, for

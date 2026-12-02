@@ -389,6 +389,11 @@ stack_setup() {
 	if [[ -n ${HOSTED_ZONE_ID:-} ]]; then
 		aws route53 get-hosted-zone --id "$HOSTED_ZONE_ID" >/dev/null 2>&1 || die "can't find the hosted zone $HOSTED_ZONE_ID"
 	fi
+	local eip
+	for eip in ${IP_ALLOCATION_ID:-} ${SECOND_IP_ALLOCATION_ID:-}; do
+		aws ec2 describe-addresses --allocation-ids "$eip" >/dev/null 2>&1 ||
+			die "can't find the Elastic IP allocation $eip in $REGION"
+	done
 	resolve_image
 	say "ready: bucket $BUCKET ($REGION), VPC $VPC_ID, image $IMAGE"
 }
@@ -506,14 +511,31 @@ staging_image() (
 )
 
 # parameters writes the template parameters as JSON, for create-change-set.
+# On UPDATE of an existing stack that owns its own Elastic IP (IpAllocationId was empty when
+# created), skip passing IP_ALLOCATION_ID so CloudFormation doesn't remove the stack's Ip resource
+# (which would trip the stateful EIP guard); the pinned ID is used on a fresh install/reinstall.
 parameters() {
-	local snapshot=$1 kv first=1
+	local snapshot=$1 type=${2:-CREATE} kv first=1
 	local params=(
 		"Image=$IMAGE" "Bucket=$BUCKET" "GlobalRoles=$GLOBAL_ROLES" "VpcId=$VPC_ID"
 		"PublicSubnetIds=$PUBLIC_SUBNET_IDS" "DatabaseSubnetIds=$DATABASE_SUBNET_IDS"
 		"RetainOnDelete=${RETAIN_ON_DELETE:-false}" "AllowedCidr=${ALLOWED_CIDR:-0.0.0.0/0}"
 		"DatabaseSnapshot=$snapshot"
 	)
+	if [[ -n ${IP_ALLOCATION_ID:-} ]]; then
+		if [[ $type == UPDATE && -z $(stack_parameter IpAllocationId) ]]; then
+			say "keeping the stack's own Elastic IP (IP_ALLOCATION_ID=$IP_ALLOCATION_ID is pinned for reinstall)"
+		else
+			params+=("IpAllocationId=$IP_ALLOCATION_ID")
+		fi
+	fi
+	if [[ -n ${SECOND_IP_ALLOCATION_ID:-} ]]; then
+		if [[ $type == UPDATE && -z $(stack_parameter SecondIpAllocationId) ]]; then
+			say "keeping the stack's own second Elastic IP (SECOND_IP_ALLOCATION_ID=$SECOND_IP_ALLOCATION_ID is pinned for reinstall)"
+		else
+			params+=("SecondIpAllocationId=$SECOND_IP_ALLOCATION_ID")
+		fi
+	fi
 	[[ -n ${DOMAIN_NAME:-} ]] && params+=("DomainName=$DOMAIN_NAME")
 	[[ -n ${CERTIFICATE_ARN:-} ]] && params+=("CertificateArn=$CERTIFICATE_ARN")
 	[[ -n ${HOSTED_ZONE_ID:-} ]] && params+=("HostedZoneId=$HOSTED_ZONE_ID")
@@ -565,7 +587,7 @@ stack_deploy() {
 	local work
 	work=$(mktemp -d)
 	trap 'rm -rf "$work"; trap - RETURN' RETURN
-	parameters "$snapshot" >"$work/parameters.json"
+	parameters "$snapshot" "$type" >"$work/parameters.json"
 	name=fleet-env-$(date -u +%Y%m%d%H%M%S)
 	say "change set $name ($type)"
 	dry && sed 's/^/    /' "$work/parameters.json" >&2

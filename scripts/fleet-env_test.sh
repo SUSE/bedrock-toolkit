@@ -21,6 +21,8 @@ case "$*" in
 	[[ $status == NONE ]] && { echo "Stack does not exist" >&2; exit 254; }
 	echo "$status" ;;
 "cloudformation describe-stacks"*DatabaseSnapshot*) echo "${FAKE_CURRENT:-}" ;;
+"cloudformation describe-stacks"*IpAllocationId*) echo "${FAKE_IP_ALLOC:-}" ;;
+"cloudformation describe-stacks"*SecondIpAllocationId*) echo "${FAKE_SECOND_IP_ALLOC:-}" ;;
 "cloudformation describe-stacks"*"'Image'"*)
 	if [[ $stack == staging && -n ${FAKE_STAGING_IMAGE:-} ]]; then echo "$FAKE_STAGING_IMAGE"
 	else echo "${FAKE_IMAGE:-None}"; fi ;;
@@ -48,6 +50,7 @@ case "$*" in
 "iam get-role"*) [[ -z ${FAKE_NO_SLR:-} ]] ;;
 "s3api get-bucket-location"*) echo "${FAKE_BUCKET_REGION:-us-west-2}" ;;
 "ec2 describe-subnets"*) echo "${FAKE_SUBNET_VPCS:-vpc-0123456789	vpc-0123456789}" ;;
+"ec2 describe-addresses"*) [[ -z ${FAKE_NO_EIP:-} ]] ;;
 "rds describe-db-snapshots --snapshot-type manual --query sort_by"*) echo "${FAKE_NEWEST:-None	None}" ;;
 "rds describe-db-snapshots --snapshot-type manual"*) echo "${FAKE_KEPT:-}" ;;
 "rds describe-db-snapshots --db-instance-identifier"*) echo "${FAKE_DB_SNAPSHOTS:-}" ;;
@@ -219,6 +222,14 @@ expect "failed update" fail "${up[@]}" FAKE_WAIT_FAIL=1 ENV_FILE="$tmp/staging.e
 grep -v '^DOMAIN_NAME=' "$tmp/staging.env" >"$tmp/nodomain.env"
 expect "http without domain checks load balancer" 0 "${up[@]}" BASE_URL="http://localhost:18080" ENV_FILE="$tmp/nodomain.env" "$sh" status staging &&
 	check "without a domain, localhost BASE_URL checks the NLB on port 80" bash -c "grep -q 'curl .*http://nlb-staging.elb.example.com/healthz' '$log'"
+expect "setup refuses missing EIP" fail "${prod[@]}" FAKE_NO_EIP=1 IP_ALLOCATION_ID=eipalloc-0abc "$sh" setup prod &&
+	check "setup checks IP_ALLOCATION_ID exists" said "can't find the Elastic IP allocation eipalloc-0abc"
+expect "install passes pinned EIP" 0 "${prod[@]}" FORCE=1 RESTORE=none IP_ALLOCATION_ID=eipalloc-0abc "$sh" install prod &&
+	check "install passes IpAllocationId" bash -c "grep -q '\"IpAllocationId\", \"ParameterValue\": \"eipalloc-0abc\"' '$log'"
+expect "upgrade skips pinned EIP when stack owns Ip" 0 "${prod[@]}" "${up[@]}" FORCE=1 IP_ALLOCATION_ID=eipalloc-0abc "$sh" upgrade prod &&
+	check "upgrade of stack owning its own Ip does not flip NewIp" bash -c "! grep -q '\"IpAllocationId\"' '$log' && grep -q 'pinned for reinstall' '$out'"
+expect "upgrade keeps pinned EIP when stack already uses it" 0 "${prod[@]}" "${up[@]}" FORCE=1 FAKE_IP_ALLOC=eipalloc-0abc IP_ALLOCATION_ID=eipalloc-0abc "$sh" upgrade prod &&
+	check "upgrade of stack created with IpAllocationId keeps passing it" bash -c "grep -q '\"IpAllocationId\", \"ParameterValue\": \"eipalloc-0abc\"' '$log'"
 
 # Promotion to prod
 expect "prod: no staging" fail "${prod[@]}" "${up[@]}" "$sh" upgrade prod &&
