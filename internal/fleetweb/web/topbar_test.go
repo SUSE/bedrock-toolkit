@@ -205,3 +205,44 @@ func TestTopBarNamesPlaceAndScope(t *testing.T) {
 		}
 	}
 }
+
+func TestPageHeadingsAndTitles(t *testing.T) {
+	a := newApp(t)
+	titleRE := regexp.MustCompile(`<title>(.*?)</title>`)
+	text := func(s string) string { return strings.Join(strings.Fields(tagRE.ReplaceAllString(s, " ")), " ") }
+	want := map[string]string{
+		"/":               "Usage overview",
+		"/setups":         "Setups",
+		"/groups":         "Groups",
+		"/users":          "Users",
+		"/regions":        "Regions",
+		"/models":         "Models",
+		"/products":       "Products",
+		"/spend":          "Spend",
+		"/spend?by=month": "Spend",
+		"/access":         "Access",
+		"/audit":          "Sign-ins",
+	}
+	for _, caller := range []string{"idp-admins", "idp-team-a", "idp-acct-b"} {
+		c := signIn(t, caller)
+		for path, heading := range want {
+			if (path == "/access" || path == "/audit") && caller != "idp-admins" {
+				continue
+			}
+			if path == "/groups" && caller == "idp-acct-b" {
+				continue
+			}
+			code, body, _ := a.get(t, path, c)
+			if code != http.StatusOK {
+				t.Errorf("%s %s: %d", caller, path, code)
+				continue
+			}
+			if got := text(h1RE.FindStringSubmatch(body)[1]); got != heading {
+				t.Errorf("%s %s: H1 %q, want %q", caller, path, got, heading)
+			}
+			if got := titleRE.FindStringSubmatch(body)[1]; got != heading+" · Bedrock fleet" {
+				t.Errorf("%s %s: title %q, want %q", caller, path, got, heading+" · Bedrock fleet")
+			}
+		}
+	}
+}

@@ -19,8 +19,19 @@ import (
 // Views are the report's views, as fleet report --by.
 var Views = []string{"setup", "group", "user", "region", "model", "product", "day", "month"}
 
-var viewTitles = map[string]string{"setup": "Setups", "user": "Users", "product": "Products", "day": "Spend over time", "month": "Spend over time", "group": "Groups",
+var viewTitles = map[string]string{"setup": "Setups", "user": "Users", "product": "Products", "day": "Spend", "month": "Spend", "group": "Groups",
 	"region": "Regions", "model": "Models"}
+
+var viewSubtitles = map[string]string{
+	"setup":   "Bedrock setups reporting in your scope.",
+	"group":   "Spend and activity by group — each group is a set of setups scoped to a group admin.",
+	"user":    "Users across setups in your scope.",
+	"region":  "Spend by the region users call Bedrock from, as AWS bills it.",
+	"model":   "Bedrock spend and token usage by model.",
+	"product": "Spend and active users by product.",
+	"day":     "Daily and monthly Bedrock spend across your scope.",
+	"month":   "Daily and monthly Bedrock spend across your scope.",
+}
 
 // query is a report request's filters.
 type query struct {
@@ -231,8 +242,9 @@ type table struct {
 
 // result is a view: its tables, notices, and the CSV of its main table (plain numbers).
 type result struct {
-	Title  string
-	Tables []table
+	Title    string
+	Subtitle string `json:"subtitle,omitempty"`
+	Tables   []table
 	// Summary is the main table's one-line total, under its heading.
 	Summary string
 	// Help explains columns of the main table, by header, in the header's tooltip.
@@ -372,7 +384,7 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 	switch q.By {
 	case "user":
 		if len(q.Accounts) == 0 && len(q.Status) == 0 {
-			return result{Title: "Users", Notices: []notice{info("Pick an account to list its users, or pick a status (such as paused) to find those users across every account.")}}, nil
+			return result{Title: viewTitles["user"], Subtitle: viewSubtitles["user"], Notices: []notice{info("Pick an account to list its users, or pick a status (such as paused) to find those users across every account.")}}, nil
 		}
 		return byUser(reports, q), nil
 	case "product", "region", "model":
@@ -445,7 +457,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 	if fleet.SortReports(reports, q.Sort, stats) != nil { // a column key: sortTable sorts
 		_ = fleet.SortReports(reports, "spend", stats)
 	}
-	res := result{Title: "Fleet report, " + now.UTC().Format("January 2, 2006"),
+	res := result{Title: viewTitles["setup"], Subtitle: viewSubtitles["setup"],
 		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "FORECAST (USD)", "VS " + compare, "MONTH", "REPORTED", "STATUS"}}
 	t := table{Header: []string{"Setup", "Status", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Forecast", "vs " + shortMonth(compare), "Reported"}}
 	for _, r := range reports {
@@ -514,7 +526,7 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 
 func byUser(reports []fleet.Report, q query) result {
 	out := fleet.ListUsers(reports, q.Product, nil)
-	res := result{Title: "Users", CSVHeader: []string{"ACCOUNT", "ID", "EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}}
+	res := result{Title: viewTitles["user"], Subtitle: viewSubtitles["user"], CSVHeader: []string{"ACCOUNT", "ID", "EMAIL", "PRODUCT", "KIND", "SET UP", "PAUSED"}}
 	t := table{Header: []string{"Account", "ID", "Email", "Product", "Kind", "Set up", "Paused", "Spend (USD)", "Limit (USD)", "Limit used"}}
 	if len(q.names) > 0 {
 		res.CSVHeader = append([]string{"NAME"}, res.CSVHeader...)
@@ -582,10 +594,7 @@ func byUsage(reports []fleet.Report, us map[string]*usage.FleetUsage, q query, n
 		return result{}, err
 	}
 	start, _ := time.Parse("2006-01", q.Month)
-	res := result{Title: "Fleet usage in " + start.Format("January 2006")}
-	if q.Product != "" {
-		res.Title += ", product " + q.Product
-	}
+	res := result{Title: viewTitles[q.By], Subtitle: viewSubtitles[q.By]}
 	setups, gone := 0, 0
 	for _, r := range reports {
 		if us[fleet.Key(r.Account, r.ID)] != nil {
@@ -724,10 +733,7 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 		return result{}, err
 	}
 	ms := fleet.UsageByMonth(byMonth, months, q.pick(), now)
-	res := result{Title: "Fleet usage per month", CSVHeader: []string{"MONTH", "SETUPS", "ACTIVE", "ONBOARDED", "SPEND (USD)", "PARTIAL"}}
-	if q.Product != "" {
-		res.Title += ", product " + q.Product
-	}
+	res := result{Title: viewTitles["month"], Subtitle: viewSubtitles["month"], CSVHeader: []string{"MONTH", "SETUPS", "ACTIVE", "ONBOARDED", "SPEND (USD)", "PARTIAL"}}
 	top, partial := 0.0, false
 	for _, m := range ms {
 		top = max(top, m.TrackedUSD)
@@ -756,7 +762,7 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		sums = append(sums, fleet.SummarizeGroup(g, reports, us, month))
 	}
 	fleet.SortGroupSummaries(sums)
-	res := result{Title: "Fleet report by group", CSVHeader: []string{"GROUP", "MEMBERS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}}
+	res := result{Title: viewTitles["group"], Subtitle: viewSubtitles["group"], CSVHeader: []string{"GROUP", "MEMBERS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}}
 	t := table{Header: []string{"Group", "Members", "Setups", "Onboarded", "Active", "Spend (USD)"}}
 	for _, g := range sums {
 		active, csvActive := "-", ""

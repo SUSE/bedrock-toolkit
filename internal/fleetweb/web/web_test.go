@@ -246,7 +246,7 @@ func TestUnknownPathAndBadMonth(t *testing.T) {
 		t.Errorf("api: %d %s", code, body)
 	}
 	// Setups has no Month: a month it can't show is dropped silently, not refused.
-	if code, body, _ := a.get(t, "/setups?month=1999-01", c); code != 200 || !strings.Contains(body, "<h1>Fleet report") || strings.Contains(body, "month=1999-01") {
+	if code, body, _ := a.get(t, "/setups?month=1999-01", c); code != 200 || !strings.Contains(body, "<h1>Setups</h1>") || strings.Contains(body, "month=1999-01") {
 		t.Errorf("bad month: %d %s", code, body)
 	}
 }
@@ -903,7 +903,7 @@ func TestSpendOverTime(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("by=%s: %d", by, code)
 		}
-		for _, want := range []string{chart, `id="spend-data"`, `href="/spend" title="Spend" aria-current="page"`, "<title>Spend over time",
+		for _, want := range []string{chart, `id="spend-data"`, `href="/spend" title="Spend" aria-current="page"`, "<title>Spend · Bedrock fleet</title>", "<h1>Spend</h1>",
 			`<input type="hidden" name="by" value="` + by + `">`, `aria-current="page">` + map[string]string{"day": "Day", "month": "Month"}[by] + `</a>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("by=%s: no %s", by, want)
@@ -1003,8 +1003,7 @@ func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
 			!strings.Contains(body, `<option value="2026-05" selected>`) || !strings.Contains(body, ">Show June 2026</a>") {
 			t.Errorf("%s: %d, doesn't fall back to May:\n%s", path, code, body)
 		}
-		if !strings.Contains(body, "May 2026") || (path != "/spend?by=month" && path != "/" && !strings.Contains(body, "Fleet usage in May 2026")) ||
-			(path == "/" && !strings.Contains(body, `<div class="sub">May 2026`)) {
+		if !strings.Contains(body, "May 2026") || (path == "/" && !strings.Contains(body, `<div class="sub">May 2026`)) {
 			t.Errorf("%s: not May's usage", path)
 		}
 	}
@@ -1019,7 +1018,7 @@ func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
 	}
 	// Once June is billed, it's shown.
 	a.data.snap.Usage["2026-06"][fleet.Key("111122223333", "a1")].AsOf = first.Format(time.RFC3339)
-	if _, body, _ := a.get(t, "/products", c); strings.Contains(body, "Showing May") || !strings.Contains(body, "Fleet usage in June 2026") {
+	if _, body, _ := a.get(t, "/products", c); strings.Contains(body, "Showing May") || !strings.Contains(body, `<option value="2026-06" selected>`) {
 		t.Errorf("billed June still falls back")
 	}
 }

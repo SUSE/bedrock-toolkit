@@ -32,7 +32,7 @@ The Dashboard Shows Cards And Charts
     ${path}=    Current Path
     Should Be Equal    ${path}    /
     ${h1}=    Get Text    h1
-    Should Be Equal    ${h1}    Fleet overview
+    Should Be Equal    ${h1}    Usage overview
     ${scope}=    Get Text    .acct .role
     Should Be Equal    ${scope}    Global admin
     ${kpis}=    Count Elements    .card.kpi

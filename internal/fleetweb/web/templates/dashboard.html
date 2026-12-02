@@ -1,7 +1,7 @@
 {{define "cardlbl"}}{{$href := index . 1}}{{if $href}}<a class="cardlink" href="{{$href}}" aria-label="{{index . 2}}">{{index . 0}}</a>{{else}}{{index . 0}}{{end}}{{end}}
 {{define "dashboard.html"}}{{template "head" .}}{{$d := .Dash}}{{$s := $d.Summary}}{{$cmp := $d.Query.CompareTo}}{{$l := $d.Links}}
 <div class="titlebar">
-<div><h1>Fleet overview</h1><div class="sub">{{long $d.Query.Month}}{{if $d.AsOf}} · data as of {{$d.AsOf}} (billing lags up to a day){{end}}</div></div>
+<div><h1>Usage overview</h1><div class="sub">{{long $d.Query.Month}}{{if $d.AsOf}} · data as of {{$d.AsOf}} (billing lags up to a day){{end}}</div></div>
 <form class="filters" method="get" action="/" data-autosubmit>
 {{template "monthpick" (dict "Options" $d.MonthOptions "Month" $d.Query.Month "Page" $)}}
 <label>Compare to<select name="compare"{{if $d.Query.CompareAuto}} data-auto{{end}}><option value="none"{{if not $cmp}} selected{{end}}>Nothing</option>{{range $d.MonthOptions}}{{if ne . $d.Query.Month}}<option value="{{.}}"{{if eq . $cmp}} selected{{end}}>{{short .}}</option>{{end}}{{end}}</select></label>

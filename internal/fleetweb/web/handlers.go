@@ -65,7 +65,7 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 		d.MonthOptions = monthOptions(now.UTC().Format("2006-01"), append([]string{q.Month}, q.Compare...)...)
 	}
 	pg := s.page(p, v, query{By: "setup", Month: q.Month, Group: q.Group, Product: q.Product}, now)
-	pg.Title, pg.Nav, pg.Dash = "Dashboard", "dashboard", &d
+	pg.Title, pg.Nav, pg.Dash = "Usage overview", "dashboard", &d
 	pg.Pickers.Account, pg.Pickers.ID, _, _ = pickers(v, query{By: "dashboard", Accounts: q.Accounts, IDs: q.IDs}, s.names())
 	code := http.StatusOK
 	if err != nil {

@@ -20,7 +20,7 @@
 <button class="rail-toggle" type="button" id="rail" aria-controls="side" aria-expanded="true" title="Collapse the sidebar" hidden>{{template "icon" "panel"}}<span class="sr-only">Collapse the sidebar</span></button>
 </div>
 <nav aria-label="Main">
-{{if .Admin}}{{template "navlink" (list "/" "Dashboard" "dashboard" .Nav "")}}
+{{if .Admin}}{{template "navlink" (list "/" "Overview" "dashboard" .Nav "")}}
 {{template "navlink" (list "/setups" "Setups" "setup" .Nav (printf "%d" .Setups))}}
 {{if .ShowGroups}}{{template "navlink" (list "/groups" "Groups" "group" .Nav (printf "%d" .NGroups))}}{{end}}
 {{template "navlink" (list "/users" "Users" "user" .Nav "")}}

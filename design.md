@@ -833,7 +833,7 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   Show button in `<noscript>` keeps the pages usable without it. The dashboard's cards are links to the
   rows behind them (`/users?status=...`, `/setups?reporting=stale` or sorted), in the same scope;
   the users and setups pages show the current state, so for a past month only spend links. Days and
-  months are one page, Spend over time (`/spend?by=day|month`, **Spend** in the sidebar): the dashboard's spend chart (daily or
+  months are one page, Spend (`/spend?by=day|month`): the dashboard's spend chart (daily or
   cumulative) or monthly trend over the sortable table, with the same filters; `/days` and `/months`
   answer 301 to it with their query, so bookmarks and `format=csv` scripts keep working, and the
   dashboard's two time charts link to it ("View all"). The dashboard (`/`; the setups table moved to `/setups`) and each

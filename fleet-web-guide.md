@@ -621,7 +621,7 @@ is a 404, the same as one that doesn't exist.
 | `/regions` | Spend by the region users call from | `fleet report --by region` |
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
-| `/spend` | Spend over time (**Spend** in the sidebar): a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
+| `/spend` | Spend: a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
 | `/groups` | Each group's setups, users and spend (global and group admins) | `fleet report --by group` |
 | `/me` | My usage: a Bedrock user's own spend, limit, forecast, status and models (Bedrock users only) | `bedrock usage` |
 | `/access` | Who may see what: the global admin roles, each group's members and IAM readers, the account admins' accounts with the roles of the whole account and of single setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
@@ -699,7 +699,7 @@ column's meaning. A table's one-line total sits under its title, and an empty ta
 
 Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
 months, sort). The month comes first on every page that shows a month. **Called from** is on the
-Products and Spend over time pages; Regions already splits by it, and Models can't use it
+Products and Spend pages; Regions already splits by it, and Models can't use it
 because the usage files don't split models by region. Like the dashboard's, it is offered only
 once some report splits spend by region (bedrock-admin releases after 1.6.0); calls from an
 unknown region aren't a choice. You pick filters from lists rather than type
@@ -716,7 +716,7 @@ Filters left at **All** stay out of the URL (`/audit?event=denied`, not `?event=
 
 The month you pick follows you: it stays in the URL (`?month=2026-10`), and every link to another
 page carries it, from the sidebar, the cards, the tables, the search and **Needs attention**, so
-Products, Spend over time and a setup's page open on the same month. Pages without a month (Setups,
+Products, Spend and a setup's page open on the same month. Pages without a month (Setups,
 Users, Groups, Access, Sign-ins) pass it on to the next one. Only the month carries; compare
 months, Day or Month and the other filters stay with their page. When you're on another month, a
 **↺ Current** button joined to the Month list (named "Back to current month" for screen readers)
