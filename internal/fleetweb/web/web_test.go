@@ -941,8 +941,14 @@ func TestGroupFilterAndCells(t *testing.T) {
 		}
 	}
 	_, page, _ := a.get(t, "/groups", signIn(t, "idp-admins"))
-	if !strings.Contains(page, `<td class="num">$20.00</td>`) || !strings.Contains(page, `<td class="key" title="team-b">team-b</td>`) {
-		t.Errorf("/groups spend not as currency or group not a key cell:\n%s", page)
+	if !strings.Contains(page, `<td class="num">$20.00</td>`) ||
+		!strings.Contains(page, `<td class="key" title="team-b"><a href="/?group=team-b">team-b</a></td>`) ||
+		!strings.Contains(page, `<th class="num"><a class="sorter" href="/groups?month=2026-05&amp;sort=spend"`) {
+		t.Errorf("/groups spend, group link, or numeric header class missing:\n%s", page)
+	}
+	_, page, _ = a.get(t, "/groups?month=2026-04", signIn(t, "idp-admins"))
+	if !strings.Contains(page, `href="/?group=team-b&amp;month=2026-04"`) {
+		t.Errorf("/groups?month=2026-04 doesn't carry month on group link:\n%s", page)
 	}
 	_, page, _ = a.get(t, "/setups", signIn(t, "idp-admins"))
 	if !strings.Contains(page, `<td class="key" title="a1 · `) {
@@ -996,7 +1002,7 @@ func TestMonthBoundaryShowsTheMonthBefore(t *testing.T) {
 	a.data.snap.Usage["2026-06"] = map[string]*usage.FleetUsage{fleet.Key("111122223333", "a1"): {Schema: 1, Account: "111122223333", ID: "a1", Month: "2026-06",
 		Days: []usage.FleetDay{{Date: "2026-06-01"}}}}
 	c := signIn(t, "idp-admins")
-	for _, path := range []string{"/", "/products", "/regions", "/models", "/spend", "/spend?by=month"} {
+	for _, path := range []string{"/", "/products", "/regions", "/models", "/spend", "/spend?by=month", "/groups"} {
 		code, body, _ := a.get(t, path, c)
 		if code != 200 || !strings.Contains(body, `<p class="monthhint" role="status">`) ||
 			!strings.Contains(body, "Showing May 2026 · June 2026&#39;s first numbers arrive on the 2nd") || strings.Contains(body, `class="notice info"`) ||

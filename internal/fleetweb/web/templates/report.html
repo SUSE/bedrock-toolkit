@@ -2,8 +2,8 @@
 {{define "report.html"}}{{template "head" .}}
 <div class="titlebar">
 <div><h1>{{.Result.Title}}</h1>{{with .Result.Subtitle}}<div class="sub">{{.}}</div>{{end}}{{with .SpendTabs}}<nav class="seg" aria-label="Spend per">{{range .}}<a href="{{.Href}}"{{if eq .Text (or (and (eq $.View "day") "Day") "Month")}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>{{end}}</div>
-{{if ne .View "group"}}<form class="filters" method="get" data-autosubmit>
-{{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model")}}{{template "monthpick" (dict "Options" .MonthOptions "Month" $.Q.Month "Page" $)}}{{else}}{{template "carry" $}}{{end}}
+<form class="filters" method="get" data-autosubmit>
+{{if or (eq .View "product") (eq .View "day") (eq .View "month") (eq .View "region") (eq .View "model") (eq .View "group")}}{{template "monthpick" (dict "Options" .MonthOptions "Month" $.Q.Month "Page" $)}}{{else}}{{template "carry" $}}{{end}}
 {{if eq .View "month"}}<label>Months<select name="months">{{range .MonthCounts}}<option value="{{.}}"{{if eq . $.Q.Months}} selected{{end}}>Last {{.}}</option>{{end}}</select></label>{{end}}
 {{if and .Groups (ne .View "group") (or .Global (gt (len .Groups) 1))}}<label>Group<select name="group"><option value="">All{{if not .Global}} of yours{{end}}</option>{{range .Groups}}<option{{if eq . $.Q.Group}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
 {{if ne .View "group"}}{{if or .Global (gt (len .Pickers.Account.Options) 1)}}{{template "picker" .Pickers.Account}}{{end}}{{template "picker" .Pickers.ID}}{{end}}
@@ -15,7 +15,7 @@
 {{if .Q.Dir}}<input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
 {{if .SpendTabs}}<input type="hidden" name="by" value="{{.View}}">{{end}}
 <noscript><button class="btn ghost" type="submit">Show</button></noscript>
-</form>{{end}}
+</form>
 </div>
 {{template "notices" .}}
 {{with .Result.Charts}}<script type="application/json" id="spend-data">{{json .}}</script>
@@ -32,7 +32,7 @@
 {{$sum := and (eq $ti 0) $.Result.Summary}}{{$search := and (eq $ti 0) (gt (len .Rows) 10)}}
 {{if or .Title $sum $search}}<div class="chead"><div>{{if .Title}}<h3>{{.Title}}</h3>{{end}}{{if $sum}}<div class="hint">{{$.Result.Summary}}</div>{{end}}</div>{{if $search}}<div class="tools"><input class="search" type="search" placeholder="Search…" aria-label="Search the table" data-search="t{{$ti}}"></div>{{end}}</div>{{end}}
 <div class="scroll"><table id="t{{$ti}}" data-table{{if gt (len .Rows) 10}} data-page="50"{{end}}>
-<thead><tr>{{if eq $ti 0}}{{range $ci, $c := $.SortColumns}}<th{{if .Sort}} aria-sort="{{.Sort}}"{{end}}>{{if .Href}}<a class="sorter" href="{{.Href}}" title="Sort by {{.Text}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with index $.Result.Help .Text}}{{template "tip" (list (printf "help-%d" $ci) . $c.Text)}}{{end}}</th>{{end}}{{else}}{{range .Header}}<th class="sortable">{{.}}</th>{{end}}{{end}}</tr></thead>
+<thead><tr>{{if eq $ti 0}}{{range $ci, $c := $.SortColumns}}<th{{if .Numeric}} class="num"{{end}}{{if .Sort}} aria-sort="{{.Sort}}"{{end}}>{{if .Href}}<a class="sorter" href="{{.Href}}" title="Sort by {{.Text}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with index $.Result.Help .Text}}{{template "tip" (list (printf "help-%d" $ci) . $c.Text)}}{{end}}</th>{{end}}{{else}}{{range .Header}}<th class="sortable">{{.}}</th>{{end}}{{end}}</tr></thead>
 <tbody>{{range .Rows}}<tr>{{range .}}{{template "cell" .}}{{end}}</tr>{{else}}{{template "empty" (list (printf "%d" (len .Header)) (or .Empty "Nothing to show."))}}{{end}}</tbody>
 {{if .Foot}}<tfoot><tr>{{range .Foot}}{{template "cell" .}}{{end}}</tr></tfoot>{{end}}
 </table></div>

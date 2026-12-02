@@ -61,7 +61,8 @@ type sortColumn struct {
 	Key  string
 	Href string
 	// Sort is the aria-sort value of the column the table is sorted by.
-	Sort string
+	Sort    string
+	Numeric bool
 }
 
 // sortTable sorts the main table, and the CSV rows with it, by q.Sort and q.Dir. Numbers sort
@@ -141,7 +142,8 @@ func sortTable(res *result, q query) error {
 func (t table) columns(path string, q query) []sortColumn {
 	out := make([]sortColumn, len(t.Header))
 	for i, h := range t.Header {
-		out[i] = sortColumn{Text: h, Key: colKey(h)}
+		numeric := len(t.Rows) > 0 && i < len(t.Rows[0]) && t.Rows[0][i].Numeric
+		out[i] = sortColumn{Text: h, Key: colKey(h), Numeric: numeric}
 		if out[i].Key == "" {
 			continue
 		}

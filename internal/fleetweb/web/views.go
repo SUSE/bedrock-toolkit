@@ -347,7 +347,7 @@ func ago(now, t time.Time) string {
 }
 
 // monthViews are the views with a Month picker.
-var monthViews = []string{"product", "region", "model", "day", "month"}
+var monthViews = []string{"product", "region", "model", "day", "month", "group"}
 
 // buildView makes the view q asks for, from what the admin may see.
 func buildView(v *data.View, q query, now time.Time) (result, error) {
@@ -422,7 +422,7 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 		}
 		return res, err
 	case "group":
-		return byGroup(groups, reports, usageOf(v.Usage[cur], reports), cur), nil
+		return byGroup(groups, reports, usageOf(v.Usage[q.Month], reports), q.Month, cur), nil
 	}
 	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
 }
@@ -761,7 +761,7 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 	return res, nil
 }
 
-func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month string) result {
+func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month, cur string) result {
 	var sums []fleet.GroupSummary
 	for _, g := range groups {
 		sums = append(sums, fleet.SummarizeGroup(g, reports, us, month))
@@ -774,7 +774,13 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		if g.Active != nil {
 			active, csvActive = fmt.Sprintf("%d/%d", *g.Active, g.Onboarded), fmt.Sprint(*g.Active)
 		}
-		t.Rows = append(t.Rows, []cell{key(g.Group), num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
+		href := "/?group=" + url.QueryEscape(g.Group)
+		if month != "" && month != cur {
+			href += "&month=" + url.QueryEscape(month)
+		}
+		name := key(g.Group)
+		name.Href = href
+		t.Rows = append(t.Rows, []cell{name, num(len(g.Members)), num(g.Setups), num(g.Onboarded), {Text: active, Numeric: true}, money(g.SpendUSD)})
 		res.CSVRows = append(res.CSVRows, []string{g.Group, fmt.Sprint(len(g.Members)), fmt.Sprint(g.Setups), fmt.Sprint(g.Onboarded), csvActive, usd(g.SpendUSD)})
 	}
 	t.Empty = "No groups yet: bedrock-fleet group add makes one."
