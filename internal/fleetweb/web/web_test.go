@@ -557,8 +557,13 @@ func TestCSV(t *testing.T) {
 	}
 	if code, body, _ := a.get(t, "/users", c); code != 200 || !strings.Contains(body, "bsmith@example.com") || !strings.Contains(body, "achen@example.com") || strings.Contains(body, "Pick an account") {
 		t.Errorf("users without an account: %d %s", code, body)
-	} else if !strings.Contains(mainTable(body), `aria-sort="descending"`) {
-		t.Errorf("users should default to Spend descending:\n%s", mainTable(body))
+	} else {
+		if !strings.Contains(mainTable(body), `aria-sort="descending"`) {
+			t.Errorf("users should default to Spend descending:\n%s", mainTable(body))
+		}
+		if !strings.Contains(body, `<span class="lbl">Users</span> <span class="count">2</span>`) {
+			t.Errorf("global admin nav should show Users count 2:\n%s", body)
+		}
 	}
 	if code, body, _ := a.get(t, "/users?account=111122223333&product=nonexistent", c); code != 200 || !strings.Contains(body, "No users match these filters.") {
 		t.Errorf("users empty filter state: %d %s", code, body)
@@ -571,6 +576,8 @@ func TestCSV(t *testing.T) {
 	}
 	if _, body, _ := a.get(t, "/users", signIn(t, "idp-team-a")); !strings.Contains(body, "achen@example.com") || strings.Contains(body, "bsmith@example.com") {
 		t.Errorf("group admin /users leaked out-of-scope user")
+	} else if !strings.Contains(body, `<span class="lbl">Users</span> <span class="count">1</span>`) {
+		t.Errorf("group admin nav should show scoped Users count 1:\n%s", body)
 	}
 	if code, _, _ := a.get(t, "/users?account=111122223333&format=csv", c); code != 400 {
 		t.Errorf("users csv: %d", code)

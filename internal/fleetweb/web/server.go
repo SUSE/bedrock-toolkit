@@ -353,6 +353,7 @@ type page struct {
 	Access   *accessPage
 	Setups   int
 	NGroups  int
+	NUsers   int
 	// Attention is the top bar's Needs attention list, in the caller's scope.
 	Attention []attention
 	// Pickers are the report filters' values, from the caller's scope.
@@ -504,7 +505,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		nav = "spend"
 	}
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups), ViewAsGroup: p.ViewAsGroup}
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups), NUsers: len(fleet.ListUsers(v.Reports, "", nil).Users), ViewAsGroup: p.ViewAsGroup}
 	if snap := s.Data.Current(); snap != nil {
 		if v.Access.Global || data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports).Global {
 			pg.RealGlobal = true

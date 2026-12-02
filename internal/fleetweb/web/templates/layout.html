@@ -24,7 +24,7 @@
 {{if .Admin}}{{template "navlink" (list "/" "Overview" "dashboard" .Nav "")}}
 {{template "navlink" (list "/setups" "Setups" "setup" .Nav (printf "%d" .Setups))}}
 {{if .ShowGroups}}{{template "navlink" (list "/groups" "Groups" "group" .Nav (printf "%d" .NGroups))}}{{end}}
-{{template "navlink" (list "/users" "Users" "user" .Nav "")}}
+{{template "navlink" (list "/users" "Users" "user" .Nav (printf "%d" .NUsers))}}
 {{template "navlink" (list "/regions" "Regions" "region" .Nav "")}}
 {{template "navlink" (list "/models" "Models" "model" .Nav "")}}
 {{template "navlink" (list "/products" "Products" "product" .Nav "")}}
