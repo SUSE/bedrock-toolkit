@@ -510,7 +510,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		nav = "spend"
 	}
 	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
-		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.ID, Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups), ViewAsGroup: p.ViewAsGroup}
+		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems, Setups: installed(v.Reports, now), NGroups: len(v.Groups), ViewAsGroup: p.ViewAsGroup}
 	if snap := s.Data.Current(); snap != nil {
 		if v.Access.Global || data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports).Global {
 			pg.RealGlobal = true
@@ -612,7 +612,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name s
 		pg.CarryMeta = carried.Encode()
 		hasMonthPicker := pg.Dash != nil || pg.Setup != nil || pg.MyUsage != nil || slices.Contains(monthViews, pg.View)
 		if pg.Dash != nil || (pg.View != "" && pg.View != "group") {
-			pg.FilterChips, pg.ClearFilters = buildFilterChips(r.URL, carried, hasMonthPicker, s.names(), now)
+			idDisp := map[string]string{}
+			for _, o := range pg.Pickers.ID.Options {
+				idDisp[o.Value] = o.Label
+			}
+			pg.FilterChips, pg.ClearFilters = buildFilterChips(r.URL, carried, hasMonthPicker, s.names(), idDisp, now)
 		}
 	}
 	// Render whole before writing, so that a failed page is a clean error, not half a page.

@@ -1886,3 +1886,59 @@ func TestEmptyChartsOmitTogglesAndShowEmptyState(t *testing.T) {
 		t.Errorf("/ should render Chart/Table toggles when charts have data")
 	}
 }
+
+func TestSetupDisplayIDAcrossPages(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	snap.Reports = append(snap.Reports, fleet.Report{
+		Account:    testAccount,
+		ID:         "rancherqa",
+		DisplayID:  "rancher-qa",
+		Region:     "us-west-2",
+		Status:     fleet.StatusActive,
+		ReportedAt: now.Add(-time.Hour),
+		Users:      fleet.Counts{Onboarded: 2},
+	})
+	snap.Groups = append(snap.Groups, fleet.Group{
+		Name:    "qa-team",
+		Members: []string{testAccount + "/rancherqa"},
+	})
+	a.data.snap = snap
+	c := signIn(t, "idp-admins")
+
+	// Filter with display spelling and underscore spelling both match canonical rancherqa and render rancher-qa.
+	for _, u := range []string{"/?id=rancher-qa", "/?id=rancher_qa", "/setups?id=rancher-qa"} {
+		code, body, _ := a.get(t, u, c)
+		if code != http.StatusOK {
+			t.Fatalf("%s: got %d", u, code)
+		}
+		if !strings.Contains(body, "rancher-qa") {
+			t.Errorf("%s: missing display id rancher-qa", u)
+		}
+	}
+
+	// Setup detail accepts both display and canonical paths, renders display title and AWS resource ID.
+	for _, u := range []string{"/setups/" + testAccount + "/rancher-qa", "/setups/" + testAccount + "/rancherqa"} {
+		code, body, _ := a.get(t, u, c)
+		if code != http.StatusOK {
+			t.Fatalf("%s: got %d", u, code)
+		}
+		if !strings.Contains(body, "rancher-qa") || !strings.Contains(body, "rancherqa") {
+			t.Errorf("%s: want both display id rancher-qa and canonical id rancherqa", u)
+		}
+	}
+
+	// Groups page shows display spelling for canonical member.
+	code, body, _ := a.get(t, "/groups", c)
+	if code != http.StatusOK || !strings.Contains(body, testAccount+"/rancher-qa") {
+		t.Errorf("/groups: code=%d missing %s/rancher-qa", code, testAccount)
+	}
+
+	// Search API finds the setup by either display or canonical spelling.
+	for _, q := range []string{"rancher-qa", "rancherqa"} {
+		code, body, _ := a.get(t, "/api/search?q="+q, c)
+		if code != http.StatusOK || !strings.Contains(body, `"rancher-qa"`) || !strings.Contains(body, "rancherqa") {
+			t.Errorf("/api/search?q=%s: code=%d body=%s", q, code, body)
+		}
+	}
+}

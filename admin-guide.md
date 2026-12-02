@@ -399,7 +399,7 @@ users:                          # or: users: !include users.yaml
 
 | Key | Notes |
 | --- | --- |
-| `id` | Required. 1–20 lowercase letters and digits. Every name `apply` creates ends in it, and it tags everything. See [the id](#the-id-several-setups-in-one-account). |
+| `id` | Required. Lowercase letters and digits with optional single `-` or `_` separators (1–20 letters and digits after stripping separators, starting and ending with a letter or digit). Separators are stripped for every AWS resource name `apply` creates, while CLI output, reports and the web app show the spelling from `bedrock.yaml`. See [the id](#the-id-several-setups-in-one-account). |
 | `account` | 12 digits, in quotes |
 | `product` | Required. The `product` tag on every personal role, to charge spend to a team or product, like `owner` charges it to a person. Billing only shows it once your org admin activates it as a cost allocation tag, as in Step 1.6. Letters, digits, spaces and `_.:/=+@-`, up to 128. A user's own `product:` overrides it for that user. `plan` warns about `bedrock`, the old default, which names no team. |
 | `models` | Optional. Inference profile IDs (or foundation model IDs) personal roles may call, and only those plus the baseline models (see [Choosing models](#choosing-models)); `apply` enables each and `doctor` tests each. Empty: personal roles may call any Claude model except the Claude Fable family, and `apply` still enables every baseline model and `doctor` tests the region's. Only Claude models other than Fable may be listed. |
@@ -1215,7 +1215,14 @@ renamed. So pick:
 - a name unique in the account. Other accounts may use the same id; fleet reports tell them apart by
   account.
 
-It must be 1–20 lowercase letters and digits. If a user mistypes it, `bedrock setup` finds no role
+It may use lowercase letters and digits with single `-` or `_` separators, starting and ending with
+a letter or digit, with 1–20 letters and digits once separators are stripped. Every AWS resource
+name, IAM path, tag and S3 key uses the stripped canonical form (for example, `rancher-qa` deploys
+as `rancherqa`, which is what you see in the AWS console), while `bedrock-admin`, fleet reports and
+the web app show the spelling from `bedrock.yaml`. CLI flags and web filters accept either spelling.
+Two ids that strip to the same canonical id (such as `rancher-qa` and `rancher_qa`) name the same
+setup; changing only the separators updates the displayed spelling without renaming AWS resources.
+If a user mistypes it, `bedrock setup` finds no role
 and stops without changing their profile.
 
 ### List, change or remove a setup

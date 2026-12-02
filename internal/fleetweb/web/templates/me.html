@@ -1,5 +1,5 @@
 {{define "me.html"}}{{template "head" .}}{{$m := .MyUsage}}
-<div class="titlebar"><div><h1>My usage</h1><div class="sub">{{long $m.Month}} · setup <b>{{$m.Self.ID}}</b> in {{$m.Account}}{{with $m.Region}} ({{.}}){{end}}{{if $m.AsOf}} · data as of {{stamp $m.AsOf}} (billing lags up to a day){{end}}</div></div>
+<div class="titlebar"><div><h1>My usage</h1><div class="sub">{{long $m.Month}} · setup <b>{{$m.Self.Display}}</b> in {{$m.Account}}{{with $m.Region}} ({{.}}){{end}}{{if $m.AsOf}} · data as of {{stamp $m.AsOf}} (billing lags up to a day){{end}}</div></div>
 <form class="filters" method="get" action="/me" data-autosubmit>
 {{template "monthpick" (dict "Options" $.MonthOptions "Month" $m.Month "Page" $)}}<noscript><button class="btn ghost" type="submit">Show</button></noscript></form></div>
 {{template "notices" .}}

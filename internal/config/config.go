@@ -40,7 +40,10 @@ const (
 var DefaultAlertAtPercent = []int{80}
 
 type Config struct {
-	ID         string     `yaml:"id" json:"id"`
+	ID string `yaml:"id" json:"id"`
+	// DisplayID is the original spelling of id from bedrock.yaml when it contains '-' or '_'
+	// separators. ID is always the canonical form (separators stripped) after ApplyDefaults.
+	DisplayID  string     `yaml:"-" json:"display_id,omitempty"`
 	Account    string     `yaml:"account" json:"account"`
 	Region     string     `yaml:"region" json:"region"`
 	Profile    string     `yaml:"profile,omitempty" json:"profile,omitempty"`
@@ -163,6 +166,7 @@ func (r Resolved) TriggerUSD() float64 {
 
 var (
 	idRe      = regexp.MustCompile(`^[a-z0-9]{1,20}$`)
+	rawIDRe   = regexp.MustCompile(`^[a-z0-9]+(?:[-_][a-z0-9]+)*$`)
 	exportRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
 	accountRe = regexp.MustCompile(`^[0-9]{12}$`)
 	regionRe  = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
@@ -190,8 +194,28 @@ func NameFromEmail(email string) string {
 	return n
 }
 
-// ValidID reports whether id is a valid setup id: 1-20 lowercase letters and digits.
-func ValidID(id string) bool { return idRe.MatchString(id) }
+var idStripper = strings.NewReplacer("-", "", "_", "")
+
+// CanonicalID returns id with '-' and '_' separators removed. Every AWS resource name, IAM path,
+// S3 key and report key uses the canonical form.
+func CanonicalID(id string) string { return idStripper.Replace(id) }
+
+// ValidCanonicalID reports whether id is a canonical setup id: 1-20 lowercase letters and digits.
+func ValidCanonicalID(id string) bool { return idRe.MatchString(id) }
+
+// ValidID reports whether id is a valid setup id: lowercase letters and digits with optional single
+// '-' or '_' separators, starting and ending with a letter or digit, whose canonical form is 1-20
+// characters.
+func ValidID(id string) bool { return rawIDRe.MatchString(id) && idRe.MatchString(CanonicalID(id)) }
+
+// Display returns the original spelling of the setup's id (with any '-' or '_' separators) when
+// present, else its canonical ID.
+func (c *Config) Display() string {
+	if c.DisplayID != "" {
+		return c.DisplayID
+	}
+	return c.ID
+}
 
 // MaxNameLen is the longest user name: bedrock-user-<id>-<name> must fit IAM's 64 characters.
 const MaxNameLen = 30
@@ -305,16 +329,25 @@ func expandIncludes(n *yaml.Node, dir string, seen map[string]bool) error {
 	return nil
 }
 
-// ExportOwner is the id whose cost export this setup reads: cost_export.shared_with, else its own id.
+// ExportOwner is the canonical id whose cost export this setup reads: cost_export.shared_with, else its own id.
 func (c *Config) ExportOwner() string {
 	if c.CostExport.SharedWith != "" {
-		return c.CostExport.SharedWith
+		return CanonicalID(c.CostExport.SharedWith)
 	}
-	return c.ID
+	return CanonicalID(c.ID)
 }
 
 // ApplyDefaults fills in values the file may leave out.
 func (c *Config) ApplyDefaults() {
+	if ValidID(c.ID) {
+		if canon := CanonicalID(c.ID); canon != c.ID {
+			c.DisplayID = c.ID
+			c.ID = canon
+		}
+	}
+	if ValidID(c.CostExport.SharedWith) {
+		c.CostExport.SharedWith = CanonicalID(c.CostExport.SharedWith)
+	}
 	if c.CostExport.Prefix == "" {
 		c.CostExport.Prefix = DefaultPrefix
 	}
@@ -345,8 +378,9 @@ func (c *Config) Validate() error {
 	var p []string
 	add := func(format string, a ...any) { p = append(p, fmt.Sprintf(format, a...)) }
 
-	if !idRe.MatchString(c.ID) {
-		add("id: must be 1-20 lowercase letters and digits, no '-' (got %q)", c.ID)
+	rawID := c.Display()
+	if !ValidID(rawID) {
+		add("id: must be 1-20 lowercase letters and digits, with optional single '-' or '_' separators, starting and ending with a letter or digit (got %q)", rawID)
 	}
 	if !accountRe.MatchString(c.Account) {
 		add("account: must be a 12-digit AWS account ID, in quotes (got %q)", c.Account)
@@ -427,9 +461,9 @@ func (c *Config) Validate() error {
 	}
 	if sw := c.CostExport.SharedWith; sw != "" {
 		switch {
-		case !idRe.MatchString(sw):
-			add("cost_export.shared_with: an id is 1-20 lowercase letters and digits (got %q)", sw)
-		case sw == c.ID:
+		case !ValidID(sw):
+			add("cost_export.shared_with: an id is 1-20 lowercase letters and digits, with optional single '-' or '_' separators (got %q)", sw)
+		case CanonicalID(sw) == CanonicalID(rawID):
 			add("cost_export.shared_with: the id of another setup, not this one (%s)", sw)
 		}
 		if len(c.CostExport.Tags) > 0 {
@@ -604,7 +638,8 @@ func (c *Config) ResolveUser(u User) Resolved {
 	if r.Name == "" {
 		r.Name = NameFromEmail(u.Email)
 	}
-	r.RoleName, r.BudgetName = policy.UserRoleName(c.ID, r.Name), policy.BudgetName(c.ID, r.Name)
+	id := CanonicalID(c.ID)
+	r.RoleName, r.BudgetName = policy.UserRoleName(id, r.Name), policy.BudgetName(id, r.Name)
 	switch {
 	case u.LimitUSD != nil:
 		r.LimitUSD = *u.LimitUSD
@@ -680,10 +715,14 @@ func (c *Config) ExportPrefix() string {
 
 // Marshal renders a config as YAML, the way export and configure write it.
 func Marshal(c *Config) ([]byte, error) {
+	out := *c
+	if out.DisplayID != "" {
+		out.ID = out.DisplayID
+	}
 	var b strings.Builder
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)
-	if err := enc.Encode(c); err != nil {
+	if err := enc.Encode(&out); err != nil {
 		return nil, err
 	}
 	return []byte(b.String()), nil

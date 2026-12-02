@@ -39,7 +39,11 @@ func (a *App) accountEnv(cfg *config.Config, c *awsx.Clients, out io.Writer) *ac
 
 // buildPlan observes the account and the users.
 func (a *App) buildPlan(ctx context.Context, cfg *config.Config, c *awsx.Clients, noDelete bool) (*plan.Plan, error) {
-	p := &plan.Plan{Header: fmt.Sprintf("%s: id %s, account %s, %s, %d users", cfg.Path, cfg.ID, c.Account, cfg.Region, len(cfg.Users))}
+	idLabel := cfg.Display()
+	if idLabel != cfg.ID {
+		idLabel = fmt.Sprintf("%s (AWS: %s)", idLabel, cfg.ID)
+	}
+	p := &plan.Plan{Header: fmt.Sprintf("%s: id %s, account %s, %s, %d users", cfg.Path, idLabel, c.Account, cfg.Region, len(cfg.Users))}
 	a.Info("Reading the account setup...\n")
 	acct := a.accountEnv(cfg, c, a.Err)
 	items, err := acct.Plan(ctx)

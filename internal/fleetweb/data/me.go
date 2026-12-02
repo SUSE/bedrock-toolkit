@@ -81,6 +81,9 @@ func (s *Snapshot) Me(a Access, month string, now time.Time) *Me {
 		if r.Account != self.Account || r.ID != self.ID {
 			continue
 		}
+		if m.Self.DisplayID == "" {
+			m.Self.DisplayID = r.DisplayID
+		}
 		m.Region, m.Live = r.Region, r.Month == m.Month
 		if len(r.People) == 0 && (r.Users.Onboarded > 0 || r.IncludeEmails == nil || !*r.IncludeEmails) {
 			m.CountsOnly = true

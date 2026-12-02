@@ -150,10 +150,13 @@ func searchIndex(v *data.View, names map[string]string, now time.Time) []searchI
 			acct = n + " (" + r.Account + ")"
 		}
 		sub := "Account " + acct
+		if r.Display() != r.ID {
+			sub = r.ID + " · " + sub
+		}
 		if gs := groupsOf(v.Groups, r.Account, r.ID); len(gs) > 0 {
 			sub += " · " + strings.Join(gs, ", ")
 		}
-		setups = append(setups, searchItem{"Setup", r.ID, sub, "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)})
+		setups = append(setups, searchItem{"Setup", r.Display(), sub, "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)})
 		seen := map[string]bool{}
 		for _, p := range r.People {
 			if p.Email == "" || seen[p.Email] {
@@ -161,7 +164,7 @@ func searchIndex(v *data.View, names map[string]string, now time.Time) []searchI
 			}
 			seen[p.Email] = true
 			q := url.Values{"account": {r.Account}, "id": {r.ID}}
-			users = append(users, searchItem{"User", p.Email, r.Account + "/" + r.ID, "/users?" + q.Encode() + "#find=" + url.QueryEscape(p.Email)})
+			users = append(users, searchItem{"User", p.Email, r.Account + "/" + r.Display(), "/users?" + q.Encode() + "#find=" + url.QueryEscape(p.Email)})
 		}
 	}
 	for a, n := range count {

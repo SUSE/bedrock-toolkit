@@ -127,7 +127,7 @@ func carriedFilters(u *url.URL, pg *page, now time.Time) url.Values {
 // buildFilterChips constructs the visible active-filter chips and a one-click Clear filters link
 // when any scope filter is active (or a non-current month is carried on a page without a Month
 // picker).
-func buildFilterChips(u *url.URL, carried url.Values, hasMonthPicker bool, names map[string]string, now time.Time) ([]filterChip, string) {
+func buildFilterChips(u *url.URL, carried url.Values, hasMonthPicker bool, names, idDisplay map[string]string, now time.Time) ([]filterChip, string) {
 	cur := now.UTC().Format("2006-01")
 	hasScope := carried.Get("group") != "" || carried.Get("account") != "" || carried.Get("id") != "" ||
 		carried.Get("product") != "" || carried.Get("call_region") != ""
@@ -155,7 +155,15 @@ func buildFilterChips(u *url.URL, carried url.Values, hasMonthPicker bool, names
 		chips = append(chips, filterChip{Label: "Account", Value: strings.Join(parts, ", "), ClearHref: drop("account")})
 	}
 	if v := carried.Get("id"); v != "" {
-		chips = append(chips, filterChip{Label: "Setup", Value: v, ClearHref: drop("id")})
+		var parts []string
+		for _, id := range strings.Split(v, ",") {
+			if d := idDisplay[id]; d != "" {
+				parts = append(parts, d)
+			} else {
+				parts = append(parts, id)
+			}
+		}
+		chips = append(chips, filterChip{Label: "Setup", Value: strings.Join(parts, ", "), ClearHref: drop("id")})
 	}
 	if v := carried.Get("product"); v != "" {
 		chips = append(chips, filterChip{Label: "Product", Value: v, ClearHref: drop("product")})

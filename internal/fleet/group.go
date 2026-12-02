@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
 )
 
@@ -42,7 +43,6 @@ type Group struct {
 
 var (
 	groupNameRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$`)
-	memberRe    = regexp.MustCompile(`^(\d{12})(?:/([a-z0-9]{1,20}))?$`)
 	readerRe    = regexp.MustCompile(`^arn:aws(?:-[a-z]+)*:iam::\d{12}:(?:root|(?:role|user)/[\w+=,.@/-]{1,512})$`)
 )
 
@@ -55,13 +55,20 @@ func CheckGroupName(name string) error {
 	return nil
 }
 
-// ParseMember splits a member into its account and id (empty for a whole account).
+// ParseMember splits a member into its account and canonical setup id (empty for a whole account).
+// Setup ids with '-' or '_' separators are accepted and canonicalized.
 func ParseMember(m string) (account, id string, err error) {
-	g := memberRe.FindStringSubmatch(m)
-	if g == nil {
+	acc, rawID, hasSlash := strings.Cut(m, "/")
+	if !accountRe.MatchString(acc) {
 		return "", "", fmt.Errorf("member %q: use a 12-digit account ID, or account/id for one setup", m)
 	}
-	return g[1], g[2], nil
+	if !hasSlash {
+		return acc, "", nil
+	}
+	if !config.ValidID(rawID) {
+		return "", "", fmt.Errorf("member %q: use a 12-digit account ID, or account/id for one setup", m)
+	}
+	return acc, config.CanonicalID(rawID), nil
 }
 
 // CheckReader checks a reader: an IAM role, user or account root ARN, without wildcards.
@@ -110,9 +117,22 @@ func GroupFromAccessPoint(arn string) (group, region, account string, err error)
 	return group, parts[3], parts[4], nil
 }
 
-// Normalize sorts and dedupes the lists, and drops setup members whose whole account is a member.
+// Normalize canonicalizes member setup ids, sorts and dedupes the lists, and drops setup members
+// whose whole account is a member.
 func (g *Group) Normalize() {
-	g.Members = sortedUnique(g.Members)
+	canon := make([]string, len(g.Members))
+	for i, m := range g.Members {
+		if acc, id, err := ParseMember(m); err == nil {
+			if id == "" {
+				canon[i] = acc
+			} else {
+				canon[i] = acc + "/" + id
+			}
+		} else {
+			canon[i] = m
+		}
+	}
+	g.Members = sortedUnique(canon)
 	accounts := map[string]bool{}
 	for _, m := range g.Members {
 		if acc, id, err := ParseMember(m); err == nil && id == "" {
@@ -134,9 +154,10 @@ func sortedUnique(s []string) []string {
 
 // Contains reports whether the report's setup is a member of the group.
 func (g Group) Contains(account, id string) bool {
+	want := config.CanonicalID(id)
 	for _, m := range g.Members {
 		acc, mid, err := ParseMember(m)
-		if err == nil && acc == account && (mid == "" || mid == id) {
+		if err == nil && acc == account && (mid == "" || mid == want) {
 			return true
 		}
 	}

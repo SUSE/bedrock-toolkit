@@ -87,16 +87,16 @@ func envChange(have, want map[string]string) string {
 	case want[EnvReportSetup] == "":
 		return "turn off the central report"
 	}
-	if sendsEmails(want[EnvReportSetup]) && !sendsEmails(have[EnvReportSetup]) {
+	var hs, ws fleet.Setup
+	hOK := json.Unmarshal([]byte(have[EnvReportSetup]), &hs) == nil
+	wOK := json.Unmarshal([]byte(want[EnvReportSetup]), &ws) == nil
+	if wOK && ws.IncludeEmails && (!hOK || !hs.IncludeEmails) {
 		return "update the central report settings: now with users' emails"
 	}
+	if hOK && wOK && hs.Display() != ws.Display() {
+		return fmt.Sprintf("update the central report settings (display id %s → %s)", hs.Display(), ws.Display())
+	}
 	return "update the central report settings"
-}
-
-// sendsEmails reports whether a REPORT_SETUP value sends users' emails.
-func sendsEmails(setup string) bool {
-	var s fleet.Setup
-	return json.Unmarshal([]byte(setup), &s) == nil && s.IncludeEmails
 }
 
 func mergeKeys(a, b map[string]string) map[string]bool {
@@ -422,4 +422,20 @@ func DeployedReport(ctx context.Context, l interface {
 		r.IncludeEmails = aws.Bool(false)
 	}
 	return r, nil
+}
+
+// DeployedDisplayID reads the display_id recorded in the id's deployed Lambda REPORT_SETUP env;
+// empty when absent or when the Lambda is missing.
+func DeployedDisplayID(ctx context.Context, l interface {
+	GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
+}, id string) string {
+	f, err := l.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(policy.LambdaName(id))})
+	if err != nil || f.Environment == nil || f.Environment.Variables[EnvReportSetup] == "" {
+		return ""
+	}
+	var s fleet.Setup
+	if json.Unmarshal([]byte(f.Environment.Variables[EnvReportSetup]), &s) != nil {
+		return ""
+	}
+	return s.DisplayID
 }

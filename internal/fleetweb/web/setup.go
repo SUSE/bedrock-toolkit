@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
@@ -110,26 +111,32 @@ func configOf(r fleet.Report) []setting {
 	if r.Defaults.LimitUSD > 0 {
 		limit = fmt.Sprintf("$%s per user per month", money2(r.Defaults.LimitUSD))
 	}
-	return []setting{
-		{Label: "Setup ID", Codes: []string{r.ID}},
-		{Label: "Account", Value: r.Account},
-		{Label: "Region", Value: r.Region},
-		{Label: "Version", Value: r.Version},
-		{Label: "Default product", Value: cmp.Or(r.Product, fleet.NoProduct)},
-		models,
-		{Label: "Monthly limit", Value: limit},
-		{Label: "Alerts at", Value: percents(r.Defaults.AlertAtPercent)},
-		{Label: "Pause at", Value: fmt.Sprintf("%d%%", r.Defaults.PauseAtPercent)},
-		{Label: "Web search", Value: map[bool]string{true: "on", false: "off"}[r.WebSearch]},
-		{Label: "Include emails", Value: emails},
-		{Label: "Status", Value: r.Status},
-		{Label: "Last report", Value: r.ReportedAt.UTC().Format("2006-01-02 15:04 UTC") + " from " + source},
+	out := []setting{
+		{Label: "Setup ID", Codes: []string{r.Display()}},
 	}
+	if r.Display() != r.ID {
+		out = append(out, setting{Label: "AWS resource ID", Codes: []string{r.ID}})
+	}
+	return append(out,
+		setting{Label: "Account", Value: r.Account},
+		setting{Label: "Region", Value: r.Region},
+		setting{Label: "Version", Value: r.Version},
+		setting{Label: "Default product", Value: cmp.Or(r.Product, fleet.NoProduct)},
+		models,
+		setting{Label: "Monthly limit", Value: limit},
+		setting{Label: "Alerts at", Value: percents(r.Defaults.AlertAtPercent)},
+		setting{Label: "Pause at", Value: fmt.Sprintf("%d%%", r.Defaults.PauseAtPercent)},
+		setting{Label: "Web search", Value: map[bool]string{true: "on", false: "off"}[r.WebSearch]},
+		setting{Label: "Include emails", Value: emails},
+		setting{Label: "Status", Value: r.Status},
+		setting{Label: "Last report", Value: r.ReportedAt.UTC().Format("2006-01-02 15:04 UTC") + " from " + source},
+	)
 }
 
-// findSetup is the setup account/id among those the admin may see.
+// findSetup is the setup account/id among those the admin may see. Accepts either display or canonical id.
 func findSetup(v *data.View, account, id string) (fleet.Report, bool) {
-	i := slices.IndexFunc(v.Reports, func(r fleet.Report) bool { return r.Account == account && r.ID == id })
+	want := config.CanonicalID(id)
+	i := slices.IndexFunc(v.Reports, func(r fleet.Report) bool { return r.Account == account && config.CanonicalID(r.ID) == want })
 	if i < 0 {
 		return fleet.Report{}, false
 	}
@@ -321,8 +328,8 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 		return
 	}
 	pg := s.page(p, v, query{By: "setup"}, now)
-	pg.Title, pg.Nav, pg.Setup, pg.Dash = rep.ID, "setup", &sp, &dashboard{Query: q}
+	pg.Title, pg.Nav, pg.Setup, pg.Dash = rep.Display(), "setup", &sp, &dashboard{Query: q}
 	pg.MonthOptions = avail
-	pg.Crumbs = []crumb{{"Setups", "/setups"}, {rep.ID, ""}}
+	pg.Crumbs = []crumb{{"Setups", "/setups"}, {rep.Display(), ""}}
 	s.render(w, r, http.StatusOK, "setup.html", pg)
 }

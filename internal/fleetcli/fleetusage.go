@@ -50,7 +50,7 @@ func writeFleetUsage(a *App, q fleetQuery, reports []fleet.Report, us, prev map[
 	out := FleetUsageJSON{Month: month, Product: q.Product, CallRegion: q.CallRegion, AsOf: fleet.UsageAsOf(us), Setups: []string{}, NoData: []string{},
 		Compare: q.Compare}
 	for _, r := range reports {
-		name := r.Account + "/" + r.ID
+		name := r.Account + "/" + r.Display()
 		if us[fleet.Key(r.Account, r.ID)] != nil {
 			out.Setups = append(out.Setups, name)
 		} else if r.Status == fleet.StatusActive {

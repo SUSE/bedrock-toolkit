@@ -47,6 +47,7 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 		}
 	}
 	ids := map[string]map[string]bool{}
+	idDisp := map[string]string{}
 	accounts := map[string]bool{}
 	products := map[string]bool{}
 	for _, r := range reports {
@@ -55,6 +56,9 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 			ids[r.ID] = map[string]bool{}
 		}
 		ids[r.ID][r.Account] = true
+		if r.DisplayID != "" || idDisp[r.ID] == "" {
+			idDisp[r.ID] = r.Display()
+		}
 		for _, p := range r.People {
 			if p.Product != "" {
 				products[p.Product] = true
@@ -81,7 +85,7 @@ func pickers(v *data.View, q query, names map[string]string) (account, id, produ
 	for _, i := range slices.Sorted(maps.Keys(ids)) {
 		in := slices.Sorted(maps.Keys(ids[i]))
 		hide := len(q.Accounts) > 0 && !slices.ContainsFunc(in, func(a string) bool { return slices.Contains(q.Accounts, a) })
-		id.Options = append(id.Options, option{Value: i, Label: i, Accounts: strings.Join(in, " "), Hidden: hide && !slices.Contains(q.IDs, i)})
+		id.Options = append(id.Options, option{Value: i, Label: idDisp[i], Accounts: strings.Join(in, " "), Hidden: hide && !slices.Contains(q.IDs, i)})
 	}
 	product = picker{Name: "product", Label: "Product", All: "All", Selected: q.Product}
 	for _, p := range slices.Sorted(maps.Keys(products)) {

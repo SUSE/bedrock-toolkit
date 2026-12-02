@@ -45,7 +45,7 @@ and snapshots, is kept unless --delete-data is given. It asks first unless --yes
 			if err != nil {
 				return err
 			}
-			p := &plan.Plan{Header: fmt.Sprintf("Uninstall %s (id %s) from account %s", cfg.Path, cfg.ID, c.Account), Items: items}
+			p := &plan.Plan{Header: fmt.Sprintf("Uninstall %s (id %s) from account %s", cfg.Path, cfg.Display(), c.Account), Items: items}
 			if p.Changes() == 0 {
 				if a.JSON {
 					return plan.RenderJSON(a.Out, p)
@@ -150,7 +150,7 @@ func (a *App) doctor(ctx context.Context) []Check {
 	if err != nil {
 		return append(out, Check{Name: "config", Detail: err.Error(), Fix: "fix the file, or create one with bedrock-admin configure"})
 	}
-	out = append(out, Check{Name: "config", OK: true, Detail: fmt.Sprintf("%s (id %s, %d users)", cfg.Path, cfg.ID, len(cfg.Users))})
+	out = append(out, Check{Name: "config", OK: true, Detail: fmt.Sprintf("%s (id %s, %d users)", cfg.Path, cfg.Display(), len(cfg.Users))})
 	c, err := a.clients(ctx, cfg)
 	if err != nil {
 		fix := "bedrock-admin login"

@@ -36,10 +36,22 @@ func TestCheckGroup(t *testing.T) {
 			t.Errorf("%q accepted", r)
 		}
 	}
-	for _, m := range []string{"1111", "111122223333/", "111122223333/A", "111122223333/a/b"} {
+	for _, m := range []string{"1111", "111122223333/", "111122223333/A", "111122223333/a/b", "111122223333/a--b", "111122223333/-a"} {
 		if _, _, err := ParseMember(m); err == nil {
 			t.Errorf("member %q accepted", m)
 		}
+	}
+	acc, id, err := ParseMember("111122223333/rancher-qa")
+	if err != nil || acc != "111122223333" || id != "rancherqa" {
+		t.Errorf("ParseMember separator: got (%q, %q, %v)", acc, id, err)
+	}
+	g := Group{Name: "team-a", Members: []string{"111122223333/rancher-qa", "111122223333/rancher_qa"}}
+	g.Normalize()
+	if !slices.Equal(g.Members, []string{"111122223333/rancherqa"}) {
+		t.Errorf("Normalize did not canonicalize/dedupe: %v", g.Members)
+	}
+	if !g.Contains("111122223333", "rancher-qa") || !g.Contains("111122223333", "rancherqa") {
+		t.Errorf("Contains did not match canonical and display spellings")
 	}
 }
 

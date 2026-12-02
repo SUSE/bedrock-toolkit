@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
@@ -93,7 +94,12 @@ func list(q url.Values, name string) []string {
 
 // parseQuery reads and checks the filters, as fleet report checks its flags.
 func parseQuery(q url.Values, now time.Time) (query, error) {
-	r := query{By: cmp.Or(q.Get("by"), "setup"), Accounts: list(q, "account"), IDs: list(q, "id"), Group: q.Get("group"),
+	rawIDs := list(q, "id")
+	ids := make([]string, len(rawIDs))
+	for i, id := range rawIDs {
+		ids[i] = config.CanonicalID(id)
+	}
+	r := query{By: cmp.Or(q.Get("by"), "setup"), Accounts: list(q, "account"), IDs: ids, Group: q.Get("group"),
 		Product: strings.TrimSpace(q.Get("product")), Month: q.Get("month"), Sort: q.Get("sort"), Dir: q.Get("dir"), Months: 6,
 		CallRegion: strings.TrimSpace(q.Get("call_region"))}
 	if r.CallRegion != "" && !regionRE.MatchString(r.CallRegion) {
@@ -297,14 +303,23 @@ func shortARN(arn string) string {
 // buildGroupInfo turns a fleet.Group into display-ready member links and admin labels.
 // When showARN is false (non-global admin), full IAM ARNs are omitted so central/other account IDs
 // are not exposed outside the admin's scope.
-func buildGroupInfo(g fleet.Group, names map[string]string, showARN bool) *groupInfo {
+func buildGroupInfo(g fleet.Group, reports []fleet.Report, names map[string]string, showARN bool) *groupInfo {
+	disp := map[string]string{}
+	for _, r := range reports {
+		disp[r.Account+"/"+r.ID] = r.Display()
+	}
 	info := &groupInfo{Name: g.Name}
 	for _, m := range g.Members {
 		if acc, id, ok := strings.Cut(m, "/"); ok {
+			showID := id
+			if d := disp[acc+"/"+id]; d != "" {
+				showID = d
+			}
+			label := acc + "/" + showID
 			info.Members = append(info.Members, groupMember{
-				Label: m,
+				Label: label,
 				Href:  "/setups/" + url.PathEscape(acc) + "/" + url.PathEscape(id),
-				Title: accountLabel(names, m),
+				Title: accountLabel(names, label),
 			})
 		} else {
 			info.Members = append(info.Members, groupMember{
@@ -601,11 +616,11 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		}
 		stat := setupStatus(r, now, stopped[k])
 		products := strings.Join(fleet.ProductNames(r), ", ")
-		t.Rows = append(t.Rows, []cell{{Key: true, Text: r.ID, Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
+		t.Rows = append(t.Rows, []cell{{Key: true, Text: r.Display(), Sub: accountLabel(q.names, r.Account), Href: "/setups/" + url.PathEscape(r.Account) + "/" + url.PathEscape(r.ID)},
 			{Text: stat.Text, Badge: stat.Class}, key(r.Region), key(r.Version), txt(products), num(r.Users.Onboarded),
 			num(r.Users.SetUp), num(r.Users.Paused), {Text: active, Numeric: true}, money(r.SpendUSD), {Text: forecast, Numeric: true}, vs,
 			reported(now, r.ReportedAt)})
-		row := []string{r.Account, r.ID, r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
+		row := []string{r.Account, r.Display(), r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
 			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), csvForecast, csvVs, r.Month,
 			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status}
 		if len(q.names) > 0 {
@@ -661,7 +676,7 @@ func byUser(reports []fleet.Report, q query) result {
 			continue
 		}
 		product := cmp.Or(u.Product, fleet.NoProduct)
-		row := []string{u.Account, u.ID, u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused)}
+		row := []string{u.Account, u.Display(), u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused)}
 		if len(q.names) > 0 {
 			row = append([]string{q.names[u.Account]}, row...)
 		}
@@ -906,7 +921,7 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		}
 		name := key(g.Group)
 		name.Href = "/?group=" + url.QueryEscape(g.Group)
-		gi := buildGroupInfo(byName[g.Group], names, showARN)
+		gi := buildGroupInfo(byName[g.Group], reports, names, showARN)
 		var memLinks []cellLink
 		for _, m := range gi.Members {
 			memLinks = append(memLinks, cellLink{Text: m.Label, Href: m.Href, Title: m.Title})

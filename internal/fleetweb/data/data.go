@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
@@ -51,6 +52,10 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 				bad(o, err)
 				continue
 			}
+			if r.DisplayID != "" && (!config.ValidID(r.DisplayID) || config.CanonicalID(r.DisplayID) != config.CanonicalID(r.ID)) {
+				bad(o, fmt.Errorf("display_id %q does not match id %s", r.DisplayID, r.ID))
+				continue
+			}
 			s.Reports = append(s.Reports, r)
 		case store.KindGroup:
 			var g fleet.Group
@@ -83,6 +88,9 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 			s.Problems = append(s.Problems, o.Key+": "+string(o.Body))
 		}
 	}
+	var dupProbs []string
+	s.Reports, dupProbs = fleet.DedupeCanonicalReports(s.Reports)
+	s.Problems = append(s.Problems, dupProbs...)
 	sort.Slice(s.Reports, func(i, j int) bool {
 		if s.Reports[i].Account != s.Reports[j].Account {
 			return s.Reports[i].Account < s.Reports[j].Account
@@ -120,7 +128,15 @@ type Access struct {
 }
 
 // Self is a Bedrock user: their setup and personal role.
-type Self struct{ Account, ID, Role string }
+type Self struct{ Account, ID, DisplayID, Role string }
+
+// Display returns DisplayID when set, else ID.
+func (s Self) Display() string {
+	if s.DisplayID != "" {
+		return s.DisplayID
+	}
+	return s.ID
+}
 
 // Admin reports whether the person may see any setup's admin pages.
 func (a Access) Admin() bool { return a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 }
@@ -168,7 +184,14 @@ func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 			a.Accounts = append(a.Accounts, g.Scope)
 		case TierUser:
 			id := strings.TrimPrefix(g.Scope, c.Account+"/")
-			a.Self = Self{Account: c.Account, ID: id, Role: c.Name}
+			disp := ""
+			for _, r := range reports {
+				if r.Account == c.Account && r.ID == id {
+					disp = r.DisplayID
+					break
+				}
+			}
+			a.Self = Self{Account: c.Account, ID: id, DisplayID: disp, Role: c.Name}
 		}
 	}
 	return a

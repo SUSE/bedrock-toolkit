@@ -510,7 +510,19 @@ unless --yes is given; --dry-run only shows what it would do.`,
 					}
 					return slices.DeleteFunc(slices.Clone(list), func(s string) bool { return slices.Contains(remove, s) })
 				}
-				g.Members, g.Readers = drop(g.Members, members), drop(g.Readers, readers)
+				canonMembers := make([]string, len(members))
+				for i, m := range members {
+					if acc, id, err := fleet.ParseMember(m); err == nil {
+						if id == "" {
+							canonMembers[i] = acc
+						} else {
+							canonMembers[i] = acc + "/" + id
+						}
+					} else {
+						canonMembers[i] = m
+					}
+				}
+				g.Members, g.Readers = drop(g.Members, canonMembers), drop(g.Readers, readers)
 				if len(missing) > 0 {
 					return fmt.Errorf("group %s has no %s", name, strings.Join(missing, ", "))
 				}

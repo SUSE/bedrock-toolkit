@@ -15,6 +15,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 )
 
 // AccountsPrefix is where the central bucket keeps its account admins, one file per account. Like
@@ -89,7 +91,11 @@ func (a AccountAdmin) SetupIDs() []string { return slices.Sorted(maps.Keys(a.Set
 
 // ContainsSetup reports whether target (an account, or account/id) grants the setup account/id.
 func ContainsSetup(target, account, id string) bool {
-	return target == account || target == account+"/"+id
+	if target == account {
+		return true
+	}
+	acc, tid, ok := strings.Cut(target, "/")
+	return ok && acc == account && config.CanonicalID(tid) == config.CanonicalID(id)
 }
 
 var accountRe = regexp.MustCompile(`^\d{12}$`)

@@ -181,6 +181,77 @@ func TestIncludeLoop(t *testing.T) {
 	}
 }
 
+func TestIDSeparatorsAndCanonical(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		valid bool
+		canon string
+	}{
+		{"rancher-qa", true, "rancherqa"},
+		{"rancher_qa", true, "rancherqa"},
+		{"a-b_c-1", true, "abc1"},
+		{strings.Repeat("a-", 19) + "a", true, strings.Repeat("a", 20)},
+		{strings.Repeat("a-", 20) + "a", false, strings.Repeat("a", 21)},
+		{"-rancher", false, "rancher"},
+		{"rancher-", false, "rancher"},
+		{"_rancher", false, "rancher"},
+		{"rancher_", false, "rancher"},
+		{"rancher--qa", false, "rancherqa"},
+		{"rancher__qa", false, "rancherqa"},
+		{"rancher-_qa", false, "rancherqa"},
+		{"Rancher-qa", false, "Rancherqa"},
+		{"rancher.qa", false, "rancher.qa"},
+	} {
+		if got := ValidID(tc.raw); got != tc.valid {
+			t.Errorf("ValidID(%q) = %v, want %v", tc.raw, got, tc.valid)
+		}
+		if got := CanonicalID(tc.raw); got != tc.canon {
+			t.Errorf("CanonicalID(%q) = %q, want %q", tc.raw, got, tc.canon)
+		}
+	}
+
+	// Loading a config with separators strips them for every deployed name and keeps Display().
+	body := strings.Replace(base, "id: acmeprod", "id: rancher-qa", 1)
+	body = strings.Replace(body, "  bucket: acme-bedrock-cur\n", "", 1)
+	c, err := Load(write(t, t.TempDir(), "bedrock.yaml", body+"users:\n  - email: alice@example.com\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID != "rancherqa" || c.Display() != "rancher-qa" {
+		t.Fatalf("ID=%q Display=%q, want rancherqa / rancher-qa", c.ID, c.Display())
+	}
+	if c.CostExport.Name != "bedrock-cur-rancherqa" || c.CostExport.Bucket != "bedrock-cur-123456789012-rancherqa" {
+		t.Fatalf("cost export defaults didn't use canonical id: %+v", c.CostExport)
+	}
+	u := c.Resolve()[0]
+	if u.RoleName != "bedrock-user-rancherqa-alice" || u.BudgetName != "bedrock-rancherqa-alice" {
+		t.Fatalf("resolved user names didn't use canonical id: %+v", u)
+	}
+	// Marshal preserves the original display spelling.
+	b, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "id: rancher-qa\n") {
+		t.Fatalf("Marshal lost display id:\n%s", b)
+	}
+	// shared_with accepts separators, canonicalizes to owner, and rejects same canonical id.
+	swBody := strings.Replace(base, "id: acmeprod", "id: rancher-qa", 1)
+	swBody = strings.Replace(swBody, "  bucket: acme-bedrock-cur\n", "  shared_with: team_a\n", 1)
+	sc, err := Load(write(t, t.TempDir(), "shared.yaml", swBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.CostExport.SharedWith != "teama" || sc.ExportOwner() != "teama" || sc.CostExport.SnapshotPrefix != "bedrock-admin/snapshots-rancherqa" {
+		t.Fatalf("shared_with canonicalization: %+v", sc.CostExport)
+	}
+	selfBody := strings.Replace(base, "id: acmeprod", "id: rancher-qa", 1)
+	selfBody = strings.Replace(selfBody, "  bucket: acme-bedrock-cur\n", "  shared_with: rancher_qa\n", 1)
+	if _, err := Load(write(t, t.TempDir(), "self.yaml", selfBody)); err == nil || !strings.Contains(err.Error(), "not this one") {
+		t.Fatalf("want shared_with self-collision error, got %v", err)
+	}
+}
+
 func TestSharedWithDefaults(t *testing.T) {
 	body := strings.Replace(base, "  bucket: acme-bedrock-cur\n", "  shared_with: teama\n", 1)
 	c, err := Load(write(t, t.TempDir(), "bedrock.yaml", body))
@@ -198,12 +269,16 @@ func TestSharedWithDefaults(t *testing.T) {
 
 func TestValidation(t *testing.T) {
 	cases := map[string]struct{ body, want string }{
-		"bad email":    {base + "users: [{email: nope}]\n", "not an email"},
-		"bad limit":    {base + "users: [{email: a@x.io, limit_usd: -1}]\n", "limit_usd"},
-		"limit max":    {base + "users: [{email: a@x.io, limit_usd: 1000001}]\n", "at most 1000000 (got 1000001)"},
-		"long name":    {base + "users: [{email: a@x.io, name: " + strings.Repeat("x", 31) + "}]\n", "must be 1-30"},
-		"id with dash": {strings.Replace(base, "id: acmeprod", "id: acme-prod", 1), "id: must be 1-20"},
-		"id too long":  {strings.Replace(base, "id: acmeprod", "id: "+strings.Repeat("a", 21), 1), "id: must be 1-20"},
+		"bad email":         {base + "users: [{email: nope}]\n", "not an email"},
+		"bad limit":         {base + "users: [{email: a@x.io, limit_usd: -1}]\n", "limit_usd"},
+		"limit max":         {base + "users: [{email: a@x.io, limit_usd: 1000001}]\n", "at most 1000000 (got 1000001)"},
+		"long name":         {base + "users: [{email: a@x.io, name: " + strings.Repeat("x", 31) + "}]\n", "must be 1-30"},
+		"id double dash":    {strings.Replace(base, "id: acmeprod", "id: acme--prod", 1), "id: must be 1-20"},
+		"id mixed sep":      {strings.Replace(base, "id: acmeprod", "id: acme-_prod", 1), "id: must be 1-20"},
+		"id leading dash":   {strings.Replace(base, "id: acmeprod", "id: -acmeprod", 1), "id: must be 1-20"},
+		"id trailing under": {strings.Replace(base, "id: acmeprod", "id: acmeprod_", 1), "id: must be 1-20"},
+		"id too long":       {strings.Replace(base, "id: acmeprod", "id: "+strings.Repeat("a", 21), 1), "id: must be 1-20"},
+		"id sep too long":   {strings.Replace(base, "id: acmeprod", "id: "+strings.Repeat("a-", 20)+"a", 1), "id: must be 1-20"},
 		"default pause": {strings.Replace(base, "  limit_usd: 50\n", "  limit_usd: 50\n  pause_at_percent: 250\n", 1),
 			"defaults.pause_at_percent: must be 1-200 (got 250)"},
 		"decimals":   {base + "users: [{email: a@x.io, limit_usd: 1.234}]\n", "two decimals"},

@@ -164,7 +164,7 @@ replaced only after asking (or with --yes).`,
 
 func (a *App) setup(ctx context.Context, f setupFlags) error {
 	if f.id != "" && !config.ValidID(f.id) {
-		return fmt.Errorf("--id %q: must be 1-20 lowercase letters and digits", f.id)
+		return fmt.Errorf("--id %q: must be 1-20 lowercase letters and digits (single '-' or '_' separators allowed)", f.id)
 	}
 	path, err := awsconf.Path()
 	if err != nil {
@@ -237,7 +237,8 @@ func (a *App) setup(ctx context.Context, f setupFlags) error {
 	}
 	roleArn := f.roleArn
 	if roleArn == "" {
-		roleArn = policy.UserRoleArn(account, f.id, policy.UserRoleName(f.id, config.NameFromEmail(email)))
+		canonID := config.CanonicalID(f.id)
+		roleArn = policy.UserRoleArn(account, canonID, policy.UserRoleName(canonID, config.NameFromEmail(email)))
 	}
 	if err := a.AWS.AssumeRole(ctx, src, roleArn, email); err != nil {
 		if !awsx.IsAccessDenied(err) {

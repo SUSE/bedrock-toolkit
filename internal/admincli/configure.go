@@ -80,6 +80,9 @@ func (a *App) configure(cmd *cobra.Command, f configureFlags) error {
 		}
 		if c, err := config.Parse(path); err == nil {
 			cur = c
+			// Restore the display spelling so prompts and rewrites preserve separators.
+			cur.ID = cur.Display()
+			cur.DisplayID = ""
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -130,7 +133,7 @@ func (a *App) configure(cmd *cobra.Command, f configureFlags) error {
 		return errors.New("no region: the profile has none; pass --region")
 	}
 	if cur.ID == "" {
-		return errors.New("no id: pass --id, 1-20 lowercase letters and digits naming this setup (for example rancher); it names and tags everything bedrock-admin creates and users pass it to bedrock setup")
+		return errors.New("no id: pass --id, 1-20 lowercase letters and digits (single '-' or '_' separators allowed, e.g. rancher-qa); it names and tags everything bedrock-admin creates and users pass it to bedrock setup")
 	}
 	if cur.Product == "" {
 		return errors.New("no product: pass --product with the team or product whose users these are (for example rancher); fleet reports group usage by it")
@@ -252,7 +255,7 @@ func (a *App) ask(c *config.Config, changed func(string) bool, newFile bool) err
 		}
 		return err
 	}
-	const idQ = "id (names and tags everything bedrock-admin creates; 1-20 lowercase letters and digits, for example rancher)"
+	const idQ = "id (names and tags everything bedrock-admin creates; 1-20 lowercase letters and digits, single '-' or '_' allowed, for example rancher-qa)"
 	if err := q("id", idQ, &c.ID, ""); err != nil {
 		return err
 	}
@@ -344,6 +347,7 @@ func (a *App) ask(c *config.Config, changed func(string) bool, newFile bool) err
 // writeSettings replaces every top-level key except users: in doc with the values of c.
 func writeSettings(doc *yaml.Node, c *config.Config) ([]byte, error) {
 	settings := *c
+	settings.ID = c.Display()
 	settings.Users = nil
 	var fresh yaml.Node
 	if err := fresh.Encode(&settings); err != nil {

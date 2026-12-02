@@ -54,7 +54,7 @@ bedrock.yaml; with one, it warns when the profile is for another account.`,
 			}
 			a.Printf("Profile:  %s\nAccount:  %s\nIdentity: %s\nARN:      %s\n", w.Profile, w.Account, w.Identity, w.ARN)
 			if w.ConfigAccount != "" {
-				a.Printf("\nNote: bedrock.yaml (id %s) is for account %s: use that account's admin profile.\n", cfg.ID, cfg.Account)
+				a.Printf("\nNote: bedrock.yaml (id %s) is for account %s: use that account's admin profile.\n", cfg.Display(), cfg.Account)
 				return cli.Exit(cli.Problem)
 			}
 			return nil

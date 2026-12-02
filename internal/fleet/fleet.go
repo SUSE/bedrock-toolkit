@@ -217,7 +217,10 @@ type Defaults struct {
 
 // Setup is the part of a report that comes from bedrock.yaml. apply passes it to the Lambda.
 type Setup struct {
-	ID           string   `json:"id"`
+	ID string `json:"id"`
+	// DisplayID is the original spelling of id from bedrock.yaml when it contains '-' or '_'
+	// separators; empty when ID is already the display spelling.
+	DisplayID    string   `json:"display_id,omitempty"`
 	Region       string   `json:"region"`
 	Version      string   `json:"version"`
 	Product      string   `json:"product,omitempty"`
@@ -231,10 +234,22 @@ type Setup struct {
 	IncludeEmails bool `json:"include_emails"`
 }
 
+// Display returns DisplayID when set, else ID.
+func (s Setup) Display() string {
+	if s.DisplayID != "" {
+		return s.DisplayID
+	}
+	return s.ID
+}
+
 // SetupFrom builds the setup part from the config.
 func SetupFrom(cfg *config.Config, version string) Setup {
 	d := cfg.ResolveUser(config.User{})
-	return Setup{ID: cfg.ID, Region: cfg.Region, Version: version, Product: cfg.Product,
+	displayID := ""
+	if disp := cfg.Display(); disp != cfg.ID {
+		displayID = disp
+	}
+	return Setup{ID: cfg.ID, DisplayID: displayID, Region: cfg.Region, Version: version, Product: cfg.Product,
 		Defaults: Defaults{LimitUSD: d.LimitUSD, PauseAtPercent: d.PauseAtPercent, AlertAtPercent: d.AlertAtPercent},
 		Models:   cfg.Models, WebSearch: cfg.WebSearch.Enabled, Bucket: cfg.Report.Bucket, BucketRegion: cfg.Report.Region,
 		IncludeEmails: cfg.Report.Emails()}
@@ -262,8 +277,11 @@ type Report struct {
 	Schema  int    `json:"schema"`
 	Account string `json:"account"`
 	ID      string `json:"id"`
-	Region  string `json:"region"`
-	Version string `json:"version"`
+	// DisplayID is the original spelling of id from bedrock.yaml when it contains '-' or '_'
+	// separators; absent in reports from older versions or canonical ids.
+	DisplayID string `json:"display_id,omitempty"`
+	Region    string `json:"region"`
+	Version   string `json:"version"`
 	// Product is the setup's default product; Products splits users and spend by each user's product.
 	Product string `json:"product,omitempty"`
 	Status  string `json:"status"`
@@ -325,9 +343,21 @@ func ByProduct(us []User, defaultProduct string) []ProductSummary {
 
 func cents(v float64) float64 { return float64(int64(v*100+0.5)) / 100 }
 
+// Display returns DisplayID when set, else ID.
+func (r Report) Display() string {
+	if r.DisplayID != "" {
+		return r.DisplayID
+	}
+	return r.ID
+}
+
 // Build makes a report.
 func Build(s Setup, account, status, source string, us []User, now time.Time) Report {
-	r := Report{Schema: SchemaVersion, Account: account, ID: s.ID, Region: s.Region, Version: s.Version, Product: s.Product, Status: status,
+	displayID := ""
+	if s.DisplayID != "" && s.DisplayID != s.ID {
+		displayID = s.DisplayID
+	}
+	r := Report{Schema: SchemaVersion, Account: account, ID: s.ID, DisplayID: displayID, Region: s.Region, Version: s.Version, Product: s.Product, Status: status,
 		Source: source, ReportedAt: now.UTC().Truncate(time.Second), Defaults: s.Defaults, Models: s.Models,
 		WebSearch: s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product),
 		IncludeEmails: &s.IncludeEmails}
@@ -440,6 +470,8 @@ func ReadScope(ctx context.Context, r Reader, bucket string, sc Scope) ([]Report
 			probs[i] = fmt.Sprintf("%s: not a report: %v", key, err)
 		case Key(rep.Account, rep.ID) != key:
 			probs[i] = fmt.Sprintf("%s: says it is account %s, id %s", key, rep.Account, rep.ID)
+		case rep.DisplayID != "" && (!config.ValidID(rep.DisplayID) || config.CanonicalID(rep.DisplayID) != config.CanonicalID(rep.ID)):
+			probs[i] = fmt.Sprintf("%s: display_id %q does not match id %s", key, rep.DisplayID, rep.ID)
 		default:
 			reps[i] = &rep
 		}
@@ -453,6 +485,8 @@ func ReadScope(ctx context.Context, r Reader, bucket string, sc Scope) ([]Report
 			problems = append(problems, probs[i])
 		}
 	}
+	out, dupProbs := DedupeCanonicalReports(out)
+	problems = append(problems, dupProbs...)
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Account != out[j].Account {
 			return out[i].Account < out[j].Account
@@ -460,6 +494,36 @@ func ReadScope(ctx context.Context, r Reader, bucket string, sc Scope) ([]Report
 		return out[i].ID < out[j].ID
 	})
 	return out, problems, nil
+}
+
+// DedupeCanonicalReports detects report files in the same account whose IDs canonicalize to the
+// same setup ID (e.g. a hand-uploaded separator key alongside the canonical key). It keeps the
+// canonical-keyed (or newest) report and returns warnings for the collisions.
+func DedupeCanonicalReports(reports []Report) ([]Report, []string) {
+	type entry struct {
+		idx int
+		rep Report
+	}
+	seen := map[string]entry{}
+	var out []Report
+	var problems []string
+	for _, r := range reports {
+		canon := config.CanonicalID(r.ID)
+		ck := r.Account + "/" + canon
+		if prev, ok := seen[ck]; ok {
+			problems = append(problems, fmt.Sprintf("%s: duplicate canonical setup id %s (conflicts with %s)",
+				Key(r.Account, r.ID), canon, Key(prev.rep.Account, prev.rep.ID)))
+			// Prefer the canonically keyed report, else the newer one.
+			if r.ID == canon && prev.rep.ID != canon || (r.ID == canon) == (prev.rep.ID == canon) && r.ReportedAt.After(prev.rep.ReportedAt) {
+				out[prev.idx] = r
+				seen[ck] = entry{idx: prev.idx, rep: r}
+			}
+			continue
+		}
+		seen[ck] = entry{idx: len(out), rep: r}
+		out = append(out, r)
+	}
+	return out, problems
 }
 
 // listReports lists the report keys under prefix: <account>/<id>.json, not the setups' usage
@@ -490,12 +554,17 @@ func listReports(ctx context.Context, r Reader, bucket, prefix string) ([]string
 }
 
 // Filter keeps the reports of setups in one of accounts and with one of ids; an empty list keeps
-// all. An account or id that no report has is an error that lists the known ones.
+// all. IDs match on their canonical form (separators stripped), so either spelling works. An
+// account or id that no report has is an error that lists the known ones.
 func Filter(reports []Report, accounts, ids []string) ([]Report, error) {
 	if err := checkKnown(reports, accounts, "account", func(r Report) string { return r.Account }); err != nil {
 		return nil, err
 	}
-	if err := checkKnown(reports, ids, "id", func(r Report) string { return r.ID }); err != nil {
+	canonIDs := make([]string, len(ids))
+	for i, id := range ids {
+		canonIDs[i] = config.CanonicalID(id)
+	}
+	if err := checkKnownID(reports, ids); err != nil {
 		return nil, err
 	}
 	if len(accounts) == 0 && len(ids) == 0 {
@@ -503,7 +572,7 @@ func Filter(reports []Report, accounts, ids []string) ([]Report, error) {
 	}
 	var out []Report
 	for _, r := range reports {
-		if (len(accounts) == 0 || slices.Contains(accounts, r.Account)) && (len(ids) == 0 || slices.Contains(ids, r.ID)) {
+		if (len(accounts) == 0 || slices.Contains(accounts, r.Account)) && (len(canonIDs) == 0 || slices.Contains(canonIDs, config.CanonicalID(r.ID))) {
 			out = append(out, r)
 		}
 	}
@@ -511,6 +580,28 @@ func Filter(reports []Report, accounts, ids []string) ([]Report, error) {
 		return nil, fmt.Errorf("no setup has account %s and id %s", strings.Join(accounts, " or "), strings.Join(ids, " or "))
 	}
 	return out, nil
+}
+
+func checkKnownID(reports []Report, want []string) error {
+	known := map[string]string{} // canonical -> display
+	for _, r := range reports {
+		known[config.CanonicalID(r.ID)] = r.Display()
+	}
+	var missing []string
+	for _, w := range want {
+		if _, ok := known[config.CanonicalID(w)]; !ok {
+			missing = append(missing, w)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(known))
+	for _, disp := range known {
+		names = append(names, disp)
+	}
+	sort.Strings(names)
+	return fmt.Errorf("no setup has id %s; known ids: %s", strings.Join(missing, ", "), strings.Join(names, ", "))
 }
 
 // HideRemoved drops uninstalled and moved setups whose last report is from before month (YYYY-MM)

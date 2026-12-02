@@ -156,7 +156,7 @@ users:
 - Which file: `-f`, then `$BEDROCK_ADMIN_CONFIG`, then `./bedrock.yaml`, then
   `~/.config/bedrock-admin/bedrock.yaml`. Flags win over environment variables, which win over the
   file.
-- The `id` is 1 to 20 lowercase letters and digits, required (`configure` asks for it). Each file is one setup; see
+- The `id` is lowercase letters and digits with optional single `-`/`_` separators (1 to 20 letters and digits after stripping separators, starting and ending with a letter or digit), required (`configure` asks for it). Separators are stripped to a canonical id for every AWS resource name, IAM path, tag, S3 key and report key (so the AWS console shows the stripped form, and existing setups are unaffected), while the original spelling is preserved as `display_id` in reports, CLIs and the web app. Inputs accept either spelling and match on the canonical id. Each file is one setup; see
   [section 10](#10-the-id-several-setups-in-one-account).
 - The user's name is derived from the email unless `name:` is set, at most 30 characters. It names
   the role (`bedrock-user-<id>-<name>`) and the budget (`bedrock-<id>-<name>`).

@@ -97,7 +97,7 @@ configuration and users are always the latest report's.`,
 // writeFleetShow prints a setup's detail; name is its account's name, if known.
 func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) error {
 	r := d.Report
-	title := r.Account + "/" + r.ID
+	title := r.Account + "/" + r.Display()
 	if name != "" {
 		title += " (" + name + ")"
 	}

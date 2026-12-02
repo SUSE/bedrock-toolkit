@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
@@ -83,9 +84,14 @@ func prevMonth(month string) string {
 // what was dropped and what is shown instead, for people.
 func parseDash(q url.Values, now time.Time) (d dashQuery, notes []string, err error) {
 	cur := now.UTC().Format("2006-01")
+	rawIDs := list(q, "id")
+	ids := make([]string, len(rawIDs))
+	for i, id := range rawIDs {
+		ids[i] = config.CanonicalID(id)
+	}
 	d = dashQuery{Month: cmp.Or(q.Get("month"), cur), Group: q.Get("group"), Product: strings.TrimSpace(q.Get("product")),
 		CallRegion: strings.TrimSpace(q.Get("call_region")), MonthAuto: q.Get("month") == "",
-		Accounts: list(q, "account"), IDs: list(q, "id")}
+		Accounts: list(q, "account"), IDs: ids}
 	if err := checkMonth("month", d.Month, cur); err != nil {
 		notes = append(notes, fmt.Sprintf("Can't show month %q (%s), so this is %s.", d.Month, monthWhy(err), longMonth(cur)))
 		d.Month = cur

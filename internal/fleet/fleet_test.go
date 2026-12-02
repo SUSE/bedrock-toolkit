@@ -273,3 +273,39 @@ func TestHideRemoved(t *testing.T) {
 		t.Errorf("got %v, %d hidden; want a,d and 2", ids, hidden)
 	}
 }
+
+func TestDisplayIDAndCanonicalFilter(t *testing.T) {
+	cfg := &config.Config{ID: "rancher-qa", Region: "us-west-2", Product: "rancher"}
+	cfg.ApplyDefaults()
+	s := SetupFrom(cfg, "v1.0.0")
+	if s.ID != "rancherqa" || s.DisplayID != "rancher-qa" || s.Display() != "rancher-qa" {
+		t.Fatalf("SetupFrom: %+v", s)
+	}
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	r := Build(s, "111122223333", StatusActive, SourceApply, nil, now)
+	if r.ID != "rancherqa" || r.DisplayID != "rancher-qa" || r.Display() != "rancher-qa" {
+		t.Fatalf("Build: %+v", r)
+	}
+	// Older report without DisplayID falls back to ID.
+	old := Report{Account: "222222222222", ID: "dev"}
+	if old.Display() != "dev" {
+		t.Fatalf("fallback Display: got %q, want dev", old.Display())
+	}
+	reports := []Report{r, old}
+	for _, want := range []string{"rancherqa", "rancher-qa", "rancher_qa"} {
+		got, err := Filter(reports, nil, []string{want})
+		if err != nil || len(got) != 1 || got[0].ID != "rancherqa" {
+			t.Errorf("Filter(%q): got %+v, err=%v", want, got, err)
+		}
+	}
+	if _, err := Filter(reports, nil, []string{"missing"}); err == nil || !strings.Contains(err.Error(), "rancher-qa") {
+		t.Errorf("Filter unknown should list display id: %v", err)
+	}
+	deduped, probs := DedupeCanonicalReports([]Report{
+		{Account: "111122223333", ID: "rancher-qa", ReportedAt: now},
+		{Account: "111122223333", ID: "rancherqa", DisplayID: "rancher-qa", ReportedAt: now.Add(-time.Hour)},
+	})
+	if len(deduped) != 1 || deduped[0].ID != "rancherqa" || len(probs) != 1 {
+		t.Errorf("DedupeCanonicalReports: got %+v, probs=%v", deduped, probs)
+	}
+}

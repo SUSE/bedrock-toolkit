@@ -722,7 +722,7 @@ you may see, so a group admin is offered only their groups' accounts and setups 
 admin only their own setups); an admin who may see only one account has no Account list (an
 `account=` link still works); months are the
 ones with data in your scope (plus the current month so carry-over still works before it has
-numbers), newest first, shared across the dashboard, report pages and setup pages. The **Setup** list (the `id` parameter) follows the chosen account,
+numbers), newest first, shared across the dashboard, report pages and setup pages. The **Setup** list (the `id` parameter) follows the chosen account; when a setup's `bedrock.yaml` uses `-` or `_` separators (for example `rancher-qa`), pages, pickers, chips and search show that spelling while URL filters and search accept either spelling or the stripped AWS resource ID (`rancherqa`, which is also shown on the setup's page and in the AWS console),
 and every list's empty choice is **All**. A list longer than 50 is a
 text box that suggests the values as you type. A filter applies as soon as it changes (a text box
 when you leave it or press Enter); without JavaScript, a **Show** button applies them. The URL

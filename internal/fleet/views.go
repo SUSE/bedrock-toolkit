@@ -199,12 +199,21 @@ func SortGroupSummaries(groups []GroupSummary) {
 
 // UserRow is one user of the by-user view.
 type UserRow struct {
-	Account string `json:"account"`
-	Name    string `json:"account_name,omitempty"`
-	ID      string `json:"id"`
+	Account   string `json:"account"`
+	Name      string `json:"account_name,omitempty"`
+	ID        string `json:"id"`
+	DisplayID string `json:"display_id,omitempty"`
 	Person
 	// ForecastUSD is the user's end-of-month spend at their pace (PersonForecast).
 	ForecastUSD *float64 `json:"forecast_usd,omitempty"`
+}
+
+// Display returns DisplayID when set, else ID.
+func (u UserRow) Display() string {
+	if u.DisplayID != "" {
+		return u.DisplayID
+	}
+	return u.ID
 }
 
 // UserList is the by-user view.
@@ -242,13 +251,13 @@ func ListUsers(reports []Report, product string, names map[string]string) UserLi
 		if len(r.People) == 0 {
 			if product == "" || slices.ContainsFunc(ReportProducts(r), func(p ProductSummary) bool { return p.Product == product }) {
 				why := NoPeopleWhy(r)
-				out.NotListed = append(out.NotListed, fmt.Sprintf("%s/%s: %d onboarded, not listed (%s)", r.Account, r.ID, r.Users.Onboarded, why))
+				out.NotListed = append(out.NotListed, fmt.Sprintf("%s/%s: %d onboarded, not listed (%s)", r.Account, r.Display(), r.Users.Onboarded, why))
 				i := slices.IndexFunc(out.CountsOnly, func(c CountsOnly) bool { return c.Why == why })
 				if i < 0 {
 					out.CountsOnly, i = append(out.CountsOnly, CountsOnly{Why: why}), len(out.CountsOnly)
 				}
 				c := &out.CountsOnly[i]
-				c.Setups, c.Onboarded = append(c.Setups, fmt.Sprintf("%s/%s (%d onboarded)", r.Account, r.ID, r.Users.Onboarded)), c.Onboarded+r.Users.Onboarded
+				c.Setups, c.Onboarded = append(c.Setups, fmt.Sprintf("%s/%s (%d onboarded)", r.Account, r.Display(), r.Users.Onboarded)), c.Onboarded+r.Users.Onboarded
 			}
 			continue
 		}
@@ -256,7 +265,7 @@ func ListUsers(reports []Report, product string, names map[string]string) UserLi
 		sort.Slice(people, func(i, j int) bool { return people[i].Email < people[j].Email })
 		for _, p := range people {
 			if product == "" || p.Product == product {
-				out.Users = append(out.Users, UserRow{Account: r.Account, Name: names[r.Account], ID: r.ID, Person: p,
+				out.Users = append(out.Users, UserRow{Account: r.Account, Name: names[r.Account], ID: r.ID, DisplayID: r.DisplayID, Person: p,
 					ForecastUSD: PersonForecast(p, r)})
 			}
 		}

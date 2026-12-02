@@ -214,7 +214,16 @@ func (a *App) export(ctx context.Context, c *awsx.Clients, base *config.Config, 
 		cfg.Profile = a.Profile
 	}
 	if id != "" {
-		cfg.ID = id
+		if !config.ValidID(id) {
+			return nil, fmt.Errorf("--id %q: must be 1-20 lowercase letters and digits (single '-' or '_' separators allowed)", id)
+		}
+		canon := config.CanonicalID(id)
+		cfg.ID = canon
+		if id != canon {
+			cfg.DisplayID = id
+		} else {
+			cfg.DisplayID = ""
+		}
 	}
 	if cfg.ID == "" {
 		ids, err := account.SetupIDs(ctx, c.IAM)
@@ -228,6 +237,11 @@ func (a *App) export(ctx context.Context, c *awsx.Clients, base *config.Config, 
 			cfg.ID = ids[0]
 		default:
 			return nil, fmt.Errorf("several setups in this account (ids %s); pass --id", strings.Join(ids, ", "))
+		}
+	}
+	if cfg.DisplayID == "" {
+		if disp := account.DeployedDisplayID(ctx, c.Lambda, cfg.ID); disp != "" && disp != cfg.ID {
+			cfg.DisplayID = disp
 		}
 	}
 	if len(models) > 0 {

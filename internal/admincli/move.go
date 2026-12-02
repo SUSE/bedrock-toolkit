@@ -45,6 +45,10 @@ is given. It asks first unless --yes is given.
 			if err != nil {
 				return err
 			}
+			fromDisplay := from
+			if from != "" {
+				from = config.CanonicalID(from)
+			}
 			ids, err := account.SetupIDs(ctx, c.IAM)
 			if err != nil {
 				return err
@@ -71,7 +75,7 @@ is given. It asks first unless --yes is given.
 				return err
 			}
 			if deleteData && strings.EqualFold(old.CostExport.Bucket, cfg.CostExport.Bucket) {
-				return fmt.Errorf("--delete-data would delete %s, which id %s uses too; move without it", old.CostExport.Bucket, cfg.ID)
+				return fmt.Errorf("--delete-data would delete %s, which id %s uses too; move without it", old.CostExport.Bucket, cfg.Display())
 			}
 			uitems, err := a.usersEnv(ctx, old, c).Plan(ctx, false)
 			if err != nil {
@@ -81,8 +85,8 @@ is given. It asks first unless --yes is given.
 			if err != nil {
 				return err
 			}
-			p := &plan.Plan{Header: fmt.Sprintf("Move id %s to id %s (%s) in account %s", from, cfg.ID, cfg.Path, c.Account),
-				Items: append(uitems, aitems...), Notes: moveNotes(cfg, from, uitems)}
+			p := &plan.Plan{Header: fmt.Sprintf("Move id %s to id %s (%s) in account %s", fromDisplay, cfg.Display(), cfg.Path, c.Account),
+				Items: append(uitems, aitems...), Notes: moveNotes(cfg, fromDisplay, uitems)}
 			if err := a.showPlan(p); err != nil {
 				return err
 			}

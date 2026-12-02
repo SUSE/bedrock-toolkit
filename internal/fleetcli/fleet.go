@@ -775,7 +775,7 @@ func writeFleetSetups(a *App, v fleetSetups, now time.Time) error {
 		} else if x, ok := stopped[fleet.Key(r.Account, r.ID)]; ok {
 			status = stoppedStatus[x.Cause]
 		}
-		row := []string{r.Account, r.ID, r.Region, r.Version, strings.Join(fleet.ProductNames(r), ", "), fmt.Sprint(r.Users.Onboarded), fmt.Sprint(r.Users.SetUp),
+		row := []string{r.Account, r.Display(), r.Region, r.Version, strings.Join(fleet.ProductNames(r), ", "), fmt.Sprint(r.Users.Onboarded), fmt.Sprint(r.Users.SetUp),
 			fmt.Sprint(r.Users.Paused), active, usd(r.SpendUSD), usdOr(st.ForecastUSD, "-")}
 		shareRow := slices.Clone(row)
 		shareRow[8], shareRow[10] = shareActive, usdOr(st.ForecastUSD, "")
@@ -807,7 +807,7 @@ func writeFleetSetups(a *App, v fleetSetups, now time.Time) error {
 	var budgetIDs []string
 	for _, r := range reports {
 		if r.Status == fleet.StatusActive && r.Month == month && r.SpendFrom == "" {
-			budgetIDs = append(budgetIDs, r.Account+"/"+r.ID)
+			budgetIDs = append(budgetIDs, r.Account+"/"+r.Display())
 		}
 	}
 	spendNote := "SPEND: tracked spend of the setup's personal roles, from its daily usage."
@@ -824,7 +824,7 @@ func writeFleetSetups(a *App, v fleetSetups, now time.Time) error {
 	}
 	for _, r := range reports {
 		if x, ok := stopped[fleet.Key(r.Account, r.ID)]; ok && !v.Stats[fleet.Key(r.Account, r.ID)].Stale {
-			notes = append(notes, fmt.Sprintf("%s: %s/%s: %s; its spend after that is missing.", stoppedStatus[x.Cause], r.Account, r.ID, fleet.StoppedWhy(r, x.Cause, x.Since)))
+			notes = append(notes, fmt.Sprintf("%s: %s/%s: %s; its spend after that is missing.", stoppedStatus[x.Cause], r.Account, r.Display(), fleet.StoppedWhy(r, x.Cause, x.Since)))
 		}
 	}
 	if a.fleetHidden > 0 {
@@ -907,7 +907,7 @@ func writeFleetByUser(a *App, reports []fleet.Report, product string, names map[
 		if u.LimitUSD > 0 {
 			limit = usd(u.LimitUSD)
 		}
-		rows[i] = []string{u.Account, u.ID, u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused), regions, usd(u.SpendUSD), limit,
+		rows[i] = []string{u.Account, u.Display(), u.Email, product, u.Kind, yesNo(u.SetUp), yesNo(u.Paused), regions, usd(u.SpendUSD), limit,
 			usdOr(u.ForecastUSD, "-")}
 		if len(names) > 0 {
 			n := u.Name
@@ -1006,7 +1006,7 @@ func writeOldDefaultProduct(a *App, reports []fleet.Report) {
 	for _, r := range reports {
 		for _, p := range fleet.ReportProducts(r) {
 			if p.Product == account.OldDefaultProduct {
-				setups = append(setups, r.Account+"/"+r.ID)
+				setups = append(setups, r.Account+"/"+r.Display())
 				break
 			}
 		}
