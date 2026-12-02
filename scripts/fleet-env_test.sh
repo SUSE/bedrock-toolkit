@@ -216,6 +216,9 @@ expect "old version still runs" fail "${up[@]}" FAKE_RUNNING=v1.2.3 ENV_FILE="$t
 	check "the wrong running version fails" said "runs version 'v1.2.3', not v1.2.4"
 expect "failed update" fail "${up[@]}" FAKE_WAIT_FAIL=1 ENV_FILE="$tmp/staging.env" "$sh" upgrade staging &&
 	check "a failed update shows the events" bash -c "grep -q describe-stack-events '$log' && grep -q \"didn't upgrade\" '$out'"
+grep -v '^DOMAIN_NAME=' "$tmp/staging.env" >"$tmp/nodomain.env"
+expect "http without domain checks load balancer" 0 "${up[@]}" BASE_URL="http://localhost:18080" ENV_FILE="$tmp/nodomain.env" "$sh" status staging &&
+	check "without a domain, localhost BASE_URL checks the NLB on port 80" bash -c "grep -q 'curl .*http://nlb-staging.elb.example.com/healthz' '$log'"
 
 # Promotion to prod
 expect "prod: no staging" fail "${prod[@]}" "${up[@]}" "$sh" upgrade prod &&

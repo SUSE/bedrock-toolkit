@@ -319,15 +319,22 @@ stack_resource() {
 }
 
 # endpoint sets URL to the app's address, and CURL_ARGS to reach a DomainName through the load
-# balancer, so the checks work before DNS has the name.
+# balancer, so the checks work before DNS has it. Without a domain, a localhost BaseUrl (used with a
+# local forward for web login over HTTP) or an empty BaseUrl checks the load balancer on port 80.
 endpoint() {
 	CURL_ARGS=() URL=${BASE_URL:-}
-	[[ -n $URL ]] && return
-	[[ -n ${DOMAIN_NAME:-} ]] || return 0
-	URL=https://$DOMAIN_NAME
 	local lb
-	lb=$(stack_output LoadBalancerDnsName)
-	[[ -n $lb ]] && CURL_ARGS=(--connect-to "$DOMAIN_NAME:443:$lb:443")
+	if [[ -n ${DOMAIN_NAME:-} ]]; then
+		[[ -n $URL ]] && return
+		URL=https://$DOMAIN_NAME
+		lb=$(stack_output LoadBalancerDnsName)
+		[[ -n $lb ]] && CURL_ARGS=(--connect-to "$DOMAIN_NAME:443:$lb:443")
+		return 0
+	fi
+	if [[ -z $URL || $URL =~ ^http://(localhost|127\.0\.0\.1)(:|/|$) ]]; then
+		lb=$(stack_output LoadBalancerDnsName)
+		[[ -n $lb ]] && URL=http://$lb
+	fi
 	return 0
 }
 
