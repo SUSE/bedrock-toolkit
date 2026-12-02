@@ -300,8 +300,16 @@ func TestMe(t *testing.T) {
 		t.Error("global admin has My usage")
 	}
 	m = s.Me(Access{Self: Self{Account: "111122223333", ID: "b", Role: "bedrock-user-b-carol"}}, "", now)
-	if m.Found || m.Tracked || m.Status != "not set up" || m.SpendUSD != 0 || m.Months != nil || !slices.Equal(m.Options, []string{"2026-05"}) {
+	if m.Found || m.CountsOnly || m.Tracked || m.Status != "not set up" || m.SpendUSD != 0 || m.Months != nil || !slices.Equal(m.Options, []string{"2026-05"}) {
 		t.Errorf("carol = %+v", m)
+	}
+	// A setup that sends counts only (no people in its report): CountsOnly is true so /me explains
+	// that per-person usage isn't sent rather than saying the role isn't in the report yet.
+	co := Build([]store.Object{
+		o("111122223333/co.json", store.KindReport, `{"account":"111122223333","id":"co","month":"2026-05","region":"us-west-2","users":{"onboarded":24,"set_up":11}}`),
+	}, 1, t0).Me(Access{Self: Self{Account: "111122223333", ID: "co", Role: "bedrock-user-co-dko"}}, "", now)
+	if co.Found || !co.CountsOnly || co.Tracked {
+		t.Errorf("counts-only = %+v", co)
 	}
 }
 

@@ -524,7 +524,9 @@ against the month before, its days with usage, and the limit and status **now**,
 the app keeps only each setup's latest report, so it doesn't know a past month's limit or status,
 and the chart draws no limit line or forecast for it. The spend chart, the models and the trend's
 highlighted month follow the picked month; a month in **Monthly trend** (a bar, or a row of its
-table) opens that month.
+table) opens that month. If the user's setup sends fleet counts only (no per-person list in its
+reports), My usage explains that per-person usage isn't available rather than reporting the role
+as missing or not set up.
 
 ### Your profile
 

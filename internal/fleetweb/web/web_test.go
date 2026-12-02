@@ -1766,6 +1766,59 @@ func TestMeCharts(t *testing.T) {
 	}
 }
 
+func TestMeBannerCountsOnlyVsMissingRole(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	// Counts-only setup: onboarded users, no people list in report or usage.
+	snap.Reports = append(snap.Reports, fleet.Report{
+		Account:    testAccount,
+		ID:         "co",
+		Region:     "us-west-2",
+		Month:      "2026-05",
+		ReportedAt: now.Add(-time.Hour),
+		Users:      fleet.Counts{Onboarded: 24, SetUp: 11},
+	})
+	a.data.snap = snap
+
+	// 1. Counts-only setup: banner says setup sends counts only, KPIs don't claim $0.00 or "not set up",
+	// and Monthly trend does not say "Last 0 months".
+	code, body, _ := a.get(t, "/me", signIn(t, "bedrock-user-co-dko"))
+	if code != http.StatusOK {
+		t.Fatalf("counts-only /me: %d", code)
+	}
+	for _, want := range []string{
+		"Your setup sends the fleet counts only, not each person&#39;s usage, so your own usage isn&#39;t available.",
+		"Not sent by your setup",
+		"Not available: your setup sends counts only.",
+		"Spend per month",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("counts-only /me missing %q", want)
+		}
+	}
+	for _, bad := range []string{
+		"Your role isn&#39;t in your setup&#39;s latest report yet",
+		"Run <code>bedrock setup</code>",
+		"Last 0 months",
+	} {
+		if strings.Contains(body, bad) {
+			t.Errorf("counts-only /me should not contain %q", bad)
+		}
+	}
+
+	// 2. Setup that reports people, but this role isn't in it yet: keeps the "not in latest report yet" banner.
+	code, body, _ = a.get(t, "/me", signIn(t, "bedrock-user-b1-newuser"))
+	if code != http.StatusOK {
+		t.Fatalf("missing-role /me: %d", code)
+	}
+	if !strings.Contains(body, "Your role isn&#39;t in your setup&#39;s latest report yet") {
+		t.Errorf("missing-role /me should keep missing-role banner")
+	}
+	if strings.Contains(body, "sends the fleet counts only") {
+		t.Errorf("missing-role /me should not claim counts only")
+	}
+}
+
 func TestEmptyChartsOmitTogglesAndShowEmptyState(t *testing.T) {
 	a := newApp(t)
 	snap := snapshot()

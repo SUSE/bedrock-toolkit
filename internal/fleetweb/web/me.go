@@ -100,6 +100,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	mp.Charts = meCharts(m, now)
 	mp.Charts.MonthHref = monthLink(r.URL)
 	switch {
+	case m.CountsOnly && !m.Tracked:
+		pg.Info = "Your setup sends the fleet counts only, not each person's usage, so your own usage isn't available. Your setup's admin decides what it sends."
 	case !m.Found:
 		pg.Info = "Your role isn't in your setup's latest report yet, so your limit and status are unknown."
 	case m.Pending:

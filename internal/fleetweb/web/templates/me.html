@@ -11,12 +11,13 @@
 <div class="card kpi"><div class="lbl">Status now</div><div class="val"><span class="tag {{if eq $m.Status "active"}}good{{else if eq $m.Status "paused"}}bad{{else}}warn{{end}}" id="me-status">{{$m.Status}}</span></div><div class="hint">Today's status, not {{short $m.Month}}'s</div></div>
 </div>
 {{else}}<div class="grid k4" id="me-kpis">
-<div class="card kpi"><div class="lbl">Spend to date</div><div class="val">${{money $m.SpendUSD}}</div>
-{{if $m.LimitUSD}}<svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (min100 $m.UsedPercent)}}" height="6"/></svg><div class="hint">{{pct $m.UsedPercent}} of your ${{dollars $m.LimitUSD}} limit</div>{{else}}<div class="hint">No limit reported</div>{{end}}</div>
-<div class="card kpi"><div class="lbl">Monthly limit</div>{{if $m.LimitUSD}}<div class="val">${{dollars $m.LimitUSD}}</div><div class="hint">${{money $m.LeftUSD}} left</div>{{else}}<div class="val">—</div><div class="hint">Ask your setup admin</div>{{end}}</div>
-<div class="card kpi"><div class="lbl">End-of-month forecast</div>{{with $m.ForecastUSD}}<div class="val">${{dollars (deref .)}}</div>{{if $m.LimitUSD}}{{if gt (deref .) $m.LimitUSD}}<div class="delta bad">over your limit</div>{{else}}<div class="delta good">within your limit</div>{{end}}{{end}}{{else}}<div class="val">—</div><div class="hint">Needs a complete day of usage</div>{{end}}</div>
-<div class="card kpi"><div class="lbl">Status</div><div class="val"><span class="tag {{if eq $m.Status "active"}}good{{else if eq $m.Status "paused"}}bad{{else}}warn{{end}}" id="me-status">{{$m.Status}}</span></div>
-<div class="hint">{{if eq $m.Status "paused"}}Bedrock is paused until next month or until your admin raises your limit{{else if eq $m.Status "active"}}You can use Bedrock{{else}}Run <code>bedrock setup</code> from your admin's instructions{{end}}</div></div>
+{{$noSelf := and $m.CountsOnly (not $m.Tracked)}}
+<div class="card kpi"><div class="lbl">Spend to date</div>{{if $noSelf}}<div class="val">—</div><div class="hint">Not sent by your setup</div>{{else}}<div class="val">${{money $m.SpendUSD}}</div>
+{{if $m.LimitUSD}}<svg class="meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{printf "%.1f" (min100 $m.UsedPercent)}}" height="6"/></svg><div class="hint">{{pct $m.UsedPercent}} of your ${{dollars $m.LimitUSD}} limit</div>{{else}}<div class="hint">No limit reported</div>{{end}}{{end}}</div>
+<div class="card kpi"><div class="lbl">Monthly limit</div>{{if $m.LimitUSD}}<div class="val">${{dollars $m.LimitUSD}}</div><div class="hint">${{money $m.LeftUSD}} left</div>{{else}}<div class="val">—</div><div class="hint">{{if $noSelf}}Not sent by your setup{{else}}Ask your setup admin{{end}}</div>{{end}}</div>
+<div class="card kpi"><div class="lbl">End-of-month forecast</div>{{with $m.ForecastUSD}}<div class="val">${{dollars (deref .)}}</div>{{if $m.LimitUSD}}{{if gt (deref .) $m.LimitUSD}}<div class="delta bad">over your limit</div>{{else}}<div class="delta good">within your limit</div>{{end}}{{end}}{{else}}<div class="val">—</div><div class="hint">{{if $noSelf}}Not sent by your setup{{else}}Needs a complete day of usage{{end}}</div>{{end}}</div>
+<div class="card kpi"><div class="lbl">Status</div>{{if and $m.CountsOnly (not $m.Found)}}<div class="val">—</div><div class="hint">Not sent by your setup</div>{{else}}<div class="val"><span class="tag {{if eq $m.Status "active"}}good{{else if eq $m.Status "paused"}}bad{{else}}warn{{end}}" id="me-status">{{$m.Status}}</span></div>
+<div class="hint">{{if eq $m.Status "paused"}}Bedrock is paused until next month or until your admin raises your limit{{else if eq $m.Status "active"}}You can use Bedrock{{else}}Run <code>bedrock setup</code> from your admin's instructions{{end}}</div>{{end}}</div>
 </div>
 {{end}}
 <script type="application/json" id="me-data">{{json $m.Charts}}</script>
@@ -25,5 +26,5 @@
 {{template "trendchart" (dict "C" $m.Charts "Src" "me-data")}}
 </div>
 <div class="card" id="me-models"><div class="chead"><div><h3>Models in {{short $m.Month}}</h3><div class="hint">Your spend per model, and its share</div></div></div>
-{{range $i, $r := $m.Models}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" "share" "Cents" true)}}{{else}}<p class="empty">No model usage in {{short $m.Month}}{{if not $m.Past}} yet{{end}}.</p>{{end}}</div>
+{{range $i, $r := $m.Models}}{{template "hb" (dict "Row" $r "Class" (color $i) "Right" "share" "Cents" true)}}{{else}}<p class="empty">{{if and $m.CountsOnly (not $m.Tracked)}}Not available: your setup sends counts only.{{else}}No model usage in {{short $m.Month}}{{if not $m.Past}} yet{{end}}.{{end}}</p>{{end}}</div>
 {{template "foot" .}}{{end}}

@@ -21,10 +21,13 @@ type Me struct {
 	Live bool
 	// Found is false when the setup's latest report has no row for the user (the setup doesn't send
 	// emails, or the user isn't in it).
-	Found    bool
-	Status   string // "active", "paused" or "not set up"
-	SpendUSD float64
-	LimitUSD float64
+	Found bool
+	// CountsOnly is true when the setup's latest report lists no people (include_emails is false,
+	// an older reporter, or onboarded users with an empty people list).
+	CountsOnly bool
+	Status     string // "active", "paused" or "not set up"
+	SpendUSD   float64
+	LimitUSD   float64
 	// Tracked is true when the setup's usage files have the user's spend in Month (include_emails).
 	Tracked     bool
 	TrackedUSD  float64
@@ -79,6 +82,9 @@ func (s *Snapshot) Me(a Access, month string, now time.Time) *Me {
 			continue
 		}
 		m.Region, m.Live = r.Region, r.Month == m.Month
+		if len(r.People) == 0 && (r.Users.Onboarded > 0 || r.IncludeEmails == nil || !*r.IncludeEmails) {
+			m.CountsOnly = true
+		}
 		for _, p := range r.People {
 			if p.Role != self.Role {
 				continue
