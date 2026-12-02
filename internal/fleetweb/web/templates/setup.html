@@ -9,7 +9,6 @@
 </form>
 </div>
 {{template "notices" .}}
-<nav class="tabs" aria-label="Sections"><a href="#overview" aria-current="true">Overview</a><a href="#users">Users{{if not $p.Detail.NotListed}} ({{len $p.Users}}){{end}}</a><a href="#config">Configuration</a></nav>
 
 <section id="overview">
 <div class="grid k4">
@@ -51,7 +50,7 @@
 <div class="grid c12">
 <section id="config" class="card"><div class="chead"><h3>Configuration</h3><span class="hint">from the last report</span></div>
 <dl>{{range $p.Config}}<dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{end}}{{range .Codes}}<code>{{.}}</code>{{end}}</dd>{{end}}</dl></section>
-<section id="users" class="card"><div class="chead"><div><h3>Users</h3><div class="hint">By spend in {{short $p.Detail.Month}}</div></div>
+<section id="users" class="card"><div class="chead"><div><h3>Users{{if not $p.Detail.NotListed}} ({{len $p.Users}}){{end}}</h3><div class="hint">By spend in {{short $p.Detail.Month}}</div></div>
 <div class="tools"><input class="search" type="search" placeholder="Search email…" aria-label="Search users" data-search="users"></div></div>
 <div class="scroll"><table id="users-table" data-table data-page="20"><thead><tr><th class="sortable">User</th><th class="sortable">Product</th><th class="sortable">Regions</th><th class="sortable">Status</th><th class="num sortable">Spend</th><th class="num sortable">% of limit</th><th class="num sortable">Forecast</th></tr></thead><tbody>
 {{range $p.Users}}<tr><td class="key" title="{{.Email}}">{{.Email}}</td><td class="key">{{noProduct .Product}}</td><td>{{if .Regions}}{{joinComma .Regions}}{{else}}<span class="hint">no calls yet</span>{{end}}</td>

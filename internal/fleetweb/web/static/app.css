@@ -275,10 +275,6 @@ th.num .tiptext{left:auto;right:0}.tiptext.placed{position:fixed;right:auto}
 .tip:hover+.tiptext,.tip:focus+.tiptext{display:block}
 
 /* Setup page */
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 16px}
-.tabs a{padding:8px 12px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
-.tabs a:hover{color:var(--text);text-decoration:none}
-.tabs a[aria-current]{color:var(--text);border-color:var(--brand);font-weight:600}
 section{scroll-margin-top:76px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin:0;font-size:13px}
 h3.sp{margin-top:18px}

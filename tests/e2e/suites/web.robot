@@ -178,9 +178,13 @@ A Setup Has Its Own Page
     Should Start With    ${path}    /setups/111122223333/dev
     ${h1}=    Get Text    h1
     Should Start With    ${h1}    dev
+    ${tabs}=    Count Elements    nav.tabs
+    Should Be Equal As Integers    ${tabs}    0
     ${charts}=    Charts Should Render
     Should Be Equal As Integers    ${charts}    1
     Page Should Contain    us-west-2
+    Element Should Be Visible    section#config
+    Element Should Be Visible    section#users
     Take Screenshot    setup
 
 The Regions And Models Pages

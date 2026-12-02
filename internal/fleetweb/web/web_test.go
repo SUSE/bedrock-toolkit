@@ -721,6 +721,20 @@ func TestDashboardAndSetup(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "achen@example.com") || !strings.Contains(body, `id="setup-data"`) || strings.Contains(body, "bsmith") {
 		t.Fatalf("setup: %d\n%s", code, body)
 	}
+	if strings.Contains(body, `class="tabs"`) || !strings.Contains(body, `id="overview"`) || !strings.Contains(body, `id="config"`) || !strings.Contains(body, `id="users"`) {
+		t.Errorf("setup page should render one page with sections and no tabs")
+	}
+	for from, want := range map[string]string{
+		"/setups/111122223333/a1?tab=users":                   "/setups/111122223333/a1#users",
+		"/setups/111122223333/a1?tab=config&month=2026-04":    "/setups/111122223333/a1?month=2026-04#config",
+		"/setups/111122223333/a1?tab=configuration":           "/setups/111122223333/a1#config",
+		"/setups/111122223333/a1?tab=overview&compare=none":   "/setups/111122223333/a1?compare=none#overview",
+		"/setups/111122223333/a1?tab=unknown&month=2026-04":   "/setups/111122223333/a1?month=2026-04",
+	} {
+		if code, _, h := a.get(t, from, c); code != http.StatusMovedPermanently || h.Get("Location") != want {
+			t.Errorf("%s: %d -> %q, want 301 -> %q", from, code, h.Get("Location"), want)
+		}
+	}
 	for _, path := range []string{"/?compare=2026-04&compare=2026-03", "/?compare=none&product=rancher&call_region=us-east-1", "/?month=2026-04",
 		"/setups/111122223333/a1?compare=2026-04", "/setups/444455556666/b1", "/regions", "/models", "/groups", "/products", "/spend", "/spend?by=month", "/audit"} {
 		if code, body, _ := a.get(t, path, c); code != 200 {

@@ -231,6 +231,23 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 	if !ok {
 		return
 	}
+	if !api && r.URL.Query().Has("tab") {
+		q := r.URL.Query()
+		tab := strings.ToLower(strings.TrimSpace(q.Get("tab")))
+		q.Del("tab")
+		target := r.URL.Path
+		if enc := q.Encode(); enc != "" {
+			target += "?" + enc
+		}
+		switch tab {
+		case "overview", "users":
+			target += "#" + tab
+		case "config", "configuration":
+			target += "#config"
+		}
+		http.Redirect(w, r, target, http.StatusMovedPermanently)
+		return
+	}
 	now := s.Now().UTC()
 	q, notes, err := parseDash(r.URL.Query(), now)
 	q.url = r.URL
