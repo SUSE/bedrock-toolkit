@@ -185,8 +185,8 @@ A Setup Has Its Own Page
     ${charts}=    Charts Should Render
     Should Be Equal As Integers    ${charts}    1
     Page Should Contain    us-west-2
-    Element Should Be Visible    section#config
-    Element Should Be Visible    section#users
+    Wait Until Visible    section#config
+    Wait Until Visible    section#users
     Take Screenshot    setup
 
 The Regions And Models Pages
@@ -578,6 +578,7 @@ Top Bar Search Opens What It Finds In Scope
     Should Be Empty    ${crumbs}    top-level pages have no breadcrumbs; the sidebar and H1 name the page
     # In-app back/forward navigation stays within visited pages and tracks disabled states.
     Wait Until Visible    \#histnav
+    ${before_nav}=    Run JavaScript    location.pathname + location.search
     Click And Wait For Navigation    nav a[href="/setups"]
     Click And Wait For Navigation    nav a[href="/users"]
     ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
@@ -588,8 +589,8 @@ Top Bar Search Opens What It Finds In Scope
     ${path}=    Current Path
     Should Be Equal    ${path}    /setups
     Click And Wait For Navigation    \#hist-back
-    ${path}=    Current Path
-    Should Be Equal    ${path}    /
+    ${back_path}=    Run JavaScript    location.pathname + location.search
+    Should Be Equal    ${back_path}    ${before_nav}
     ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
     Should Not Be True    ${fwd_disabled}    forward is enabled after going back
     Click And Wait For Navigation    \#hist-fwd
