@@ -38,23 +38,35 @@ reach it. Admins manage everyone from one file; users set up their machine with 
 
 ## How it works
 
-```
- User (SSO login, or IAM user access key)
-    │  profile "bedrock" (written by bedrock setup)
-    ▼
- Personal role  bedrock-user-<id>-<name> Claude/allowed models only, tagged owner=<sso-email>
-    │  bedrock:InvokeModel
-    ▼
- Amazon Bedrock ──► billing records the caller and the role's tags
-                        │
-                        ▼
-                  AWS Budget  bedrock-<id>-<name>  (filter: iamPrincipal/owner = <sso-email>)
-                    alert_at_percent  → email
-                    pause_at_percent  → attach bedrock-deny-<id> to that person's role and IAM user (paused)
-                        │
-                        ▼
-                  1st of the month, 06:00 UTC: Lambda bedrock-monthly-unpause-<id>
-                  saves a snapshot, then re-arms every pause action
+An account admin provisions each person's IAM role, budget and the scheduled Lambda from
+`bedrock.yaml` with `bedrock-admin apply`. Users run `bedrock setup` to call Amazon Bedrock through
+their own tagged role (`bedrock-user-<id>-<name>`), so AWS Budgets alerts or pauses only that person
+at their limit (`bedrock-deny-<id>`) until the monthly Lambda snapshots spend and re-arms pauses on
+the 1st; optionally, daily reports flow to a central S3 bucket for `bedrock-fleet` and
+`bedrock-fleet-web`.
+
+```mermaid
+flowchart TB
+    subgraph admin["Admin setup"]
+        yaml["<b>bedrock.yaml</b><br/>settings, users, limits"] --> apply["<b>bedrock-admin apply</b>"]
+    end
+
+    subgraph runtime["Per-user access, billing &amp; pause"]
+        user["<b>User</b><br/>SSO login or<br/>IAM user key"] -->|"profile 'bedrock'<br/>(bedrock setup)"| role["<b>Personal role</b><br/>bedrock-user-&lt;id&gt;-&lt;name&gt;<br/>allowed models · owner=&lt;email&gt;"]
+        role -->|"bedrock:InvokeModel"| bedrock["<b>Amazon Bedrock</b><br/>billing records<br/>caller &amp; tags"]
+        bedrock -->|"iamPrincipal/owner"| budget["<b>AWS Budget</b><br/>bedrock-&lt;id&gt;-&lt;name&gt;"]
+        budget -->|"alert_at_percent"| alert["<b>Alert email</b>"]
+        budget -->|"pause_at_percent"| deny["<b>Paused</b><br/>attach bedrock-deny-&lt;id&gt;<br/>to role &amp; IAM user"]
+        deny -.->|"blocks calls"| role
+        lambda["<b>Monthly Lambda</b><br/>bedrock-monthly-unpause-&lt;id&gt;"] -->|"1st 06:00 UTC:<br/>snapshot &amp; re-arm"| budget
+    end
+
+    subgraph central["Central reporting (optional)"]
+        bucket["<b>Central S3 bucket</b><br/>reports &amp; daily usage"] --> fleet["<b>bedrock-fleet</b> CLI &amp;<br/><b>bedrock-fleet-web</b>"]
+    end
+
+    apply -->|"provisions roles, budgets &amp; Lambda"| runtime
+    lambda -.->|"daily 07:00 UTC"| bucket
 ```
 
 ## Install
