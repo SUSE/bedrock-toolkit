@@ -517,7 +517,9 @@ The file starts with `# Exported from account 111122223333 by bedrock-admin expo
 exports only users with this config's `id`. Without a file or `--id` it reads the id from the
 `bedrock-deny-<id>` policy; with several setups in the account it asks for `--id`. It reads `models:` from a personal role's policy, baseline models included (empty when it allows
 any Claude model); `--model` overrides it. `product:` is the product tag most roles have (`--product`
-overrides it); a user whose role has another one gets their own `product:`.
+overrides it); a user whose role has another one gets their own `product:`. Deployed `report:`,
+`web_search:` (including `exclude_domains`) and `cost_export.shared_with` settings are preserved in
+the exported file as well.
 
 Export fails if an alert or pause action has a subscriber that is not an email address, such as an
 SNS topic added by hand, rather than silently leaving it out of the file. The error lists every such
@@ -628,7 +630,9 @@ user:
 3. Run `bedrock claude` for the Claude Code and Claude desktop app settings.
 
 `apply` exits 2 when something is still pending, for example a conflict, or a removal without
-`--yes`. `apply --dry-run` shows the plan and changes nothing. Once everything is in place, `plan`
+`--yes`. When an account-setup step has a conflict (for example, pointing at another setup's cost
+export or bucket without `cost_export.shared_with`), `apply` refuses before modifying any AWS
+resources. `apply --dry-run` shows the plan and changes nothing. Once everything is in place, `plan`
 prints `No changes.` and exits 0.
 
 </details>
@@ -1240,7 +1244,8 @@ team1 *   rancher   12     1       2026-10-31  210.40       1200.00
 
 A setup is `idle` when none of its personal roles has been used for 30 days and it is older than
 that. `plan` also prints a `Note:` for other idle setups in the account. Tenants that are in use are
-never flagged.
+never flagged. When other setups share a setup's cost export, `setups` also notes `read by <ids>`
+next to the owner.
 
 An id can't be renamed: a new `id:` is a new setup next to the old one, and `apply` never touches
 the old one. Until the old setup is removed, both report to `fleet report`, and the old one keeps

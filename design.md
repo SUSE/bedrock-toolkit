@@ -198,7 +198,9 @@ and the record is the role tag and CloudTrail. Pause overrides in the file (for 
 | 1.9 | Only when a user has `iam_user:`: the managed policy `bedrock-iam-users-<id>` (path `/bedrock/`) | Lets those IAM users assume a personal role and read their own tags, and denies their direct model calls. `apply` attaches it per user. See [IAM users](#iam-users). |
 
 If an account step fails, `apply` skips the users. Step 1.6 shows "waiting for first use" until
-the tag can be activated. `apply` exits 2 while something is pending. Blocking direct model calls needs the org admin and is
+the tag can be activated. `apply` exits 2 while something is pending, and refuses before modifying
+any AWS resources when an account-setup step has a `Conflict` (for example, pointing at another
+setup's cost export or bucket without `shared_with`). Blocking direct model calls needs the org admin and is
 [its own command](#blocking-direct-model-calls-bedrock-admin-block).
 
 ### Blocking direct model calls: `bedrock-admin block`
@@ -881,8 +883,15 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   them. `bedrock-admin` doesn't link `internal/fleetweb` (a test
   checks it). Pages render into a buffer, so a template error is a clean 500. The access page
   (`/access`) and the audit log are for global admins. A separate data freshness page was left
-  out: each setup's last report and stale badge, and `/healthz`, cover it. The users view needs an account, as `--by user`
-  does, and has no CSV. Months are limited to the last 24, like `--months`. The app has no
+  out: each setup's last report and stale badge, and `/healthz`, cover it. The users view (`/users`)
+  lists every user in the viewer's scope by default, sorted by spend descending (narrowed by the
+  shared filters and status/search), and has no CSV. The sidebar's **Setups**, **Groups** and
+  **Users** badges follow the active filters, with a `N of M in your scope` tooltip when filtered.
+  The dashboard's breakdown cards include **By setup** (linking each setup via its display ID)
+  alongside product, region and group, capped at the top 10 with **View all**. IAM principals
+  render as compact chips (`name · user · acct`, `name · role · acct`, or
+  `PermissionSet (SSO) · acct`) with full-ARN hover tooltips and click-to-copy (non-global admins
+  never see other accounts' ARNs). Months are limited to the last 24, like `--months`. The app has no
   Organizations rights, so account names, shown as `Production (111122223333)` and as a `NAME`
   CSV column, come from its settings (`BEDROCK_FLEET_ACCOUNT_NAMES`).
 - **Least privilege**: the app may only `s3:ListBucket` and `s3:GetObject` the bucket, and on its
@@ -1189,7 +1198,7 @@ and a real AWS account (except `cli` and `web`):
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
-| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin, a group admin, an account admin and the admin of one setup: sign-in redirect, dashboard cards and charts with no console or CSP errors, the cards linking to their rows, month compare (every compare choice keeping the page whole), a month's total equal to its days and to `bedrock-fleet report --by month`, filters in the URL, a setup's page, regions and models, Show removed setups, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages and the account area's role, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, the account admin's scope (no groups, access or sign-ins pages; another account a 400, its setups a 404) and the per-setup admin's (the account's other setup a 404 and absent from search), sign out. The AWS sign-in tests run `bedrock-fleet web login --no-browser` against a fake STS (no dev sign-in) as a global, group, account and setup admin, a Bedrock user and someone with no access: the access each gets, the link working once, a key STS doesn't know refused, and My usage showing only the user's own spend, with other pages and the API refused. `./run.sh web-preview` serves the same data to click through |
+| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin, a group admin, an account admin and the admin of one setup: sign-in redirect, dashboard cards and charts (including **By setup**) with no console or CSP errors, the cards linking to their rows, month compare (every compare choice keeping the page whole), a month's total equal to its days and to `bedrock-fleet report --by month`, filters in the URL, a setup's page (including shared cost export `read by` / `shared with` and `-`/`_` setup ID display), `/users` listing all in-scope users by default, regions and models, removed setups kept hidden, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages, filtered sidebar counts (`Setups`, `Groups`, `Users`) and the account area's role, view-as group admin preview, compact IAM principal chips, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, the account admin's scope (no groups, access or sign-ins pages; another account a 400, its setups a 404) and the per-setup admin's (the account's other setup a 404 and absent from search), sign out. The AWS sign-in tests run `bedrock-fleet web login --no-browser` against a fake STS (no dev sign-in) as a global, group, account and setup admin, a Bedrock user and someone with no access: the access each gets, the link working once, a key STS doesn't know refused, and My usage showing only the user's own spend, with other pages and the API refused. `./run.sh web-preview` serves the same data to click through |
 | `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
 
 `scripts/fleet-env_test.sh` (`make env-test`) tests the environment script against fake `aws`,

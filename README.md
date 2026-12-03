@@ -10,6 +10,8 @@ reach it. Admins manage everyone from one file; users set up their machine with 
 | --- | --- | --- |
 | `bedrock-admin` | Account admins | Sets up the AWS account and manages users, budgets and pauses from `bedrock.yaml` |
 | `bedrock` | Users | Writes the AWS profile of their personal role, checks it, lists the models they may use, tests Claude Code, shows their spend |
+| `bedrock-fleet` | Central & group admins | Manages the central report bucket, fleet groups and account mappings, and reads fleet spend reports from the CLI |
+| `bedrock-fleet-web` | Central, group & account admins, users | Serves the fleet dashboard, reports, access/audit views and per-user My usage on the web with AWS sign-in |
 | `monthly-unpause` | The account | A Lambda that saves a snapshot and re-arms every pause on the 1st of the month. Built into `bedrock-admin`, deployed by `apply` |
 
 ## Features
