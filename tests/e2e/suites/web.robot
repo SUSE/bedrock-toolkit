@@ -74,7 +74,7 @@ Months Compare On The Dashboard
     Charts Should Render
     ${series}=    Count Elements    [data-chart="spend"] .fallback thead th.num:has-text("cumulative")
     Should Be Equal As Integers    ${series}    3    this month and the two compared
-    ${regions}=    Get Text    .grid.c3 .card >> nth=0 >> .hint
+    ${regions}=    Get Text    \#card-by-region .hint
     Should Contain    ${regions}    vs
 
 A Month Total Is Its Days, On Every Page And In The CLI
@@ -127,10 +127,10 @@ The Picked Month Follows To Every Page
     Click And Wait For Navigation    nav a[title="Products"]
     ${shown}=    Run JavaScript    document.querySelector('select[name="month"]').value
     Should Be Equal    ${shown}    ${older}    Products
-    Click And Wait For Navigation    nav a[title="Users"]
+    Click And Wait For Navigation    nav a[href^="/users"]
     ${path}=    Current Path
     Should Contain    ${path}    month=${older}    Users passes the month on
-    Click And Wait For Navigation    nav a[title="Setups"]
+    Click And Wait For Navigation    nav a[href^="/setups"]
     Click And Wait For Navigation    table#t0 tbody a[href^="/setups/"] >> nth=0
     ${shown}=    Run JavaScript    document.querySelector('select[name="month"]').value
     Should Be Equal    ${shown}    ${older}    a setup's page
@@ -197,7 +197,7 @@ Shared Filters Persist Across Pages Until Cleared
     ${pval}=    Run JavaScript    document.querySelector('select[name="product"]').value
     Should Be Equal    ${gval}    ${grp}
     Should Be Equal    ${pval}    ${prod}
-    Click And Wait For Navigation    nav a[title="Setups"]
+    Click And Wait For Navigation    nav a[href^="/setups"]
     ${path}=    Current Path
     Should Contain    ${path}    group=${grp}
     Should Not Contain    ${path}    product=    Setups drops unsupported product filter
@@ -678,8 +678,8 @@ Top Bar Search Opens What It Finds In Scope
     ${nav_on_left}=    Run JavaScript    document.getElementById("histnav").getBoundingClientRect().left < document.querySelector(".topr").getBoundingClientRect().left
     Should Be True    ${nav_on_left}    back/forward navigator should be at the left start of the top bar
     ${before_nav}=    Run JavaScript    location.pathname + location.search
-    Click And Wait For Navigation    nav a[title="Setups"]
-    Click And Wait For Navigation    nav a[title="Users"]
+    Click And Wait For Navigation    nav a[href^="/setups"]
+    Click And Wait For Navigation    nav a[href^="/users"]
     Reload Page
     Wait Until Visible    \#histnav
     ${fwd_disabled}=    Run JavaScript    document.getElementById("hist-fwd").disabled
