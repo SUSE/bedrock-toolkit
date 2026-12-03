@@ -201,6 +201,9 @@ expect "staging upgrade" 0 "${up[@]}" FAKE_CURRENT=snap-a ENV_FILE="$tmp/staging
 		grep -q 'previous-image,Value=ghcr.io/example/bedrock-fleet-web:v1.2.3@sha256:old0' '$log' &&
 		grep -q 'version: v1.2.3 -> v1.2.4' '$out' && grep -q 'roll back with: make env-upgrade ENV=staging VERSION=v1.2.3' '$out' &&
 		! grep -q create-db-snapshot '$log'"
+expect "settings-only upgrade" 0 FAKE_STATUS=UPDATE_COMPLETE FAKE_VERSION=v1.2.4 FAKE_IMAGE=ghcr.io/example/bedrock-fleet-web:v1.2.4@sha256:aaaa \
+	FAKE_PREVIOUS=ghcr.io/example/bedrock-fleet-web:v1.2.3@sha256:old0 FAKE_CURRENT=snap-a ENV_FILE="$tmp/staging.env" "$sh" upgrade staging &&
+	check "an upgrade to the same image keeps the rollback target" called 'previous-image,Value=ghcr.io/example/bedrock-fleet-web:v1.2.3@sha256:old0'
 expect "upgrade without a stack" fail ENV_FILE="$tmp/staging.env" "$sh" upgrade staging && check "upgrade needs a stack" said 'env-install'
 expect "upgrade: another snapshot" fail "${up[@]}" FAKE_CURRENT=snap-a RESTORE=snap-b ENV_FILE="$tmp/staging.env" "$sh" upgrade staging &&
 	check "upgrade refuses another snapshot" bash -c "! grep -q create-change-set '$log' && grep -q 'replace its database' '$out'"

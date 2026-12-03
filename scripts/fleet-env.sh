@@ -576,6 +576,9 @@ stack_deploy() {
 	old=$(stack_tag bedrock-fleet:version) PREVIOUS_IMAGE=$(stack_tag bedrock-fleet:previous-image)
 	local old_image
 	old_image=$(stack_parameter Image)
+	# A rerun of the same image (a settings change) keeps the rollback target.
+	local previous=${old_image:-none}
+	[[ -n $old_image && $old_image == "$IMAGE" && -n $PREVIOUS_IMAGE ]] && previous=$PREVIOUS_IMAGE
 	if [[ -z $old && -n $old_image ]]; then
 		old=${old_image%@*}
 		old=${old##*:}
@@ -595,7 +598,7 @@ stack_deploy() {
 		--change-set-type "$type" --template-body file://deploy/aws/bedrock-fleet-web-ecs.yaml \
 		--capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --parameters "file://$work/parameters.json" \
 		--tags "Key=bedrock-fleet:env,Value=$env" "Key=bedrock-fleet:version,Value=$TAG" \
-		"Key=bedrock-fleet:previous-image,Value=${old_image:-none}" >/dev/null
+		"Key=bedrock-fleet:previous-image,Value=$previous" >/dev/null
 	if ! dry; then
 		if ! aws cloudformation wait change-set-create-complete --stack-name "$STACK" --change-set-name "$name" 2>/dev/null; then
 			local reason
