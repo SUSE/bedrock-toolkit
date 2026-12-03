@@ -160,7 +160,7 @@ paused.
 
 ```text
 $ bedrock-admin doctor
-ok    config: bedrock.yaml (id acmeprod, 3 users)
+ok    config: bedrock.yaml (id acmeprod, 4 users)
 ok    credentials: arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_BedrockAdmin_0a1b2c/admin@example.com (account 111122223333)
 ok    permissions: read every part of the account setup
 ok    Step 1.1 cost export bucket bedrock-cur-111122223333-acmeprod: ok
@@ -378,6 +378,8 @@ users:                          # or: users: !include users.yaml
     limit_usd: 30
     additional_notify_emails: [cdiaz-lead@example.com] # also send to her lead
     product: data-platform      # her role is tagged with this product instead
+  - email: dlee@example.com
+    iam_user: dlee-bedrock      # no SSO login: signs in with an IAM user's access key, see IAM users
 ```
 
 </details>
@@ -542,7 +544,7 @@ user call.
 <summary>Sample plan output</summary>
 
 ```
-bedrock.yaml: id acmeprod, account 111122223333, us-west-2, 3 users
+bedrock.yaml: id acmeprod, account 111122223333, us-west-2, 4 users
 
 Account setup
 + 1.1 cost export bucket bedrock-cur-111122223333-acmeprod  create (private, writable only by Data Exports)
@@ -558,13 +560,15 @@ Account setup
   1.5 model us.anthropic.claude-sonnet-5-5                 ok
   1.5 model us.anthropic.claude-haiku-5-5                  ok
   1.6 cost allocation tag iamPrincipal/owner               waiting for first use (appears up to 24 h after the first personal-role call)
++ 1.9 IAM user policy bedrock-iam-users-acmeprod           create
 
 Users
 + achen@example.com  onboard, limit 50
 + bkim@example.com   onboard, limit 100
 + cdiaz@example.com  onboard, limit 30
++ dlee@example.com   onboard, limit 50
 
-Plan: 12 to create.
+Plan: 14 to create.
 ```
 
 </details>
@@ -597,7 +601,7 @@ Plan: 12 to create.
 <summary>More about apply</summary>
 
 `apply` creates what is missing and fixes what differs, so running it again is safe. It ends with a
-summary such as `Done: 12 created. 1 still pending.`, then `Failed:` and `Pending:` lists with the
+summary such as `Done: 14 created. 1 still pending.`, then `Failed:` and `Pending:` lists with the
 reason under each item. If a step fails, fix the cause and run `apply` again; users wait until the
 account setup succeeds.
 
@@ -620,7 +624,7 @@ bedrock-admin apply          # add --yes when it removes users
 
 | Task | Edit |
 | --- | --- |
-| Give dlee access | Add `- email: dlee@example.com` |
+| Give emma access | Add `- email: emma@example.com` |
 | Raise bkim's limit | `limit_usd: 100` → `150` |
 | Let bkim go 10% over before the pause | `pause_at_percent: 110` on bkim |
 | Copy cdiaz's lead on budget emails | `additional_notify_emails: [cdiaz-lead@example.com]` on cdiaz |
@@ -799,7 +803,7 @@ DATE         ACTIVE  TRACKED  UNTRACKED  TOTAL
 2026-10-08*       2     6.30       0.00   6.30  █████▉
 Total             3   148.50       9.60  158.10
 
-ACTIVE: users who spent at least $0.01 that day; Total: in the month (3 of 3 users)
+ACTIVE: users who spent at least $0.01 that day; Total: in the month (3 of 4 users)
 *: still growing; billing lags up to ~16 h
 ```
 
@@ -815,12 +819,13 @@ USERS              LIMIT  SPENT    USED  FORECAST  PAUSE
 achen@example.com  $50    $41.20   82%   $160      armed
 bkim@example.com   $100   $104.20  104%  -         PAUSED (Oct 7)
 cdiaz@example.com  $30    $3.10    10%   $12       PAUSED by hand (Oct 8: runaway agent loop, INC-4521)
+dlee@example.com   $50    $0.00    0%    $0        armed
 Tracked total             $148.50
-3 of 3 users active (spent at least $0.01)
+3 of 4 users active (spent at least $0.01)
 
 UNTRACKED (outside personal roles)
 WHO               USED VIA                       USD   LAST USED
-dlee@example.com  SSO role AWSPowerUserAccess    6.40  2026-10-07
+emma@example.com  SSO role AWSPowerUserAccess    6.40  2026-10-07
 ci-bot            IAM user                       3.20  2026-10-06
 Untracked total                                  $9.60
 ```

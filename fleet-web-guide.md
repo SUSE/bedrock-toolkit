@@ -236,12 +236,6 @@ About 55 USD a month in us-east-1 with one IP and one task, before data transfer
 
 `SecondIp=true` adds 3.65. Each extra task adds 18 plus 3.65 for its public IP.
 
-**Upgrading from the ECS Express Mode template:** the parameters `VpcCidr`, `ServiceSubnetIds`
-and `MaxTasks` are gone; pass `PublicSubnetIds` (the same public subnets) instead. The update keeps
-the database and its data, adds the load balancer, and deletes the Express Mode service, so its
-`*.ecs.<region>.on.aws` URL stops working: set up the domain first and tell people the new URL for
-`web login`.
-
 ### On Kubernetes: Helm
 
 Create a Secret with `database-url` and `session-secret`, then:
@@ -455,12 +449,6 @@ doesn't end their session; removing their role from a mapping does, on their nex
    credentials, `bedrock-fleet web login https://fleet.example.com`. It prints `Access: global`.
 5. Add group readers (`bedrock-fleet group add --reader`) and account admins
    (`bedrock-fleet account set --role`), and tell your Bedrock users about `bedrock web login`.
-
-**Upgrading from the OIDC preview:** remove `config.oidc`, `config.globalIdPGroups` and
-`config.groupRefresh` from your Helm values (and `oidc-client-secret` from the Secret), or the
-`Oidc*` and `GlobalIdPGroups` ECS parameters, and set the global roles. Re-run
-`bedrock-fleet account set --role` for each account admin: IdP groups in `_accounts/` and groups'
-`idp_groups` no longer grant anything. You can delete the OIDC client at your IdP.
 
 ## Pages
 
