@@ -199,6 +199,10 @@ def fleet_objects(now=None):
             "include_emails": True, "people": people}
         if end and end[0] == "moved":
             report["moved_to"] = "apac"
+        if acc == "111122223333" and sid == "dev":
+            report["export_readers"] = ["research"]
+        elif acc == "111122223333" and sid == "research":
+            report["shared_with"] = "dev"
         objs[f"{acc}/{sid}.json"] = report
     for name, members, readers in GROUPS:
         objs[f"_groups/{name}.json"] = {"schema": 1, "name": name, "members": members,

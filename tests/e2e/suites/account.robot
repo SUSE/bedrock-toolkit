@@ -435,6 +435,9 @@ A New Setup Can Share Another's Cost Export
     Bucket Id Tag Should Be    ${owner}    ${sharer}
     ${p}=    Admin    plan    --json    config=${fs}
     Plan Should Have No Changes    ${p}
+    ${status}=    Evaluate    " ".join(str(i.get("status", "")) for i in $p["items"])
+    Should Contain    ${status}    owned (handed over from ${owner})
+    Should Not Contain    ${status}    shared with ${sharer}
     Admin    uninstall    --yes    --delete-data    config=${fs}
     Cost Export Should Not Exist    ${owner}
     Bucket Should Not Exist    ${owner}

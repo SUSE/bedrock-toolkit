@@ -2,6 +2,8 @@ package account
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -75,7 +77,12 @@ func TestBucketUsers(t *testing.T) {
 		"bedrock-admin/usage/team4/role/2026-12.json",
 		// team2 has both Lambda and snapshot prefix: must appear once.
 		"bedrock-admin/snapshots-team2/2026-12.json",
-		// dead is not in SetupIDs: leftover folders must not keep the export alive.
+		// team5 has a custom snapshot_prefix and no Lambda yet, only its reader marker.
+		"bedrock-admin/readers/team5",
+		// Owner's own marker must be ignored.
+		"bedrock-admin/readers/team1",
+		// dead is not in SetupIDs: leftover folders and marker must not keep the export alive.
+		"bedrock-admin/readers/dead",
 		"bedrock-admin/snapshots-dead/2026-12.json",
 		"bedrock-admin/usage/dead/role/2026-12.json",
 		// team30 must not match team3's prefix check.
@@ -86,7 +93,7 @@ func TestBucketUsers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"team2", "team3", "team4"}
+	want := []string{"team2", "team3", "team4", "team5"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("bucketUsers = %v, want %v", got, want)
 	}
@@ -175,6 +182,106 @@ func TestClaimOrphan(t *testing.T) {
 	}
 	if it.Op != plan.Conflict || !strings.Contains(it.Status, "writes elsewhere") {
 		t.Fatalf("wrong destination: got %s %q", it.Op, it.Status)
+	}
+}
+
+type fakeS3Marker struct {
+	objs map[string][]byte
+}
+
+func (f *fakeS3Marker) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	if _, ok := f.objs[aws.ToString(in.Key)]; !ok {
+		return nil, &smithy.GenericAPIError{Code: "NotFound", Message: "not found"}
+	}
+	return &s3.HeadObjectOutput{}, nil
+}
+
+func (f *fakeS3Marker) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	b, err := io.ReadAll(in.Body)
+	if err != nil {
+		return nil, err
+	}
+	f.objs[aws.ToString(in.Key)] = b
+	return &s3.PutObjectOutput{}, nil
+}
+
+func (f *fakeS3Marker) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	delete(f.objs, aws.ToString(in.Key))
+	return &s3.DeleteObjectOutput{}, nil
+}
+
+func TestReaderMarkerLifecycle(t *testing.T) {
+	ctx := context.Background()
+	e := &Env{Cfg: &config.Config{ID: "team6", CostExport: config.CostExport{SharedWith: "team1", Bucket: "b-team1"}}}
+	store := &fakeS3Marker{objs: map[string][]byte{}}
+
+	it, err := e.readerMarkerItem(ctx, store, "b-team1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Op != plan.Create || it.Apply == nil {
+		t.Fatalf("missing marker should plan Create: %+v", it)
+	}
+	if err := it.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := store.objs[policy.ReaderMarkerKey("team6")]
+	if !ok {
+		t.Fatalf("marker not written at %s", policy.ReaderMarkerKey("team6"))
+	}
+	var m readerMarker
+	if err := json.Unmarshal(raw, &m); err != nil || m.ID != "team6" || m.SharedWith != "team1" || m.At == "" {
+		t.Fatalf("marker payload = %s (%v)", raw, err)
+	}
+
+	// Second plan sees existing marker as OK.
+	it, err = e.readerMarkerItem(ctx, store, "b-team1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Op != plan.OK {
+		t.Fatalf("existing marker should plan OK: %+v", it)
+	}
+
+	// Uninstall deletes the marker.
+	if err := deleteReaderMarker(ctx, store, "b-team1", "team6"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := hasReaderMarker(ctx, store, "b-team1", "team6"); err != nil || ok {
+		t.Fatalf("marker still present after delete: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMarkHandedOverAndOwnerUninstall(t *testing.T) {
+	// After handover/claim, the new owner's config still says shared_with: teama.
+	it := &plan.Item{Op: plan.OK, Status: "ok"}
+	markHandedOver(it, "teama", nil)
+	if it.Status != "owned (handed over from teama)" {
+		t.Fatalf("handed over status = %q", it.Status)
+	}
+
+	it = &plan.Item{Op: plan.OK, Status: "ok (shared with teamc)"}
+	markHandedOver(it, "teama", []string{"teamc"})
+	if it.Status != "owned (handed over from teama; shared with teamc)" {
+		t.Fatalf("handed over with readers status = %q", it.Status)
+	}
+
+	it = &plan.Item{Op: plan.Update}
+	markHandedOver(it, "teama", nil)
+	if len(it.Notes) != 1 || it.Notes[0] != "owned (handed over from teama)" {
+		t.Fatalf("handed over update notes = %v", it.Notes)
+	}
+
+	// On uninstall, the handed-over owner (ID=teamb, SharedWith=teama) owns resources tagged teamb
+	// and therefore runs readers() to decide between handing over to teamc or deleting.
+	e := &Env{Cfg: &config.Config{ID: "teamb", CostExport: config.CostExport{SharedWith: "teama"}}}
+	called := false
+	got, err := e.readersIfOwned("teamb", func() ([]string, error) {
+		called = true
+		return []string{"teamc"}, nil
+	})
+	if err != nil || !called || !slices.Equal(got, []string{"teamc"}) {
+		t.Fatalf("handed-over owner readersIfOwned: called=%v got=%v err=%v", called, got, err)
 	}
 }
 

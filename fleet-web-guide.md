@@ -622,7 +622,9 @@ table or inactive toggles.
 
 A setup's page (`/setups/<account>/<id>`) has its cards, its spend by day against the compare
 month with the forecast days outlined, where its users call from, its models, its configuration
-from the last report (version, region, models, limits, alerts, web search, e-mails) and its users,
+from the last report (version, region, models, limits, alerts, web search, e-mails, and for shared
+cost exports a `Cost export:` line showing `read by <readers>` on the owner's page or
+`shared with <owner>` on a reader's page) and its users,
 with their regions, status, spend, share of their limit and forecast. A setup outside your scope
 is a 404, the same as one that doesn't exist.
 

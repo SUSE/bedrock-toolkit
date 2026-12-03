@@ -274,8 +274,14 @@ A Setup Has Its Own Page
     Should Be Equal As Integers    ${charts}    1
     Page Should Contain    us-west-2
     Wait Until Visible    section#config
+    ${cfg}=    Get Text    section#config
+    Should Contain    ${cfg}    read by research
     Wait Until Visible    section#users
     Take Screenshot    setup
+    Go To    /setups/111122223333/research
+    Wait Until Visible    section#config
+    ${cfg}=    Get Text    section#config
+    Should Contain    ${cfg}    shared with dev
 
 The Regions And Models Pages
     Sign In As    global    /regions

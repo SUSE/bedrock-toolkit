@@ -25,7 +25,10 @@ const (
 	DailyScheduleExpression = "cron(0 7 * * ? *)"
 	DailyInput              = `{"action":"daily"}`
 	// UsageFilesPrefix is where the Lambda writes each user's daily usage in the cost export bucket.
-	UsageFilesPrefix    = "bedrock-admin/usage/"
+	UsageFilesPrefix = "bedrock-admin/usage/"
+	// ReaderMarkersPrefix is where sharing setups write a small marker object (one per reader id)
+	// in the shared cost export bucket on apply and remove it on uninstall.
+	ReaderMarkersPrefix = "bedrock-admin/readers/"
 	InvokePolicyName    = "bedrock-invoke"
 	BlockPolicyName     = "bedrock-personal-role-only"
 	BlockSid            = "BedrockOnlyViaPersonalRole"
@@ -658,6 +661,9 @@ func GroupAccessPointPolicy(apARN string, readers, objects, listPrefixes []strin
 }
 
 // UserUsagePrefix is the key prefix of a user's daily usage files in the cost export bucket.
+// ReaderMarkerKey is the object key a sharing setup writes in the shared cost export bucket.
+func ReaderMarkerKey(id string) string { return ReaderMarkersPrefix + id }
+
 func UserUsagePrefix(id, role string) string { return UsageFilesPrefix + id + "/" + role + "/" }
 
 // ReportEventsQueuePolicy lets the report bucket, and only it, send its S3 events to the queue.

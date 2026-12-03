@@ -223,6 +223,15 @@ func (e *Env) Uninstall(ctx context.Context, deleteData bool) ([]*plan.Item, err
 		out = append(out, it)
 	case e.sharing() && id != "" && id != e.Cfg.ID:
 		out = append(out, e.keptShared("cost export bucket "+bucket, id))
+		if ok, err := hasReaderMarker(ctx, e.C.S3In(region), bucket, e.Cfg.ID); err != nil {
+			return nil, err
+		} else if ok {
+			key := policy.ReaderMarkerKey(e.Cfg.ID)
+			it := e.item("1.1", "cost export reader marker s3://"+bucket+"/"+key)
+			it.Op, it.Details, it.Status = plan.Delete, []string{"remove reader registration"}, ""
+			it.Apply = func(ctx context.Context) error { return deleteReaderMarker(ctx, e.C.S3In(region), bucket, e.Cfg.ID) }
+			out = append(out, it)
+		}
 		if deleteData {
 			for _, pre := range []string{e.Cfg.CostExport.SnapshotPrefix + "/", policy.UsageFilesPrefix + e.Cfg.ID + "/"} {
 				it := e.item("1.1", "s3://"+bucket+"/"+pre)

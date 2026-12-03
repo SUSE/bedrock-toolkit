@@ -1277,22 +1277,31 @@ cost_export:
 
 - `apply` doesn't create or change the export or bucket; `plan` shows them as `shared with team1`.
   Set up `team1` first. If `team1` set `cost_export.name`, `bucket` or `prefix`, set the same values.
-  If the tagged owner no longer exists in the account (an orphaned export or bucket), `plan` offers an
-  update to retag it to this reader, applied through the normal `plan`/`apply` flow.
-- The new setup writes its snapshots to `bedrock-admin/snapshots-team6` and its users' usage files
-  under `bedrock-admin/usage/team6/`, so neither setup reads or overwrites the other's.
-- Readers are detected from each live setup's monthly Lambda or from its files under
-  `bedrock-admin/snapshots-<id>/` or `bedrock-admin/usage/<id>/` in the export bucket (leftover
-  folders of uninstalled setups don't count). `bedrock-admin setups` lists each export's readers
-  (`read by team6, …`), and the owner's setup page in the fleet web app shows them too.
+  As its first mutating step (before creating the Lambda), `apply` writes a small reader marker at
+  `bedrock-admin/readers/<id>` in the shared bucket; `uninstall` removes it. If the tagged owner no
+  longer exists in the account (an orphaned export or bucket), `plan` offers an update to retag it
+  to this reader, applied through the normal `plan`/`apply` flow. If two readers claim an orphaned
+  export at the same time, last tag wins and the next `plan` shows who took ownership.
+- The new setup writes its snapshots to `bedrock-admin/snapshots-team6` (or its configured
+  `snapshot_prefix`) and its users' usage files under `bedrock-admin/usage/team6/`, so neither setup
+  reads or overwrites the other's.
+- Readers are detected from each live setup's reader marker `bedrock-admin/readers/<id>`, its
+  monthly Lambda, or its files under `bedrock-admin/snapshots-<id>/` or
+  `bedrock-admin/usage/<id>/` in the export bucket (leftover markers or folders of uninstalled
+  setups don't count; the marker also covers custom `snapshot_prefix` values and closes the window
+  before the Lambda exists). `bedrock-admin setups` lists each export's readers (`read by team6, …`),
+  and the owner's setup page in the fleet web app shows them too.
 - `team1` can't rename the export or point it at another bucket while other setups read it; `plan`
   shows that as a conflict naming them.
 - Uninstalling or moving `team1` keeps the export and bucket for the setups still reading them and
   tags them `bedrock-admin:id=<first of them>` (`--delete-data` keeps the bucket too). Just before
   deleting or handing over, `uninstall` and `move` re-check the readers and verify the handover
   target still exists; if the reader list changed since `plan`, that item aborts with a message to
-  re-run without deleting anything. Uninstalling `team6` keeps them; with `--delete-data` it deletes
-  only `team6`'s snapshots and usage files.
+  re-run without deleting anything. After a handover or orphan claim, the new owner's `plan` shows
+  the export and bucket as `owned (handed over from team1)` and its `apply`/`uninstall` behave as
+  an owner even while its file still lists `shared_with: team1`. Uninstalling `team6` while it is a
+  reader removes its marker, keeps the export and bucket, and with `--delete-data` deletes only
+  `team6`'s snapshots and usage files.
 - Sharing is for new setups only: `plan` refuses `shared_with` for an id that already has its own
   export. To free an export, set up a new id with `shared_with` and `move` the old one to it, as in
   [List, change or remove a setup](#list-change-or-remove-a-setup).

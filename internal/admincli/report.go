@@ -30,9 +30,18 @@ func (a *App) sendReport(ctx context.Context, cfg *config.Config, c *awsx.Client
 	}
 	r := fleet.Build(fleet.SetupFrom(cfg, a.Version), c.Account, status, source, us, a.Now())
 	r.MovedTo = movedTo
-	if status == fleet.StatusActive && cfg.CostExport.SharedWith == "" && cfg.CostExport.Bucket != "" {
-		if readers, err := account.BucketUsers(ctx, c, cfg.CostExport.Bucket, cfg.ID); err == nil {
-			r.ExportReaders = readers
+	if status == fleet.StatusActive && cfg.CostExport.Bucket != "" {
+		owns := cfg.CostExport.SharedWith == ""
+		if !owns {
+			if id, _, ok, err := account.BucketID(ctx, c, cfg.CostExport.Bucket); err == nil && ok && id == cfg.ID {
+				owns = true
+				r.SharedWith = ""
+			}
+		}
+		if owns {
+			if readers, err := account.BucketUsers(ctx, c, cfg.CostExport.Bucket, cfg.ID); err == nil {
+				r.ExportReaders = readers
+			}
 		}
 	}
 	if err := fleet.Send(ctx, c.S3In(cfg.Report.Region), cfg.Report.Bucket, r); err != nil {

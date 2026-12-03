@@ -49,11 +49,19 @@ func (e *Env) costExport(ctx context.Context) ([]*plan.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	x, err := e.export(ctx, liveIDs)
-	if err != nil {
+	if x, err := e.export(ctx, liveIDs); err != nil {
 		return nil, err
+	} else {
+		items := []*plan.Item{b, x}
+		if e.sharing() && b.Op == plan.Info && x.Op == plan.Info {
+			m, err := e.readerMarkerItem(ctx, e.C.S3, e.Cfg.CostExport.Bucket)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, m)
+		}
+		return items, nil
 	}
-	return []*plan.Item{b, x}, nil
 }
 
 // BucketID returns the bucket's bedrock-admin:id, its region and whether the bucket exists.
@@ -204,6 +212,7 @@ func (e *Env) bucket(ctx context.Context, liveIDs func() ([]string, error)) (*pl
 		it.Op = plan.Update
 		it.Apply = func(ctx context.Context) error { return e.fixBucket(ctx, bucket, pol, fixPolicy, fixPAB, newTags) }
 	}
+	markHandedOver(it, e.Cfg.CostExport.SharedWith, nil)
 	return it, nil
 }
 
@@ -346,8 +355,9 @@ func (e *Env) export(ctx context.Context, liveIDs func() ([]string, error)) (*pl
 			return nil
 		}
 	}
+	var users []string
 	if got.Export.DestinationConfigurations != nil && got.Export.DestinationConfigurations.S3Destination != nil {
-		users, err := BucketUsers(ctx, e.C, aws.ToString(got.Export.DestinationConfigurations.S3Destination.S3Bucket), e.Cfg.ID)
+		users, err = BucketUsers(ctx, e.C, aws.ToString(got.Export.DestinationConfigurations.S3Destination.S3Bucket), e.Cfg.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -357,6 +367,7 @@ func (e *Env) export(ctx context.Context, liveIDs func() ([]string, error)) (*pl
 		}
 		guardShared(it, users, change)
 	}
+	markHandedOver(it, e.Cfg.CostExport.SharedWith, users)
 	return it, nil
 }
 

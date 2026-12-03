@@ -1080,24 +1080,32 @@ for teams with their own admins, models or settings.
   own:
   - `plan`/`apply` never create or change them while the tagged owner still exists. They show
     `shared with <tag id>`, and a conflict when they're missing, untagged or write elsewhere than
-    `cost_export` says. When the tagged owner no longer exists in `SetupIDs` (an orphaned export or
-    bucket), `plan` offers an `Update` item that retags it to this reader through the normal
-    `plan`/`apply` flow.
+    `cost_export` says. As its first mutating step (before creating the Lambda), a sharing `apply`
+    writes a small JSON marker at `bedrock-admin/readers/<id>` (`{id, shared_with, at}`) in the
+    shared bucket; the reader's `uninstall` removes it. When the tagged owner no longer exists in
+    `SetupIDs` (an orphaned export or bucket), `plan` offers an `Update` item that retags it to
+    this reader through the normal `plan`/`apply` flow (concurrent orphan claims are last-tag-wins
+    and the next `plan` shows the resulting owner). After a handover or claim, the new owner's
+    `plan` shows `owned (handed over from <old>)` (even while its file still has `shared_with`)
+    and its `plan`/`apply`/`uninstall` and fleet report behave as an owner.
   - Sharing is for new setups only: an id that already has `bedrock-cur-<id>`, or whose Lambda
     reads another bucket, is a conflict; it moves to a new id that shares instead.
-  - The setups that read a bucket (`BucketUsers`) are the other live setups in `SetupIDs` whose
-    Lambda has it in `SNAPSHOT_BUCKET`, or that have files in the bucket under
-    `bedrock-admin/snapshots-<id>/` or `bedrock-admin/usage/<id>/` (owner prefixes and ids no longer
-    in `SetupIDs` are ignored). `bedrock-admin setups` shows them (`read by …`), and the owner's
-    setup page in the fleet web app shows them from `export_readers` and same-account `shared_with`
-    reports. While there are any readers, the owner can't rename the export or change its
-    destination (a conflict naming them).
+  - The setups that read a bucket (`BucketUsers`) are the other live setups in `SetupIDs` that have
+    a reader marker at `bedrock-admin/readers/<id>` (covering custom `snapshot_prefix` values and
+    the window before the Lambda is created), whose Lambda has the bucket in `SNAPSHOT_BUCKET`, or
+    that have files in the bucket under `bedrock-admin/snapshots-<id>/` or
+    `bedrock-admin/usage/<id>/` (owner prefixes/markers and ids no longer in `SetupIDs` are
+    ignored). `bedrock-admin setups` shows them (`read by …`), and the owner's setup page in the
+    fleet web app shows them from `export_readers` and same-account `shared_with` reports. While
+    there are any readers, the owner can't rename the export or change its destination (a conflict
+    naming them).
   - `uninstall` and `move` of the tag holder keep the export and bucket and retag both
     `bedrock-admin:id=<first remaining reader>`, export first; `--delete-data` keeps the bucket.
     Just before deleting or handing over either resource, `uninstall` and `move` recompute the
     readers and verify the handover target still exists; if the list differs from the plan, that
     item aborts ("readers changed since plan; re-run") without deleting anything. A sharer's
-    `uninstall` keeps them and, with `--delete-data`, deletes only its snapshot and usage prefixes.
+    `uninstall` removes its reader marker, keeps the export and bucket, and with `--delete-data`
+    deletes only its snapshot and usage prefixes.
   - Usage files are already per id (`bedrock-admin/usage/<id>/`), and the Lambda's permissions are
     scoped to the id's prefixes, so sharers can't read or overwrite each other's files.
 - Shared by every setup in the account (org level): the `iamPrincipal/owner` cost allocation tag

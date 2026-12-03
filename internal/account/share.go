@@ -1,10 +1,13 @@
 package account
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bcmdataexports"
@@ -26,10 +29,22 @@ type s3Lister interface {
 	ListObjectsV2(context.Context, *s3.ListObjectsV2Input, ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
 }
 
+type s3MarkerClient interface {
+	HeadObject(context.Context, *s3.HeadObjectInput, ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
+	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+	DeleteObject(context.Context, *s3.DeleteObjectInput, ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
+}
+
+type readerMarker struct {
+	ID         string `json:"id"`
+	SharedWith string `json:"shared_with"`
+	At         string `json:"at"`
+}
+
 // BucketUsers returns the other setups in the account, sorted, that read the cost export in bucket:
-// either their deployed monthly Lambda points at bucket, or they still exist in SetupIDs and have
-// files under their snapshot prefix (bedrock-admin/snapshots-<id>/) or usage prefix
-// (bedrock-admin/usage/<id>/) in bucket.
+// any live setup in SetupIDs with a reader marker (bedrock-admin/readers/<id>), whose deployed
+// monthly Lambda points at bucket, or that has files under bedrock-admin/snapshots-<id>/ or
+// bedrock-admin/usage/<id>/ in bucket.
 func BucketUsers(ctx context.Context, c *awsx.Clients, bucket, except string) ([]string, error) {
 	ids, err := SetupIDs(ctx, c.IAM)
 	if err != nil {
@@ -53,9 +68,17 @@ func bucketUsersWithIDs(ctx context.Context, c *awsx.Clients, ids []string, buck
 }
 
 func bucketUsers(ctx context.Context, ids []string, l lambdaReader, s3c s3Lister, bucket, except string) ([]string, error) {
+	markers, err := readerMarkers(ctx, s3c, bucket)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, id := range ids {
 		if id == except {
+			continue
+		}
+		if markers[id] {
+			out = append(out, id)
 			continue
 		}
 		if l != nil {
@@ -88,6 +111,102 @@ func bucketUsers(ctx context.Context, ids []string, l lambdaReader, s3c s3Lister
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+func readerMarkers(ctx context.Context, c s3Lister, bucket string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if c == nil || bucket == "" {
+		return out, nil
+	}
+	var token *string
+	for {
+		r, err := c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(bucket),
+			Prefix:            aws.String(policy.ReaderMarkersPrefix),
+			ContinuationToken: token,
+		})
+		if awsx.IsNotFound(err) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("listing s3://%s/%s: %w", bucket, policy.ReaderMarkersPrefix, err)
+		}
+		for _, obj := range r.Contents {
+			if id, ok := strings.CutPrefix(aws.ToString(obj.Key), policy.ReaderMarkersPrefix); ok && id != "" && !strings.Contains(id, "/") {
+				out[id] = true
+			}
+		}
+		if !aws.ToBool(r.IsTruncated) || r.NextContinuationToken == nil {
+			return out, nil
+		}
+		token = r.NextContinuationToken
+	}
+}
+
+func hasReaderMarker(ctx context.Context, c s3MarkerClient, bucket, id string) (bool, error) {
+	if c == nil || bucket == "" {
+		return false, nil
+	}
+	_, err := c.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(policy.ReaderMarkerKey(id)),
+	})
+	if awsx.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("checking s3://%s/%s: %w", bucket, policy.ReaderMarkerKey(id), err)
+	}
+	return true, nil
+}
+
+func putReaderMarker(ctx context.Context, c s3MarkerClient, bucket, id, sharedWith string, now time.Time) error {
+	body, err := json.Marshal(readerMarker{ID: id, SharedWith: sharedWith, At: now.UTC().Format(time.RFC3339)})
+	if err != nil {
+		return err
+	}
+	_, err = c.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(bucket),
+		Key:         aws.String(policy.ReaderMarkerKey(id)),
+		Body:        bytes.NewReader(body),
+		ContentType: aws.String("application/json"),
+	})
+	if err != nil {
+		return fmt.Errorf("writing s3://%s/%s: %w", bucket, policy.ReaderMarkerKey(id), err)
+	}
+	return nil
+}
+
+func deleteReaderMarker(ctx context.Context, c s3MarkerClient, bucket, id string) error {
+	_, err := c.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(policy.ReaderMarkerKey(id)),
+	})
+	if awsx.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("deleting s3://%s/%s: %w", bucket, policy.ReaderMarkerKey(id), err)
+	}
+	return nil
+}
+
+func (e *Env) readerMarkerItem(ctx context.Context, c s3MarkerClient, bucket string) (*plan.Item, error) {
+	key := policy.ReaderMarkerKey(e.Cfg.ID)
+	it := e.item("1.1", "cost export reader marker s3://"+bucket+"/"+key)
+	exists, err := hasReaderMarker(ctx, c, bucket, e.Cfg.ID)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return it, nil
+	}
+	it.Op = plan.Create
+	it.Details = []string{"register as a reader of the shared cost export"}
+	it.Apply = func(ctx context.Context) error {
+		return putReaderMarker(ctx, c, bucket, e.Cfg.ID, e.Cfg.CostExport.SharedWith, time.Now())
+	}
+	return it, nil
 }
 
 func hasPrefix(ctx context.Context, c s3Lister, bucket, prefix string) (bool, error) {
@@ -184,6 +303,26 @@ func joinReaders(ids []string) string {
 func (e *Env) claimOrphan(it *plan.Item, owner string, apply func(context.Context) error) {
 	it.Op, it.Status, it.Apply = plan.Update, "", apply
 	it.Details = []string{fmt.Sprintf("owner %s no longer exists; claim by tagging %s=%s", owner, policy.IDTag, e.Cfg.ID)}
+}
+
+// markHandedOver labels an owned bucket or export whose config still sets shared_with: <from>
+// (after handover or orphan claim) so plan shows ownership clearly instead of generic "ok".
+func markHandedOver(it *plan.Item, from string, readers []string) {
+	if from == "" {
+		return
+	}
+	label := "owned (handed over from " + from + ")"
+	if it.Op == plan.OK {
+		if len(readers) > 0 {
+			it.Status = fmt.Sprintf("owned (handed over from %s; shared with %s)", from, strings.Join(readers, ", "))
+		} else {
+			it.Status = label
+		}
+		return
+	}
+	if it.Op == plan.Update {
+		it.Notes = append(it.Notes, label)
+	}
 }
 
 // sharing reports whether this setup reads another setup's cost export.
