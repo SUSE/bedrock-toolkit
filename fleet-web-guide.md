@@ -70,7 +70,8 @@ Docker host. Besides AWS, it needs only the database.
 ### The image
 
 Releases are public on `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3` (also `:v1.2` and
-`:latest`); every commit to `main` is `:main` and `:sha-<commit>`. No registry credentials are
+`:latest`); a commit to `main` that changes the image is `:main` and `:sha-<commit>` (commits that
+touch only docs, tests, deployment files or the CLIs publish nothing). No registry credentials are
 needed. The image is distroless (no shell), runs as uid 65532, and carries build provenance and an
 SBOM.
 

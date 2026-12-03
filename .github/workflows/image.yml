@@ -1,12 +1,56 @@
 name: Image
 
 # The fleet web app's image, ghcr.io/<owner>/bedrock-toolkit/bedrock-fleet-web, for linux/amd64 and
-# linux/arm64. main pushes :main and :sha-<commit>; a v1.2.3 tag pushes :v1.2.3, :v1.2 and :latest.
+# linux/arm64. A main commit that changes the image pushes :main and :sha-<commit>; a v1.2.3 tag
+# always pushes :v1.2.3, :v1.2 and :latest (GitHub doesn't apply path filters to tag pushes).
 # CI (ci.yml) builds the image on pull requests; this workflow only publishes it.
 on:
   push:
     branches: [main]
     tags: ["v*"]
+    # Files not in the image. cmd/bedrock-fleet-web's TestImagePathsIgnore fails if one of these
+    # patterns matches a file the image is built from (a package it imports, or an embedded file).
+    paths-ignore:
+      - "**/*.md"
+      - "**/*_test.go"
+      - "**/testdata/**"
+      - "tests/**"
+      - "scripts/**"
+      - "deploy/aws/**"
+      - "deploy/envs/**"
+      - "deploy/helm/**"
+      - ".github/dependabot.yml"
+      - ".github/scripts/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/commits.yml"
+      - ".github/workflows/dependabot-merge.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/triage.yml"
+      - ".gitignore"
+      - ".golangci.yml"
+      - ".goreleaser.yaml"
+      - "LICENSE"
+      - "Makefile"
+      - "install.sh"
+      - "cmd/bedrock/**"
+      - "cmd/bedrock-admin/**"
+      - "cmd/bedrock-fleet/**"
+      - "cmd/monthly-unpause/**"
+      - "internal/account/**"
+      - "internal/admincli/**"
+      - "internal/awsconf/**"
+      - "internal/cli/**"
+      - "internal/cliapp/**"
+      - "internal/docs/**"
+      - "internal/fleetcli/**"
+      - "internal/iamrole/**"
+      - "internal/lambdacode/**"
+      - "internal/orgblock/**"
+      - "internal/plan/**"
+      - "internal/sso/**"
+      - "internal/usercli/**"
+      - "internal/users/**"
+      - "internal/websearch/**"
 
 permissions: {}
 

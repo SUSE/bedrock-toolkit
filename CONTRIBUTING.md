@@ -22,7 +22,7 @@ is in the [README](README.md).
 | `deploy/` | The fleet web app's container image (`docker/`), Helm chart (`helm/bedrock-fleet-web/`), ECS stack with a network load balancer (`aws/`) and environment settings (`envs/`, for `scripts/fleet-env.sh`) |
 | `tests/e2e/` | Robot Framework suites that run the real binaries against a real AWS account, by hand. See [tests/e2e/README.md](tests/e2e/README.md). |
 | `tests/fixtures/` | Synthetic cost export Parquet files and a snapshot, used by the unit tests and the `usage` suite |
-| `.github/workflows/` | `ci.yml` (vet, lint, unit tests, a build of every binary for each release platform, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag), `image.yml` (the web app's image to GHCR on `main` and `v*` tags) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
+| `.github/workflows/` | `ci.yml` (vet, lint, unit tests, a build of every binary for each release platform, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag), `image.yml` (the web app's image to GHCR on `v*` tags, and on `main` when the image changes) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
 | `.github/scripts/` | `check-commits.sh` (the commit check, also run by hand before a push) and `pr-triage.sh` (the failed-checks comment) |
 | `.github/dependabot.yml` | Security updates only, for Go modules, Actions and the e2e image |
 

@@ -1013,7 +1013,10 @@ of one setup in it (an account can host several), the central admin maps their I
 - **Health**: `/readyz` is 503 until the first snapshot; `/healthz` is always 200 with `ok` or
   `degraded`, the mode and times, and no account IDs, queue URLs or error text, since it is public.
 - **Image**: `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web`, for linux/amd64 and linux/arm64, pushed by
-  `.github/workflows/image.yml` on `main` (`:main`, `:sha-<commit>`) and on `v*` tags (`:v1.2.3`,
+  `.github/workflows/image.yml` on a `main` commit that changes the image (`:main`,
+  `:sha-<commit>`; `paths-ignore` skips docs, tests, deployment files and the packages the image
+  doesn't import, and `TestImagePathsIgnore` fails if a pattern matches a file the image is built
+  from) and on every `v*` tag (`:v1.2.3`,
   `:v1.2`, `:latest`) with only `GITHUB_TOKEN` and `packages: write`, OCI labels (source, licence)
   and BuildKit's SLSA provenance and SBOM in the registry. The Dockerfile cross-compiles on the
   build platform, so neither platform builds under emulation (the cgo-free SQLite driver would take
@@ -1334,8 +1337,8 @@ Differences from the original design spec:
 - Dependabot (`.github/dependabot.yml`): security updates only (Go modules, Actions, the e2e image);
   `.github/workflows/dependabot-merge.yml` squash-merges patch updates after CI passes; minor and
   major ones stay open for review.
-- Image (`.github/workflows/image.yml`): publishes the web app's image to GHCR on `main` and `v*`
-  tags (see the fleet web app's Image).
+- Image (`.github/workflows/image.yml`): publishes the web app's image to GHCR on `v*` tags, and on
+  `main` commits that change the image (see the fleet web app's Image).
 - Release (`.github/workflows/release.yml`): on a `v*` tag, GoReleaser builds the three CLIs (macOS, Linux and Windows)
   and `bedrock-fleet-web` (macOS and Linux), amd64 and arm64, with the Lambda embedded in `bedrock-admin`, and attaches
   them and checksums to the GitHub release. `install.sh` (sh and curl only) installs any of the CLIs from a
