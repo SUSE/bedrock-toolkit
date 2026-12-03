@@ -223,11 +223,16 @@ func IsPauseAction(a btypes.Action, account, id string) bool {
 
 // Status reads a user's current pause state.
 func (m *Manager) Status(ctx context.Context, role, budget string) (Status, error) {
-	tags, err := m.RoleTags(ctx, role)
+	a, err := m.Action(ctx, budget)
 	if err != nil {
 		return Status{}, err
 	}
-	a, err := m.Action(ctx, budget)
+	return m.StatusFor(ctx, role, budget, a)
+}
+
+// StatusFor is Status for a caller that already read the budget's pause action (nil for none).
+func (m *Manager) StatusFor(ctx context.Context, role, budget string, a *btypes.Action) (Status, error) {
+	tags, err := m.RoleTags(ctx, role)
 	if err != nil {
 		return Status{}, err
 	}

@@ -222,7 +222,7 @@ func (e *Env) Observe(ctx context.Context, u config.Resolved) (Observed, error) 
 		}
 	}
 	if o.RoleExists {
-		if o.Pause, err = e.Pause.Status(ctx, u.RoleName, u.BudgetName); err != nil {
+		if o.Pause, err = e.Pause.StatusFor(ctx, u.RoleName, u.BudgetName, a); err != nil {
 			return o, err
 		}
 	}
@@ -233,26 +233,39 @@ func (e *Env) Observe(ctx context.Context, u config.Resolved) (Observed, error) 
 // requests per second.
 const observeConcurrency = 5
 
-// observeAll observes the users in parallel and returns them in the same order.
-func (e *Env) observeAll(ctx context.Context, us []config.Resolved) ([]Observed, error) {
-	out := make([]Observed, len(us))
-	errs := make([]error, len(us))
+// Parallel runs fn(0) … fn(n-1), at most observeConcurrency at a time, and returns the error of
+// the lowest index that failed. Each AWS read is a round trip of a few hundred milliseconds, so
+// reading many users one by one takes minutes.
+func Parallel(n int, fn func(i int) error) error {
+	errs := make([]error, n)
 	sem := make(chan struct{}, observeConcurrency)
 	var wg sync.WaitGroup
-	for i, u := range us {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range n {
+		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			out[i], errs[i] = e.Observe(ctx, u)
-		}()
+			errs[i] = fn(i)
+		})
 	}
 	wg.Wait()
 	for _, err := range errs {
 		if err != nil {
-			return nil, err
+			return err
 		}
+	}
+	return nil
+}
+
+// observeAll observes the users in parallel and returns them in the same order.
+func (e *Env) observeAll(ctx context.Context, us []config.Resolved) ([]Observed, error) {
+	out := make([]Observed, len(us))
+	err := Parallel(len(us), func(i int) error {
+		var err error
+		out[i], err = e.Observe(ctx, us[i])
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

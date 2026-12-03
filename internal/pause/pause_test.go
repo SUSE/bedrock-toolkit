@@ -25,6 +25,7 @@ type fake struct {
 	deny     map[string]bool              // role → bedrock-deny attached
 	pending  map[string]btypes.ActionStatus
 	executed []string
+	listed   int // DescribeBudgetActionsForBudget calls
 }
 
 func newFake() *fake {
@@ -90,6 +91,7 @@ func (f *fake) ExecuteBudgetAction(_ context.Context, in *budgets.ExecuteBudgetA
 }
 
 func (f *fake) DescribeBudgetActionsForBudget(_ context.Context, in *budgets.DescribeBudgetActionsForBudgetInput, _ ...func(*budgets.Options)) (*budgets.DescribeBudgetActionsForBudgetOutput, error) {
+	f.listed++
 	a, ok := f.actions[aws.ToString(in.BudgetName)]
 	if !ok {
 		return nil, &btypes.NotFoundException{}
@@ -328,3 +330,26 @@ func TestPreviousMonth(t *testing.T) {
 }
 
 func itoa(i int) string { return string(rune('0' + i)) }
+
+func TestStatusForReusesAction(t *testing.T) {
+	f := newFake()
+	f.user("erin", "erin@acme.com", btypes.ActionStatusStandby)
+	m := manager(f)
+	ctx := context.Background()
+	a, err := m.Action(ctx, "bedrock-t-erin")
+	if err != nil || a == nil {
+		t.Fatalf("Action: %v %v", a, err)
+	}
+	want, _ := m.Status(ctx, "bedrock-user-t-erin", "bedrock-t-erin")
+	f.listed = 0
+	got, err := m.StatusFor(ctx, "bedrock-user-t-erin", "bedrock-t-erin", a)
+	if err != nil || got.State != want.State || got.ActionID != want.ActionID {
+		t.Fatalf("got %+v %v, want %+v", got, err, want)
+	}
+	if f.listed != 0 {
+		t.Fatalf("StatusFor listed the budget's actions %d times, want 0", f.listed)
+	}
+	if s, _ := m.StatusFor(ctx, "bedrock-user-t-erin", "bedrock-t-erin", nil); s.State != NoAction {
+		t.Fatalf("nil action: got %s, want %s", s.State, NoAction)
+	}
+}

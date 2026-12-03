@@ -265,27 +265,43 @@ func (a *App) export(ctx context.Context, c *awsx.Clients, base *config.Config, 
 	for _, u := range base.Resolve() {
 		configuredNotify[strings.ToLower(u.Email)] = u.Notify
 	}
-	var found []exportedUser
-	var nonEmail, mixed []string
-	for _, role := range roles {
+	// Read the roles in parallel; ok marks the roles that belong to a user of this id.
+	type read struct {
+		r  config.Resolved
+		o  users.Observed
+		ok bool
+	}
+	reads := make([]read, len(roles))
+	err = users.Parallel(len(roles), func(i int) error {
+		role := roles[i]
 		tags, err := env.Pause.RoleTags(ctx, role)
 		if err != nil {
-			return nil, err
-		}
-		if tags[policy.IDTag] != cfg.ID {
-			continue
+			return err
 		}
 		email := tags[policy.OwnerTag]
-		if email == "" {
-			continue
+		if tags[policy.IDTag] != cfg.ID || email == "" {
+			return nil
 		}
 		name := strings.TrimPrefix(role, policy.UserRoleName(cfg.ID, ""))
 		r := config.Resolved{Email: email, Name: name, RoleName: role, BudgetName: policy.BudgetName(cfg.ID, name),
 			Product: tags[policy.ProductTag]}
 		o, err := env.Observe(ctx, r)
 		if err != nil {
-			return nil, err
+			return err
 		}
+		reads[i] = read{r: r, o: o, ok: true}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var found []exportedUser
+	var nonEmail, mixed []string
+	for _, rd := range reads {
+		if !rd.ok {
+			continue
+		}
+		r, o, email := rd.r, rd.o, rd.r.Email
 		g := exportedUser{r: r, limit: o.Limit, pause: o.ActionThreshold, alerts: []int{}, product: r.Product}
 		for p := range o.Alerts {
 			g.alerts = append(g.alerts, p)
