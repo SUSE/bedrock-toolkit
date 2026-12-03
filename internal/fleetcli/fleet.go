@@ -562,6 +562,11 @@ can make a group of their account (fleet group add <name> --member <account>) fo
 			if by == "group" && group != "" {
 				return errors.New("--by group shows every group: leave out --group")
 			}
+			if group != "" {
+				if err := fleet.CheckGroupName(group); err != nil {
+					return err
+				}
+			}
 			if by == "user" && format != "text" {
 				return errors.New("--by user can't be used with --format: it lists users' emails, and shared views hold none")
 			}
