@@ -22,7 +22,7 @@ is in the [README](README.md).
 | `deploy/` | The fleet web app's container image (`docker/`), Helm chart (`helm/bedrock-fleet-web/`), ECS stack with a network load balancer (`aws/`) and environment settings (`envs/`, for `scripts/fleet-env.sh`) |
 | `tests/e2e/` | Robot Framework suites that run the real binaries against a real AWS account, by hand. See [tests/e2e/README.md](tests/e2e/README.md). |
 | `tests/fixtures/` | Synthetic cost export Parquet files and a snapshot, used by the unit tests and the `usage` suite |
-| `.github/workflows/` | `ci.yml` (vet, lint, unit tests, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag), `image.yml` (the web app's image to GHCR on `main` and `v*` tags) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
+| `.github/workflows/` | `ci.yml` (vet, lint, unit tests, a build of every binary for each release platform, the web app's image, chart and stack), `commits.yml` (Conventional Commit subjects and sign-offs in pull requests), `triage.yml` (comments on a pull request's failed checks), `release.yml` (GoReleaser on a `v*` tag), `image.yml` (the web app's image to GHCR on `main` and `v*` tags) and `dependabot-merge.yml` (merges Dependabot patch updates after CI passes) |
 | `.github/scripts/` | `check-commits.sh` (the commit check, also run by hand before a push) and `pr-triage.sh` (the failed-checks comment) |
 | `.github/dependabot.yml` | Security updates only, for Go modules, Actions and the e2e image |
 
@@ -34,7 +34,8 @@ You need Go (the version in `go.mod`) and, for linting, `golangci-lint`.
 | --- | --- |
 | `make` | `generate`, `vet`, `lint`, `test` and `build` |
 | `make generate` | `go generate ./...`: builds the monthly Lambda package that `bedrock-admin` embeds |
-| `make build` | Builds `bin/bedrock-admin` and `bin/bedrock` |
+| `make build` | Builds `bin/bedrock-admin`, `bin/bedrock`, `bin/bedrock-fleet` and `bin/bedrock-fleet-web` |
+| `make image` | Builds the web app's container image `bedrock-fleet-web` (`deploy/docker/Dockerfile`) |
 | `make test` | `go test ./...` |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
@@ -61,8 +62,8 @@ checkout under the old label, so use `PULL=1` for a released image. Staging and 
 - each command is in the command tables of `README.md`, `admin-guide.md`, `user-guide.md` and the
   CLI rows of `design.md`, each `bedrock-fleet` command is in `central-admin-guide.md`, and each
   table row is a real command;
-- every `bedrock`, `bedrock-admin` or `bedrock-fleet` line in a `bash` or `sh` code block, or after a `$ ` prompt in
-  another block, parses: known command and flags, valid arguments, required flags set;
+- every `bedrock`, `bedrock-admin` or `bedrock-fleet` line in a `bash` or `sh` code block, or
+  after a `$ ` prompt in another block, parses: known command and flags, valid arguments, required flags set;
 - commands in inline code have known flags.
 
 A flag a command requires in its `RunE`, not through cobra, goes in `oneRequired` in that test.
@@ -81,7 +82,8 @@ CI (`.github/workflows/ci.yml`) runs `go generate`, `go vet`, `golangci-lint` an
 `go test -race ./...` on pull requests and on `main`. Its `ci` job passes only if every other CI job
 passed; add a new job to its `needs`. It does not run the end-to-end tests. Run
 them by hand with `tests/e2e/run.sh`, as described in [tests/e2e/README.md](tests/e2e/README.md).
-Every suite except `cli` and `web` (the web app in a browser, on a fake S3 and a fake STS) uses a real AWS account.
+Every suite except `cli` and `web` (the web app in a browser, on a fake S3 and a fake STS) uses a
+real AWS account.
 
 Dependabot (`.github/dependabot.yml`) opens PRs only for security updates, not routine version bumps.
 When CI passes on a Dependabot PR's latest commit and every update in it is a patch version,
@@ -116,10 +118,11 @@ check workflow there.
 ## Releasing
 
 To release, push a `v*` tag. `.github/workflows/release.yml` runs GoReleaser
-(`.goreleaser.yaml`), which builds both CLIs and attaches the archives and checksums to the GitHub
-release, and `.github/workflows/image.yml` pushes the web app's image to
-`ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web` with the same tag. GHCR creates the package private: after the first push, a
-maintainer makes it public once (the package's settings, Change visibility). Otherwise ECS and
+(`.goreleaser.yaml`), which builds the three CLIs and the web app and attaches the archives and
+checksums to the GitHub release, and `.github/workflows/image.yml` pushes the web app's image to
+`ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web` with the same tag. GHCR creates the package
+private: after the first push, a maintainer makes it public once (the package's settings, Change
+visibility). Otherwise ECS and
 Kubernetes need registry credentials to pull it (`repositoryCredentials`, an image pull secret),
 which the guide, chart and stack don't set up.
 

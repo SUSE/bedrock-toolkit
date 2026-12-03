@@ -3,7 +3,7 @@
 Build, test and layout: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - Ask the user before any command that creates, changes or deletes AWS resources, including every
-  e2e suite except `cli`. Read-only commands are fine.
+  e2e suite except `cli`, `web` and `web-preview` (no AWS). Read-only commands are fine.
 - Never commit the `bedrock-*.yaml` files at the repository root, or real account IDs, emails or
   bucket names. Use placeholders such as `111122223333` and `achen@example.com`.
 - E2e tests cover only behaviour that needs real AWS, never output layout. Everything else goes in

@@ -17,6 +17,7 @@ team of setups (a group) read [For a group's admin](#for-a-groups-admin).
 - [What a report holds](#what-a-report-holds)
 - [Who can do what](#who-can-do-what)
 - [Add or remove accounts](#add-or-remove-accounts)
+- [Send the bucket's events to the web app](#send-the-buckets-events-to-the-web-app)
 - [Stop collecting](#stop-collecting)
 - [Cheat sheet](#cheat-sheet)
 
@@ -33,11 +34,10 @@ report to it, under its own account ID, with the setup admin's or its Lambda's o
   the end of the month they last reported, then are hidden (a note says how many); `--all` shows
   them. They're never in the totals, and `--by product|day|month` still count their months.
 
-A setup can write only its own account's reports, and can't read the bucket: its admin sees their
-own setup with `bedrock-admin usage`, or you make a group of their account. An admin of a team of setups can read that team's reports, read-only, once you put the
-setups in a [group](#4-let-team-admins-read-their-teams-groups). You read everything. You need no
-access to the teams' accounts. No shared bucket, organization or vendor is built in: the bucket is in your
-account, and you choose who may write to it.
+A setup can write only its own account's reports and can't read the bucket; its admin uses
+`bedrock-admin usage`. A team's admin reads their team's reports once you put its setups in a
+[group](#4-let-team-admins-read-their-teams-groups). You read everything, with no access to the
+teams' accounts. The bucket is in your account, and you choose who may write to it.
 
 ## What you need
 
@@ -45,19 +45,20 @@ account, and you choose who may write to it.
   [README](README.md#install)). It needs no `bedrock.yaml`; if you are also a team admin,
   `-f bedrock.yaml` lends it the file's `profile:`, and its `region:` when the profile has none.
   These commands used to be under `bedrock-admin`, which no longer has them.
-- A profile of the account that should hold the bucket (`--profile`, or `AWS_PROFILE`, or the
-  default profile, as for every `bedrock-admin` command), with rights to create and configure an S3
-  bucket (`s3:CreateBucket`, `s3:PutBucketPolicy`, `s3:PutBucketVersioning`,
-  `s3:PutEncryptionConfiguration`, `s3:PutBucketOwnershipControls`, `s3:PutBucketPublicAccessBlock`,
-  `s3:PutBucketTagging` and the matching reads), to list and read objects, and
-  `s3:ListAllMyBuckets` to find the bucket again without `--bucket`. For groups, also
-  `s3:PutObject` and `s3:DeleteObject` on `_groups/*`, and `s3:CreateAccessPoint`,
-  `s3:GetAccessPoint`, `s3:DeleteAccessPoint`, `s3:ListAccessPoints`, `s3:GetAccessPointPolicy`,
-  `s3:PutAccessPointPolicy` and `s3:DeleteAccessPointPolicy` on the account's access points.
-  For the web app's events (`--events`), also `s3:GetBucketNotification` and
-  `s3:PutBucketNotification` on the bucket, and `sqs:CreateQueue`, `sqs:GetQueueUrl`,
-  `sqs:GetQueueAttributes`, `sqs:SetQueueAttributes`, `sqs:ListQueueTags`, `sqs:TagQueue` and
-  `sqs:DeleteQueue` on `bedrock-events-*`. Without them, a plain `fleet init` skips the queue.
+- A profile of the account that should hold the bucket (`--profile`, `AWS_PROFILE` or the default
+  profile), allowed to:
+  - create and configure the bucket: `s3:CreateBucket`, `s3:PutBucketPolicy`,
+    `s3:PutBucketVersioning`, `s3:PutEncryptionConfiguration`, `s3:PutBucketOwnershipControls`,
+    `s3:PutBucketPublicAccessBlock`, `s3:PutBucketTagging` and the matching reads; list and read
+    objects; `s3:ListAllMyBuckets` to find the bucket without `--bucket`;
+  - for groups and account admins: `s3:PutObject` and `s3:DeleteObject` on `_groups/*` and
+    `_accounts/*`, and
+    `s3:CreateAccessPoint`, `s3:GetAccessPoint`, `s3:DeleteAccessPoint`, `s3:ListAccessPoints`,
+    `s3:GetAccessPointPolicy`, `s3:PutAccessPointPolicy` and `s3:DeleteAccessPointPolicy`;
+  - for the web app's events (`--events`): `s3:GetBucketNotification` and
+    `s3:PutBucketNotification` on the bucket, and `sqs:CreateQueue`, `sqs:GetQueueUrl`,
+    `sqs:GetQueueAttributes`, `sqs:SetQueueAttributes`, `sqs:ListQueueTags`, `sqs:TagQueue` and
+    `sqs:DeleteQueue` on `bedrock-events-*`. Without them, a plain `fleet init` skips the queue.
 - Who may report: your AWS organization (found with `organizations:DescribeOrganization`, or pass
   `--org-id o-...`), or a list of account IDs (`--accounts`).
 
@@ -97,21 +98,18 @@ Admins of the setups add this to their bedrock.yaml, then run bedrock-admin appl
 <details>
 <summary>Details</summary>
 
-- The bucket: public access blocked, objects owned by the bucket owner (ACLs off), versioning on,
-  default encryption SSE-S3, and the tag `bedrock-admin:report-bucket=true` (other tags are kept). Versioning keeps every report; nothing expires. Delete old versions
-  yourself if you want to.
-- The bucket policy allows `s3:PutObject` on `<bucket>/${aws:PrincipalAccount}/*` to principals of
-  the organization (`aws:PrincipalOrgID`) or of the listed accounts, and no reads: a setup's admin
-  uses `bedrock-admin usage` for their own setup, and you can make a group of their account for a
-  fleet view. It delegates `s3:GetObject` and `s3:ListBucket` to your account's access points
-  (`s3:DataAccessPointAccount`), whose policies let each group's readers read only the group's
-  setups, and denies any request without TLS. Nothing else is allowed to other accounts.
+- The bucket: public access blocked, ACLs off, versioning on (nothing expires; delete old versions
+  yourself), SSE-S3, and the tag `bedrock-admin:report-bucket=true` (other tags are kept).
+- The bucket policy lets principals of the organization (`aws:PrincipalOrgID`) or of the listed
+  accounts `s3:PutObject` on `<bucket>/${aws:PrincipalAccount}/*` only, with no reads. Reads go
+  through your account's access points, one per group, each limited to the group's setups. Requests
+  without TLS are denied.
 - With groups, it checks each group's access point and policy against `_groups/<group>.json`, puts
-  back what changed, and deletes `bedrock-*` access points of the bucket that have no group. A
-  group file it can't read is listed as a problem and its access point is left alone.
-- An existing bucket's own region is always used; `--region` matters only when creating one.
-- With an existing bucket, `fleet init` checks it is in your account, and fixes settings, the tag
-  or the policy changed by hand. Run it again any time; with nothing to fix it shows `No changes.`
+  back what changed, and deletes `bedrock-*` access points that have no group. A group file it
+  can't read is listed as a problem and its access point is left alone.
+- An existing bucket keeps its region (`--region` matters only when creating one). `fleet init`
+  checks it is in your account and fixes settings, the tag or the policy changed by hand. Run it
+  again any time; with nothing to fix it shows `No changes.`
 - It refuses a setup's own cost export bucket (tagged `bedrock-admin:id`): keep reports apart.
 - `--org-id` and `--accounts` can't be combined.
 - `--events` is for the [fleet web app](fleet-web-guide.md): see
@@ -132,12 +130,11 @@ report:
 ```
 
 `apply` sends the first report at once and creates the daily schedule. By default each report lists
-the setup's onboarded users: email, kind, product, set up and paused. Those emails leave the team's
-account for your bucket; a team that doesn't want that sets `include_emails: false` and applies, and
-its reports carry counts only. It's the team's choice. A setup that applied with an older
-`bedrock-admin` sends emails once its admin upgrades and runs `apply` (`plan` shows
-`update the central report settings: now with users' emails`), unless its file says
-`include_emails: false`.
+the setup's onboarded users (email, kind, product, set up, paused), so those emails leave the
+team's account. A team that doesn't want that sets `include_emails: false` and applies: its reports
+carry counts only. A setup applied with an older `bedrock-admin` sends emails once its admin
+upgrades and runs `apply` (`plan` shows `update the central report settings: now with users'
+emails`), unless its file says `include_emails: false`.
 
 ## 3. Read the reports
 
@@ -172,56 +169,52 @@ FORECAST: this month's tracked spend at the pace of its complete days, from the 
 VS SEP: tracked spend so far against the same days of September 2026.
 ```
 
-The summary comes first: the month's tracked spend so far (from the setups' daily usage), the
-forecast for the end of the month at the pace of the complete days, and the month before through
-the same day (and in full); the active users against the month before, and the onboarded, near
-their limit and paused users; the installed setups, the accounts, the regions their users called
-from, and the setups that are stale (no report for over a day) or send no daily usage.
+The summary comes first: the month's tracked spend, its forecast at the pace of the complete days,
+and the month before through the same day (and in full); active users against the month before;
+onboarded, near-limit and paused users; installed setups, accounts and the regions called from; and
+setups that are stale or send no daily usage.
 
-Then one line per setup (account and id), its latest report. `FORECAST` is its own end-of-month
-pace and `VS` its change against the month before, through the same day; `--compare YYYY-MM` picks
-another month. A setup without a report for over a day shows `stale` as its `STATUS`. `PRODUCTS` lists the setup's `product:`
-first, then the other products its users have (a user's own `product:` overrides the setup's). The
-`PRODUCT` table and the totals count `active` setups only, and spend only of reports from this
-month. `SPEND` is the tracked spend of the setup's own personal roles, from its daily usage. A
-setup without daily usage of the report's month, or whose daily run last wrote it (`updated_at`)
-more than 2 days before the report, shows its users' budgets' spend instead, and the
-note below the table names it. Budgets filter by the user's email only, so a person in two setups
-of one account (for example while moving to a new id) counts in both. A report from a version before v1.2.0 has no products and shows `-` until the team applies
-with a newer one. `--json` prints the full reports, with emails where sent.
+Then one line per setup (account and id), from its latest report:
 
-Objects that aren't valid reports, or whose content doesn't match their key, are listed as problems.
+- `SPEND` is the tracked spend of the setup's own personal roles, from its daily usage. When the
+  month's daily usage is missing or [stopped](#stale-and-stopped-setups), it's the users' budgets'
+  spend instead, and a note names the setup. Budgets filter by email only, so a person in two
+  setups of one account (for example while moving to a new id) counts in both.
+- `FORECAST` is the setup's end-of-month pace, and `VS` its change against the month before through
+  the same day (`--compare YYYY-MM` for another month).
+- `PRODUCTS` lists the setup's `product:` first, then its users' own products. A report from before
+  v1.2.0 shows `-` until the team applies with a newer version.
+- `STATUS`: see [Stale and stopped setups](#stale-and-stopped-setups).
+
+The `PRODUCT` table and the totals count `active` setups and this month's reports only. `--json`
+prints the full reports, with emails where sent. Objects that aren't valid reports, or whose content
+doesn't match their key, are listed as problems.
 
 When the profile may list the organization's accounts (the management account or a delegated
-administrator), a `NAME` column shows each account's name first, and `--json` adds them as
-`account_names`. Without that permission the column is left out.
+administrator), a `NAME` column shows each account's name, and `--json` adds `account_names`.
 
 A setup whose users have product `bedrock`, the old default of `configure`, is listed below the
 tables (also with `--by`): ask that team to set `product:` to their team or product and apply.
 
-A `REPORTED` older than a day (`stale`) means the setup's Lambda didn't run or couldn't write: ask
-the team to run `bedrock-admin doctor` and `apply`.
+### Stale and stopped setups
 
-`daily run stopped` as the `STATUS` means the setup's daily usage file hasn't been rewritten for
-over 2 days, while its report is newer. A manual `bedrock-admin apply` refreshes the report, not the
-usage, so a setup can look active while its Lambda has stopped. The note below the table says since
-when, and which report came from `apply`. Ask the team to check the errors of the setup's daily-run
-Lambda in that account, in the CloudWatch log group the note names
-(`/aws/lambda/bedrock-monthly-unpause-<id>`): `bedrock-admin doctor` checks the Lambda's resources,
-not its runs, so it can be all green while every run fails. See
-[A daily run that fails](admin-guide.md#a-daily-run-that-fails) for the fix. `export stopped` means the Lambda runs, but the AWS cost export
-it reads hasn't been written for over 2 days (or hasn't been written at all more than 2 days into the month): check the export in that account, also with
-`bedrock-admin doctor`. Either way the setup's spend after that date is missing, and `--json` lists
-it under `stopped`. A setup with little use isn't flagged: its last charge (`as_of`) can be weeks
-old while its daily run still rewrites the file each day.
+| `STATUS` | Means | What to do |
+| --- | --- | --- |
+| `stale` | No report for over a day: the setup's Lambda didn't run or couldn't write | Ask the team to run `bedrock-admin doctor` and `apply` |
+| `daily run stopped` | The daily usage file hasn't been rewritten for over 2 days, while the report is newer. A manual `apply` refreshes the report, not the usage, so the setup looks active | Ask the team to check the errors of the daily-run Lambda in the log group the note names (`/aws/lambda/bedrock-monthly-unpause-<id>`). `bedrock-admin doctor` checks the Lambda's resources, not its runs. See [A daily run that fails](admin-guide.md#a-daily-run-that-fails) |
+| `export stopped` | The Lambda runs, but the AWS cost export it reads hasn't been written for over 2 days, or not at all more than 2 days into the month | Check the export in that account, also with `bedrock-admin doctor` |
+
+For both stopped states the note says since when (and which report came from `apply`), the spend
+after that date is missing, and `--json` lists them under `stopped`. The web app shows the same
+statuses. A setup with little use isn't flagged: its last charge (`as_of`) can be weeks old while
+its daily run still rewrites the file each day.
 
 ### One setup
 
-`fleet show <account>/<id>` prints one setup in full: the configuration it reported (region,
-version, products, models, web search, the default limit), the month's tracked spend with its
-forecast and the month before through the same day, the spend per day with the running total beside
-the month before's, per product, per region called from and per model, then its users with the
-regions they called from, their budget's spend and limit, and their forecast:
+`fleet show <account>/<id>` prints one setup in full: its reported configuration (region, version,
+products, models, web search, default limit); the month's tracked spend, forecast and the month
+before through the same day; spend per day (with running totals), product, region called from and
+model; then its users with their regions, budget spend, limit and forecast:
 
 ```console
 $ bedrock-fleet show 111111111111/bedrock
@@ -233,10 +226,9 @@ report's. It reads what `fleet report` reads, so a group admin can show their gr
 
 ### Each account's users
 
-The fleet view shows counts only, so it stays short however many users there are. `--by user` lists
-the users of one account's `active` setups (repeat `--account` for more), one line per user, by
-account, id and email; `--account` is required, so the whole fleet's emails never scroll past at
-once. `--id` and `--product` narrow it further:
+The fleet view shows counts only. `--by user` lists the users of one account's `active` setups, one
+line per user; `--account` is required (repeat it for more), so the whole fleet's emails never
+scroll past at once. `--id` and `--product` narrow it further:
 
 ```text
 $ bedrock-fleet report --by user --account 111111111111
@@ -251,18 +243,14 @@ CALLED FROM: the regions the user called models from this month, as billed (the 
 SPEND is the user's budget's this month; FORECAST the end of the month at the pace so far.
 ```
 
-`CALLED FROM` comes from the setup's cost export, so only the daily report has it (a report sent by
-`apply` shows `-` until the next daily run). It is where the models were called, as billed: with
-cross-region inference that is the region the user called, not where the model ran.
+`CALLED FROM` comes from the cost export, so a report sent by `apply` shows `-` until the next daily
+run. With cross-region inference it is the region the user called, not where the model ran.
 
-Setups that send counts only are listed after the table, grouped by why, with what to do: a setup
-on `bedrock-admin` 1.6.0 or earlier lists users only with `include_emails: true`, so its admin
-upgrades `bedrock-admin` and runs `bedrock-admin apply` (later releases list users by default); a
-setup whose `bedrock.yaml` sets `include_emails: false` opted out, and only its admin can change
-that. The web app shows one notice
-per reason, with the setups behind a disclosure. `--json` prints the same as `users` (and
-`not_listed`); `--json` without `--by` has every report's `people`, for scripts. `--by user` can't
-be used with `--format`: csv and `markdown` never list users or emails, as they are for sharing.
+Setups that send counts only are listed after the table, grouped by why: a setup on
+`bedrock-admin` 1.6.0 or earlier lists users only with `include_emails: true`, so its admin upgrades
+and runs `apply`; a setup with `include_emails: false` opted out, and only its admin can change
+that. `--json` prints `users` and `not_listed`; `--json` without `--by` has every report's
+`people`. `--by user` can't be used with `--format`: csv and markdown never list emails.
 
 ### Each team's active usage
 
@@ -310,11 +298,9 @@ SPEND is tracked spend of personal roles. Setups send daily usage from v1.2.0 on
 * this month, still being billed.
 ```
 
-Months before a setup ran v1.2.0 have no daily usage, so they show `-`.
-
-The numbers come from the setups' daily usage, like `SPEND` in the setup table. Setups that send no daily usage (before v1.2.0, or not applied since)
-are listed below the table; uninstalled setups count for the months they sent. `--json` prints the
-same.
+The numbers come from the setups' daily usage, like `SPEND` in the setup table, so months before a
+setup ran v1.2.0 show `-`. Setups that send no daily usage are listed below the table; uninstalled
+setups count for the months they sent. `--json` prints the same.
 
 ### Regions and models
 
@@ -348,14 +334,12 @@ $ bedrock-fleet report --by day --month 2026-09 --compare 2026-08
 ### Some setups
 
 `--account` and `--id` keep only the setups in that account or with that id, in every view (repeat
-them for more; with both, a setup must match both). Both `--id` (and `--from` on `fleet` commands)
-and report output accept a setup's id with or without `-`/`_` separators (see
-[Choosing an id](admin-guide.md#choosing-an-id)): reports show the setup's `display_id` when
-present and fall back to its canonical id, and `fleet report` warns if two report files share the
-same canonical id. The text tables of setups and users leave out
-a column the filter fixes to one value: `ACCOUNT` and `NAME` with one `--account`, `ID` with one
-`--id`, and `PRODUCT` with `--by user --product`; csv and `markdown` keep every column, as they are
-read without the command. An account or id no setup has is an error that lists the known ones:
+them for more; with both, a setup must match both). An account or id no setup has is an error that
+lists the known ones. `--id` accepts a setup's id with or without `-`/`_` separators (see
+[Choosing an id](admin-guide.md#choosing-an-id)); output shows the id as the setup spells it, and
+`fleet report` warns if two report files share the same id without separators. Text tables leave
+out a column the filter fixes to one value (`ACCOUNT` and `NAME` with one `--account`, `ID` with
+one `--id`, `PRODUCT` with `--by user --product`); csv and markdown keep every column:
 
 ```console
 $ bedrock-fleet report --id mlm1 --id mlm2 --by day
@@ -423,14 +407,11 @@ and see the group with bedrock-fleet report.
 ```
 
 Send that to the readers. `fleet group add` on an existing group adds to it; `fleet group remove`
-takes members or readers away, or deletes the group (its access point and file) when
-given none of them. Both show the plan and ask first (`--yes`, `--dry-run`). A member account
-covers every setup of the account, also later ones; `account/id` covers one, and `--member
-account/id` accepts the setup id with or without `-`/`_` separators (stored in canonical form; see
-[Choosing an id](admin-guide.md#choosing-an-id)). The readers are also
-the group's admins in the [fleet web app](fleet-web-guide.md): they sign in there with
-`bedrock-fleet web login <url>` as that role. A change to the readers applies to people signed in to
-the app at its next sync.
+takes members or readers away, or, given none, deletes the group (its access point and file). Both
+show the plan and ask first (`--yes`, `--dry-run`). A member account covers every setup of the
+account, also later ones; `account/id` covers one (the id with or without `-`/`_` separators). The
+readers are also the group's admins in the [fleet web app](fleet-web-guide.md), where they sign in
+with `bedrock-fleet web login <url>`; a change to the readers applies there at the app's next sync.
 
 ```console
 $ bedrock-fleet group add team-a --reader arn:aws:iam::444455556666:role/team-a-lead
@@ -449,23 +430,19 @@ $ bedrock-fleet report --group team-a --by product
 ```
 
 `--by group` shows one line per group: members, installed setups, onboarded and active users, and
-this month's spend, tracked as in the setup table (a setup in two groups counts in both). `--group` shows any view as the group's
-readers see it. Shell completion offers the groups for `--group`.
+this month's tracked spend (a setup in two groups counts in both). `--group` shows any view as the
+group's readers see it; shell completion offers the groups.
 
 <details>
 <summary>Details</summary>
 
 - The group file `_groups/<group>.json` is the source of truth: name, members, readers and the
   access point ARN. Setups can't write under `_groups/`; `fleet report` skips it.
-- The access point `bedrock-<group>` is in the bucket's account and region, with public access
-  blocked. Its policy allows the readers `s3:GetObject` on the members' reports and daily usage
-  (`<account>/*`, or `<account>/<id>.json` and `<account>/<id>/usage/*`) and on the group's own
-  file, and `s3:ListBucket` of those prefixes only. It denies every other read and list through
-  the access point, to anyone: a role of the bucket's own account, whose IAM policy alone would
-  otherwise do, can't read past the group either. A group without readers keeps only the denials.
-- Readers are checked: an IAM role or user ARN with a 12-digit account, no wildcards.
-- Readers see the reports as sent, so the users' emails of setups that send them
-  (`include_emails`). Tell the teams before you add readers.
+- The access point `bedrock-<group>` (bucket's account and region, public access blocked) lets the
+  readers read and list only the members' reports and daily usage and the group's own file. It
+  denies every other read through it to anyone, also to roles of the bucket's own account.
+- Readers must be IAM role or user ARNs with a 12-digit account, no wildcards. They see the
+  reports as sent, with the users' emails of setups that send them: tell the teams first.
 - A group name is 1 to 40 lowercase letters, digits and single dashes, starting and ending with a
   letter or digit (the access point is `bedrock-<group>`).
 - `fleet group add` needs a bucket whose policy delegates to access points: run `fleet init` once
@@ -484,13 +461,12 @@ bedrock-fleet account set 111122223333 --role 'arn:aws:iam::111122223333:role/AW
 bedrock-fleet account set 111122223333/dev --role arn:aws:iam::111122223333:role/dev-team
 ```
 
-People using the account's `AWSReservedSSO_AdministratorAccess_…` role (its IAM Identity Center
-permission set) then sign in to the [web app](fleet-web-guide.md) with
-`bedrock-fleet web login <url>` as account admins of `111122223333`, and see nothing else; those
-using `dev-team` see the setup `dev` and its users, and not the account's other setups. `--role` is
-a role ARN of that account, whose name may hold `*`, or an IAM user ARN; repeat it for more.
-`--remove-role` takes one away, and `--name` sets the name shown next to the account ID (the web
-app's `account_names` setting wins over it).
+People using the account's `AWSReservedSSO_AdministratorAccess_…` role then sign in to the
+[web app](fleet-web-guide.md) with `bedrock-fleet web login <url>` as account admins of
+`111122223333`, and see nothing else; those using `dev-team` see only the setup `dev` and its
+users. `--role` is a role ARN of that account (`*` allowed in the name) or an IAM user ARN; repeat
+it for more. `--remove-role` takes one away, and `--name` sets the name shown next to the account
+ID (the web app's `account_names` setting wins).
 
 ```text
 $ bedrock-fleet account list
@@ -501,13 +477,11 @@ $ bedrock-fleet account remove 111122223333
 ```
 
 Removing a setup keeps the account's other admins; removing the account removes them all. The
-mapping is the file `_accounts/<account-id>.json` in the bucket, with the account's roles and a
-`setups` map of each setup's, written by you only, like `_groups/`. Like a group's readers,
-account admins see the users' emails of setups that send them (`include_emails`).
+mapping is stored in the bucket as `_accounts/<account-id>.json`, written by you only. Like a
+group's readers, account admins see the users' emails of setups that send them.
 
-An account mapping grants access to the web app only, not to the CLI or to S3: it has no access
-point and no readers. A setup's admin keeps using `bedrock-admin usage` in their own account, and
-`bedrock-fleet report` stays for you and the readers of a group.
+An account mapping grants access to the web app only, not to the CLI or to S3. A setup's admin
+keeps using `bedrock-admin usage`, and `bedrock-fleet report` stays for you and group readers.
 
 ## For a group's admin
 
@@ -550,7 +524,7 @@ changes the default. You can't change a group: ask the central admin.
 | `defaults` | Default `limit_usd`, `pause_at_percent`, `alert_at_percent` |
 | `models`, `web_search` | The setup's `models:` (empty: any Claude model) and whether web search is on |
 | `users` | Counts: `onboarded`, `set_up`, `paused`, `iam_users` |
-| `month`, `spend_usd` | This month's actual spend, summed over the users' budgets (lags up to a day). `fleet report --json` replaces it, and each product's, with the daily usage's tracked spend when the setup sent usage that month with a cost export at most 2 days older than the report, and adds `spend_from: usage` |
+| `month`, `spend_usd` | This month's spend, summed over the users' budgets (lags up to a day). `fleet report --json` replaces it, and each product's, with the daily usage's tracked spend when that is neither missing nor [stopped](#stale-and-stopped-setups), and adds `spend_from: usage` |
 | `products` | Per product (each user's, else the setup's): `product`, `users` counts, `spend_usd` |
 | `include_emails` | The setup's `include_emails` (missing from older versions' reports) |
 | `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
@@ -599,36 +573,31 @@ bedrock-fleet init --events
 
 It adds, in the bucket's region:
 
-- an SQS queue `bedrock-events-<bucket>` (SSE, 20 s long polling, tagged
-  `bedrock-admin:report-events=<bucket>` so the app finds it), whose policy lets only your bucket
-  in your account send to it (`aws:SourceArn`, `aws:SourceAccount`) and denies requests without TLS;
+- an SQS queue `bedrock-events-<bucket>`, tagged `bedrock-admin:report-events=<bucket>` so the app
+  finds it, that only your bucket may send to;
 - a dead-letter queue `bedrock-events-<bucket>-dlq`, which keeps for 14 days an event the app
   failed on 5 times;
-- a bucket notification `bedrock-admin-report-events` for every `.json` object created or deleted.
-  Other notifications of the bucket are kept.
+- a bucket notification `bedrock-admin-report-events` for every `.json` object created or deleted
+  (other notifications are kept).
 
-Later `fleet init` runs check the queue's settings, policy and tag and put back what changed.
-`fleet init --events=false` removes the notification and both queues; running web apps fall back
-to pulling. An event only tells the app which object changed: it re-reads that object, and still
-re-reads the whole bucket every hour in case an event was lost.
+Later `fleet init` runs put back what changed. `fleet init --events=false` removes the notification
+and both queues, and running web apps fall back to pulling. The app still re-reads the whole bucket
+every hour in case an event was lost.
 
-S3 starts sending to a new queue only a few minutes after `fleet init --events` (about 3 to 5 in
-our tests) and drops the events before that. A web app started in that window reads the
-bucket when it starts and picks up the rest at its hourly re-read; restart it to have them sooner.
-After `--events=false`, SQS needs 60 seconds before `--events` can make a queue of the same name
-again.
+S3 starts sending to a new queue a few minutes after `fleet init --events` (3 to 5 in our tests)
+and drops the events before that; the app's hourly re-read picks them up, or restart it. After
+`--events=false`, wait 60 seconds before `--events` can recreate the queue.
 
 ## Stop collecting
 
-Ask the teams to remove `report:` and run `apply` (it removes the daily schedule). Then empty and delete the bucket in the S3 console or with the AWS CLI;
-`fleet` doesn't delete it.
+Ask the teams to remove `report:` and run `apply` (it removes the daily schedule). Then empty and
+delete the bucket in the S3 console or with the AWS CLI; `fleet` doesn't delete it.
 
 ## Cheat sheet
 
 | Task | Command |
 | --- | --- |
-| Create the bucket | `bedrock-fleet init` (`--bucket NAME`, `--region REGION` to choose) |
-| Check or fix it | `bedrock-fleet init` |
+| Create, check or fix the bucket | `bedrock-fleet init` (`--bucket NAME`, `--region REGION` to choose) |
 | Only some accounts may report | `bedrock-fleet init --accounts 111111111111,222222222222` |
 | See what `fleet init` would change | `bedrock-fleet init --dry-run` |
 | Let the web app update within seconds | `bedrock-fleet init --events` (`--events=false` removes it) |
@@ -646,7 +615,7 @@ Ask the teams to remove `report:` and run `apply` (it removes the daily schedule
 | Also removed setups from earlier months | `bedrock-fleet report --all` |
 | Setups with the most users first | `bedrock-fleet report --sort onboarded` (or `set-up`, `forecast`; `spend` is the default) |
 | A view to share, as CSV or Markdown | `bedrock-fleet report ... --format csv` (or `markdown`) |
-| An earlier month | add `--month YYYY-MM` to `--by product` or `--by day` |
+| An earlier month | add `--month YYYY-MM` to `--by product`, `day`, `month`, `region` or `model` |
 | Give a team admin their team's reports | `bedrock-fleet group add GROUP --member ACCOUNT[/ID] --reader ROLE_ARN` |
 | Take a member or reader away | `bedrock-fleet group remove GROUP --member ...` (`--reader`) |
 | Delete a group | `bedrock-fleet group remove GROUP` |

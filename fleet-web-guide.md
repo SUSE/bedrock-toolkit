@@ -5,39 +5,20 @@ the web. People sign in with the AWS identity they already have (an IAM Identity
 permission set, a role or an IAM user): `bedrock-fleet web login <url>` for admins, `bedrock web
 login <url>` for Bedrock users. Each sees what the CLI would show them:
 
-- **Global admins**, whose IAM role matches `BEDROCK_FLEET_GLOBAL_ROLES`, see the whole fleet.
-- **Group admins** are the IAM readers of a [fleet group](central-admin-guide.md#fleet-groups)
-  (`bedrock-fleet group add --reader`), and see its setups and nothing else. Someone who reads
-  several groups sees all of them.
-- **Account admins** see the setups of one AWS account, or just one setup of it, and those
-  setups' users, where the [mapping](central-admin-guide.md#account-admins)
-  (`bedrock-fleet account set --role`) lists their role. An admin of one setup never sees the
-  account's other setups. They don't see the groups page. Someone who is both a group admin and
-  an account admin sees the union of both scopes.
-- **Bedrock users**, signed in with their personal `bedrock-user-<id>-<name>` role (what
-  `bedrock setup` gave them), see [My usage](#my-usage): their own spend, limit, forecast, status
-  and models, and nobody else's.
+| Role | Who | Sees |
+| --- | --- | --- |
+| **Global admin** | An IAM role in `BEDROCK_FLEET_GLOBAL_ROLES` | The whole fleet |
+| **Group admin** | A reader of a [fleet group](central-admin-guide.md#4-let-team-admins-read-their-teams-groups) (`bedrock-fleet group add --reader`) | Their groups' setups |
+| **Account admin** | A role in an [account mapping](central-admin-guide.md#account-admins) (`bedrock-fleet account set --role`) | One account's setups, or one setup, and their users; not the Groups page |
+| **Bedrock user** | Their personal `bedrock-user-<id>-<name>` role, from `bedrock setup` | [My usage](#my-usage) only |
 
-Anyone else gets a "No access" page that shows the role they signed in as and how to get access.
-Everyone signed in, with or without access, can open [Your profile](#your-profile) to see why.
-Access is worked out again on every request from the current settings and mappings, so a change
-applies without signing in again.
+Someone with several grants sees all of them. Anyone else gets a "No access" page with the role
+they signed in as; [Your profile](#your-profile) shows why. A change to a group's readers or an
+account mapping applies at the app's next sync, without signing in again.
 
-A setup's own admin can still use `bedrock-admin usage`; for a web view of their account, or of
-one setup in it (an account can host several), map their role to it:
-
-```bash
-bedrock-fleet account set 111122223333 --role 'arn:aws:iam::111122223333:role/AWSReservedSSO_AdministratorAccess_*' --name platform
-bedrock-fleet account set 111122223333/dev --role arn:aws:iam::111122223333:role/dev-team
-```
-
-An account mapping grants access to this web app only, not to the CLI or to S3: setup admins keep
-using `bedrock-admin usage` in their account, and `bedrock-fleet report` stays for the
-central admins and the readers of a group.
-
-The app reads the report bucket into a database and serves pages from there, so a slow or
-unreachable bucket never slows a page down. It's read-only: it never writes to the bucket, and
-groups and account admins are still managed with `bedrock-fleet group` and `bedrock-fleet account`.
+The app is read-only: it never writes to the bucket. Groups and account admins are still managed
+with `bedrock-fleet group` and `bedrock-fleet account`. How it works inside:
+[design.md](design.md#fleet-web-app).
 
 ## What you need
 
@@ -70,34 +51,28 @@ groups and account admins are still managed with `bedrock-fleet group` and `bedr
 
 ## Fresh within seconds, or within minutes
 
-The app picks how it keeps up with the bucket when it starts, and shows it at `/healthz`
-(`ingest.mode`) and in its logs:
+The app shows its mode at `/healthz` (`ingest.mode`) and in its logs:
 
-- **Event mode**, when the bucket sends its events to an SQS queue
-  (`bedrock-fleet init --events`, see the
-  [central admin guide](central-admin-guide.md#send-the-buckets-events-to-the-web-app)) and the
-  app can read it. The app finds the queue by its name and its tag `bedrock-admin:report-events`, or you set
-  `BEDROCK_FLEET_QUEUE_URL`. A new report shows within seconds. It still re-reads the whole bucket
-  every hour (`BEDROCK_FLEET_RESYNC_INTERVAL`) in case an event was lost.
-- **Pull mode** otherwise: it re-reads the bucket every 5 minutes (`BEDROCK_FLEET_PULL_INTERVAL`),
-  fetching only the objects whose ETag changed.
+- **Event mode**: after `bedrock-fleet init --events`
+  ([central admin guide](central-admin-guide.md#send-the-buckets-events-to-the-web-app)), the app
+  finds the tagged queue (or set `BEDROCK_FLEET_QUEUE_URL`) and shows a new report within seconds.
+  It still re-reads the bucket every hour (`BEDROCK_FLEET_RESYNC_INTERVAL`).
+- **Pull mode** otherwise: it re-reads the bucket every 5 minutes (`BEDROCK_FLEET_PULL_INTERVAL`).
 
-If the queue stops working, the app pulls instead (`ingest.fallback: true`) and tries the queue
-again with a growing delay, from 30 seconds up to 15 minutes. Nothing to do on your side.
+If the queue stops working, the app pulls (`ingest.fallback: true`) and retries the queue by
+itself.
 
 ## Run it
 
-It's one container image, for `linux/amd64` and `linux/arm64`, that runs wherever containers run:
-on AWS, on any Kubernetes, or on a Docker host. Besides AWS (to read the bucket and its queue, to
-check sign-ins with STS, and optionally to sign in to RDS), it needs only the database.
+One container image, for `linux/amd64` and `linux/arm64`, that runs on AWS, any Kubernetes or a
+Docker host. Besides AWS, it needs only the database.
 
 ### The image
 
-Each release is published on GitHub's registry as
-`ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3` (also `:v1.2` and `:latest`), and every commit
-to `main` as `:main` and `:sha-<commit>`. It is public, so ECS and Kubernetes pull it without
-registry credentials. The image is distroless, without a shell, and runs as uid 65532. It carries
-build provenance and an SBOM.
+Releases are public on `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3` (also `:v1.2` and
+`:latest`); every commit to `main` is `:main` and `:sha-<commit>`. No registry credentials are
+needed. The image is distroless (no shell), runs as uid 65532, and carries build provenance and an
+SBOM.
 
 Pin it by digest, so a moved tag never changes what runs. The digest is on the release's package
 page, or:
@@ -107,15 +82,13 @@ $ docker buildx imagetools inspect ghcr.io/suse/bedrock-toolkit/bedrock-fleet-we
 sha256:<digest>
 ```
 
-Then use `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest>`. Where the app runs
-needs egress to `ghcr.io`; on AWS, see [ECS with fixed IPs](#on-aws-ecs-with-fixed-ips). Any registry
-the platform can pull from works too, if you copy the image there. To build it yourself:
-`make image` (the tag `bedrock-fleet-web`).
+Then use `ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web:v1.2.3@sha256:<digest>`. The host needs
+egress to `ghcr.io`, or copy the image to your own registry. To build it: `make image` (tag
+`bedrock-fleet-web`).
 
 ### On your machine, to try it
 
-With SQLite and the local sign-in, which signs everyone in as one role without AWS sign-in. It
-works only on a loopback address:
+With SQLite and the local sign-in, which signs everyone in as one role (loopback only):
 
 ```bash
 export AWS_PROFILE=central-admin
@@ -130,31 +103,30 @@ BEDROCK_FLEET_DEV_ROLE=arn:aws:iam::111122223333:role/AWSReservedSSO_FleetAdmin_
 go run ./cmd/bedrock-fleet-web
 ```
 
-Open <http://localhost:8080>. With `BEDROCK_FLEET_DEV_ROLE` set to one of `team-a`'s readers instead
-you see what `team-a`'s admins see, and with a `bedrock-user-<id>-<name>` role, a user's My usage.
+Open <http://localhost:8080>. Set `BEDROCK_FLEET_DEV_ROLE` to a group's reader to see what its
+admins see, or to a `bedrock-user-<id>-<name>` role for My usage.
 
 ### On your machine, against a real bucket
 
-To check the app against a real fleet without deploying it, sign in to the central account and run:
+Signed in to the central account:
 
 ```bash
 make web-local PROFILE=central-admin
 ```
 
-It builds the binaries and serves <http://localhost:8080> in pull mode, read-only: it lists and
-reads the report bucket (`bedrock-reports-<account>`, or `BUCKET=`) and never writes to it. The
-copy lives in SQLite under `~/.cache/bedrock-fleet-web/`, and the role you're signed in as is the
-global admin (`GLOBAL_ROLES=` to change it). Sign in with real AWS sign-in:
+It serves <http://localhost:8080> in pull mode, reading (never writing) `bedrock-reports-<account>`
+(or `BUCKET=`) into SQLite under `~/.cache/bedrock-fleet-web/`. Your current role is the global
+admin (`GLOBAL_ROLES=` to change it). Sign in with real AWS sign-in:
 
 ```bash
 bedrock-fleet web login http://localhost:8080 --profile central-admin
 ```
 
-`PORT=` picks another port. `NOW=2026-12-01T09:00:00Z` sets the app's clock, to see a date such as
-the first of a month; see [`BEDROCK_FLEET_NOW`](#settings).
+`PORT=` picks another port; `NOW=2026-12-01T09:00:00Z` sets the app's clock
+([`BEDROCK_FLEET_NOW`](#settings)).
 
-To look around without AWS, `tests/e2e/run.sh web-preview` serves a year of sample data from a fake
-bucket: a global admin on <http://127.0.0.1:8088> and a group admin on <http://localhost:8089>.
+Without AWS, `tests/e2e/run.sh web-preview` serves a year of sample data: a global admin on
+<http://127.0.0.1:8088> and a group admin on <http://localhost:8089>.
 
 ### With Docker
 
@@ -175,14 +147,12 @@ credentials, see [AWS credentials, wherever it runs](#aws-credentials-wherever-i
 
 ### On AWS: ECS with fixed IPs
 
-[`deploy/aws/bedrock-fleet-web-ecs.yaml`](deploy/aws/bedrock-fleet-web-ecs.yaml) runs the app on Fargate
-behind a network load balancer with a fixed public IP (an Elastic IP), with RDS PostgreSQL in
-private subnets. The load balancer terminates TLS with your ACM certificate. The
-database password and the session key are generated into Secrets Manager. The task role may only
-read the bucket and receive its events. The tasks run in the public subnets with a public IP, to
-pull the image from `ghcr.io` and reach S3 and STS without a NAT gateway; only the load balancer may
-connect to them. Add `StsVpcEndpoint=true` for an STS interface endpoint in the VPC (this region's
-STS). In the bucket's account and region:
+[`deploy/aws/bedrock-fleet-web-ecs.yaml`](deploy/aws/bedrock-fleet-web-ecs.yaml) runs the app on
+Fargate behind a network load balancer with a fixed public IP (an Elastic IP) and your ACM
+certificate, with RDS PostgreSQL in private subnets. It generates the database password and session
+key into Secrets Manager, and its task role may only read the bucket and its events. Tasks run in
+the public subnets (no NAT gateway needed) and accept connections only from the load balancer.
+`StsVpcEndpoint=true` adds an STS interface endpoint. In the bucket's account and region:
 
 ```text
 $ aws cloudformation deploy --stack-name bedrock-fleet-web --template-file deploy/aws/bedrock-fleet-web-ecs.yaml \
@@ -195,8 +165,8 @@ $ aws cloudformation deploy --stack-name bedrock-fleet-web --template-file deplo
 $ aws cloudformation describe-stacks --stack-name bedrock-fleet-web --query 'Stacks[0].Outputs'
 ```
 
-The template uses the `AWS::LanguageExtensions` transform for its deletion policies, so every
-create and update needs `CAPABILITY_AUTO_EXPAND`; without it CloudFormation refuses the change.
+Every create and update needs `CAPABILITY_AUTO_EXPAND` (the template uses the
+`AWS::LanguageExtensions` transform).
 
 | Parameter | Default | |
 | --- | --- | --- |
@@ -207,23 +177,27 @@ create and update needs `CAPABILITY_AUTO_EXPAND`; without it CloudFormation refu
 | `SecondIp` | `false` | `true` adds the second subnet's zone with a second IP, so a zone failure doesn't take the app down. Turning it on or off keeps the first IP |
 | `IpAllocationId`, `SecondIpAllocationId` | | Existing Elastic IPs to use instead of new ones, for example ones IT already allow-listed |
 | `AllowedCidr` | `0.0.0.0/0` | Who may connect, for example your VPN's range |
-| `TaskCount` | `1` | Tasks to run. Deploys start the new task before stopping the old one, so one task has no downtime on deploys |
+| `TaskCount` | `1` | Tasks to run. A deploy starts the new task before stopping the old one, so one task has no downtime |
+| `SessionTTL` | `8h` | How long a sign-in lasts |
+| `AccountNames` | | Names shown next to account IDs, as `111122223333=Production,444455556666=Dev` |
 | `AuditRetention` | `365d` | How long sign-ins are kept; `0` keeps them forever |
-| `RetainOnDelete` | `true` | `true`: the database has deletion protection and is snapshotted when the stack deletes or replaces it, and the Elastic IPs and the app's log group are kept. `false`: deleting the stack deletes them all, for environments you tear down and set up again |
-| `DatabaseSnapshot` | | Create the database from this RDS snapshot, for example the final one a deleted stack left. Keep the same value on every update: changing or clearing it replaces the database |
+| `StsVpcEndpoint` | `false` | `true` adds an STS interface endpoint in the VPC |
+| `DatabaseAuth` | `password` | `iam` signs in to the database with [IAM tokens](#iam-database-authentication): the stack turns on IAM authentication, runs `bedrock-fleet-web db setup-iam` once, and gives the task role `rds-db:connect` on `fleet_app` only |
+| `RetainOnDelete` | `true` | `true`: the database has deletion protection and is snapshotted when the stack deletes or replaces it; the Elastic IPs and the log group are kept. `false`: deleting the stack deletes them all |
+| `DatabaseSnapshot` | | Create the database from this RDS snapshot, for example a deleted stack's final one. Keep the same value on every update: changing or clearing it replaces the database |
 
-With `RetainOnDelete=true`, the Elastic IPs are kept when the stack is updated or deleted, so an
-allow-list or DNS record that uses them stays right; release one with `aws ec2 release-address`
-once it's no longer needed. Before handing an Elastic IP to DNS, pin its allocation ID (`eipalloc-...`,
-from `aws ec2 describe-addresses --public-ips <ip>`) in `IP_ALLOCATION_ID` (and `SECOND_IP_ALLOCATION_ID`
-with `SecondIp=true`) in your `ENV_FILE`: upgrades on an existing stack keep the stack's own `Ip`
-resource safely, and any future teardown + reinstall reattaches the exact same IP. After `SecondIp=true`,
-the second IP serves within a few minutes; wait for it before turning it off again, or the update fails
-and rolls back.
+A database restored from a snapshot gets the stack's password, and its schema upgrades on start;
+the snapshot's KMS key must still exist.
 
-The load balancer keeps each client's IP (client IP preservation), so the Sign-ins page shows it
-without trusting any `X-Forwarded-For`. A deploy takes about two minutes (rolling, with a circuit
-breaker that rolls back a task that never becomes ready).
+Kept Elastic IPs stay right for allow-lists and DNS; release one with `aws ec2 release-address`
+when it's no longer needed. Before giving an IP to DNS, pin its allocation ID (`eipalloc-...`, from
+`aws ec2 describe-addresses --public-ips <ip>`) as `IP_ALLOCATION_ID` (and `SECOND_IP_ALLOCATION_ID`
+with `SecondIp=true`) in your `ENV_FILE`, so a teardown and reinstall reattach the same IP. After
+turning on `SecondIp`, wait a few minutes for the second IP before turning it off again, or the
+update fails.
+
+The load balancer keeps each client's IP, so the Sign-ins page shows it without
+`X-Forwarded-For`. A deploy takes about two minutes and rolls back a task that never becomes ready.
 
 #### What to ask IT
 
@@ -268,17 +242,6 @@ the database and its data, adds the load balancer, and deletes the Express Mode 
 `*.ecs.<region>.on.aws` URL stops working: set up the domain first and tell people the new URL for
 `web login`.
 
-`SessionTTL` (default `8h`) is how long a sign-in lasts. `AccountNames` sets the account names. `DatabaseAuth=iam` signs the app in to the database with
-IAM tokens instead of a password: the stack turns on IAM authentication, runs `bedrock-fleet-web db
-setup-iam` once in a task (its log group is in the stack), and gives the task role
-`rds-db:connect` on the `fleet_app` user only. With `RetainOnDelete=true` (the default), the
-database has deletion protection and is snapshotted when the stack deletes it.
-
-A database restored with `DatabaseSnapshot` keeps the master user and password it had. The stack
-sets the password to its own secret (a small Lambda function, before the service starts), and
-`db setup-iam` runs again, which is safe. The app's schema migrations only add tables and
-columns, so an older snapshot upgrades on start. The snapshot's KMS key must still exist.
-
 ### On Kubernetes: Helm
 
 Create a Secret with `database-url` and `session-secret`, then:
@@ -292,15 +255,17 @@ $ helm install fleet deploy/helm/bedrock-fleet-web \
     --set ingress.enabled=true,ingress.host=fleet.example.com
 ```
 
-The chart uses the [published image](#the-image). For the AWS credentials on EKS and on other clusters, see
-[AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs). Account names go in `config.accountNames` (quote the IDs in a values file). For
-[IAM database authentication](#iam-database-authentication), set `config.databaseIAMAuth=true` and
-a `database-url` without a password.
-`networkPolicy.enabled=true` adds a NetworkPolicy that lets the pods out only to DNS, https (STS, S3
-and SQS; `networkPolicy.httpsCIDRs` narrows it, for example to VPC endpoints) and the database
-(`networkPolicy.databaseCIDRs`). `devPostgres.enabled=true` adds a throwaway PostgreSQL, for trying
-the chart only. See
-[`values.yaml`](deploy/helm/bedrock-fleet-web/values.yaml) for the rest.
+The chart uses the [published image](#the-image). Other settings:
+
+- AWS credentials on EKS and other clusters: [AWS credentials, wherever it runs](#aws-credentials-wherever-it-runs).
+- `config.accountNames`: account names (quote the IDs in a values file).
+- `config.databaseIAMAuth=true` with a `database-url` without a password:
+  [IAM database authentication](#iam-database-authentication).
+- `networkPolicy.enabled=true`: egress only to DNS, https (STS, S3, SQS; narrow with
+  `networkPolicy.httpsCIDRs`) and the database (`networkPolicy.databaseCIDRs`).
+- `devPostgres.enabled=true`: a throwaway PostgreSQL, for trying the chart only.
+
+See [`values.yaml`](deploy/helm/bedrock-fleet-web/values.yaml) for the rest.
 
 ### Environments and life cycle
 
@@ -328,48 +293,32 @@ $ make env-teardown ENV=prod ENV_FILE=~/fleet/prod.env CONFIRM=bedrock-fleet-web
 | `env-teardown` (`env-down`) | Deletes the cluster and the local images | Deletes the stack and what it leaves behind. prod keeps a final snapshot |
 | `env-up` | `env-setup`, then install or upgrade; safe to run again | The same |
 
-**Versions.** dev builds `VERSION` (default `dev`) from the checkout; `PULL=1` pulls the release
-instead. staging and prod need `VERSION` (default: the pin in the settings file, never `latest`).
-The tag is resolved to its digest and deployed as `<repo>:<tag>@sha256:…`, so a moved tag can't
-change what runs. Each deploy prints `old -> new`, tags the stack with the version and the image it
-replaced, and rewrites the pin in your settings file. Set `IMAGE_REPO` to run a copy in ECR.
+- **Versions.** dev builds `VERSION` (default `dev`) from the checkout, or pulls it with `PULL=1`.
+  staging and prod need `VERSION` (default: the pin in the settings file, never `latest`). Each
+  deploy pins the tag's digest, prints `old -> new`, tags the stack with the old version and
+  rewrites the pin in your settings file. `IMAGE_REPO` runs a copy in ECR.
+- **Checks.** Installs and upgrades go through a change set, aborted if it would replace or remove
+  the database, the Elastic IPs, the secrets or the log group. prod asks you to type the stack name
+  (or `CONFIRM=<stack>`). Afterwards the script waits for the rollout and checks `/healthz` and
+  `/readyz` from your machine, so `AllowedCidr` must admit it.
+- **Promotion.** With `STAGING_ENV_FILE=`, prod takes only an image staging runs healthy, or the
+  one prod ran before. `FORCE=1` skips the check.
+- **Rollback.** `make env-upgrade VERSION=<previous>`: an older version runs on a newer database.
+  If a release breaks the data, tear down and `env-install RESTORE=<pre-upgrade snapshot>`.
+- **Snapshots** (prod, `RETAIN_ON_DELETE=true`) keep the sign-in audit log; the reports come back
+  from the bucket. `env-upgrade` snapshots first (`SNAPSHOT=0` skips it) and `env-teardown` leaves a
+  final one. Only the newest of the tooling's snapshots (`<stack>-snapshot-*`) is kept.
+  `env-install` restores it (`RESTORE=none` starts empty, `RESTORE=<snapshot>` picks one) and keeps
+  that value on later updates. If something ever forces a new database after rotation deleted that
+  snapshot, pass `RESTORE=<newer snapshot>`. `env-teardown PURGE=1` also deletes the kept
+  snapshots, automated backups and log groups, after asking.
 
-**Checks.** Every install and upgrade goes through a change set. The script aborts, and deletes the
-change set, when it would replace or remove the database or another stateful resource (the Elastic
-IPs, the secrets, the log group). Prod install, upgrade and teardown ask you to type the stack
-name, or take `CONFIRM=<stack>`. After the update the script waits for the ECS rollout (a
-circuit-breaker rollback fails loudly), then checks that `/healthz` reports the new version and
-that `/readyz` is ready. The checks run from your machine, so `AllowedCidr` must admit it.
+dev and staging keep nothing: a new environment re-syncs from the bucket. No phase changes the
+report bucket. `DRY_RUN=1` prints the changing commands instead of running them; `make env-test`
+runs the script's tests with a fake `aws`.
 
-**Promotion.** With `STAGING_ENV_FILE=` set, prod takes only an image whose digest staging runs
-healthy, or the image prod ran before (a rollback). `FORCE=1` skips the check.
-
-**Rollback.** `make env-upgrade VERSION=<previous>`; every deploy prints the previous version. The
-app's schema changes only add tables and columns, so the older version runs on the newer database.
-If a release ever breaks the data, restore the pre-upgrade snapshot: tear down, then
-`env-install RESTORE=<snapshot>`.
-
-**Snapshots** (prod, `RETAIN_ON_DELETE=true`). They keep the sign-in audit log; the reports come
-back from the bucket.
-
-- `env-upgrade` snapshots the database first (`SNAPSHOT=0` skips it), and `env-teardown` leaves a
-  final one.
-- Only the newest is kept. Once a new snapshot is available, the stack's older ones are deleted;
-  never before, and never snapshots the tooling didn't make (they share the `<stack>-snapshot-`
-  prefix).
-- `env-install` restores the newest one; `RESTORE=none` starts empty, `RESTORE=<snapshot>` picks
-  one. The script prints which one it used, and keeps it on later updates, since changing it
-  would replace the database.
-- Rotation may delete the snapshot the running database was restored from. That's harmless until
-  something forces a new database; then pass `RESTORE=<newer snapshot>`.
-- `env-teardown PURGE=1` also deletes every kept snapshot, automated backup and log group. It lists
-  them and asks for the stack name first.
-
-dev and staging keep nothing: a new environment re-syncs everything from the bucket. No phase ever
-changes the report bucket. `DRY_RUN=1` prints the commands that would change something instead of
-running them; `make env-test` runs the script's tests with a fake `aws`.
-
-The script uses the caller's profile. It needs:
+<details>
+<summary>AWS actions the script needs (the caller's profile)</summary>
 
 | Phase | AWS actions |
 | --- | --- |
@@ -378,11 +327,7 @@ The script uses the caller's profile. It needs:
 | status | `cloudformation:DescribeStacks`, `rds:DescribeDBSnapshots` |
 | teardown | `cloudformation:DeleteStack`, `DescribeStacks`, `DescribeStackResources`; `rds:DescribeDBInstances`, `ModifyDBInstance`, `DescribeDBSnapshots`, `DeleteDBSnapshot`, `DescribeDBInstanceAutomatedBackups`, `DeleteDBInstanceAutomatedBackup`; `ec2:DescribeAddresses`, `ReleaseAddress`, `DescribeNetworkInterfaces`, `DeleteNetworkInterface`; `secretsmanager:DescribeSecret`, `DeleteSecret`; `logs:DescribeLogGroups`, `DeleteLogGroup` |
 
-There's no CI workflow yet. One would need, per environment: a GitHub environment (with required
-reviewers for prod) holding the settings file's values as variables; an IAM role that GitHub's
-OIDC provider may assume for that environment only, with the actions above; a concurrency group
-per environment so two deploys never overlap; and manual dispatch for teardown and `PURGE=1`, with
-`CONFIRM` from an input. dev and the e2e suites can run on kind in the runner.
+</details>
 
 ### AWS credentials, wherever it runs
 
@@ -440,8 +385,8 @@ This creates the tables and the `fleet_app` user (`--user` to change it), grants
 gives it the tables. Add `rds-db:connect` on that user to the app's identity
 (`bedrock-fleet-web policy … --db-resource-id db-ABCDEFGHIJKL`, the database's resource ID), then run the
 app with `BEDROCK_FLEET_DATABASE_IAM_AUTH=true`, the user in the URL, no password, and TLS:
-`postgres://fleet_app@fleet.abc123.us-west-2.rds.amazonaws.com:5432/fleet?sslmode=require`. A token
-is made for each new connection. Password URLs keep working everywhere else.
+`postgres://fleet_app@fleet.abc123.us-west-2.rds.amazonaws.com:5432/fleet?sslmode=require`.
+Password URLs keep working everywhere else.
 
 ## Settings
 
@@ -452,15 +397,15 @@ variables win. Secrets come only from variables, or from a file with `_FILE`.
 | --- | --- | --- |
 | `BEDROCK_FLEET_BASE_URL` (`base_url`) | required | The app's external URL; https outside a loopback address |
 | `BEDROCK_FLEET_BUCKET` (`bucket`) | required | The report bucket |
-| `BEDROCK_FLEET_REGION` (`region`) | required | The bucket's region |
-| `BEDROCK_FLEET_DATABASE_URL` (`database_url`) | required | `postgres://USER@HOST:5432/DB?sslmode=require` or `sqlite:PATH` |
+| `BEDROCK_FLEET_REGION` (`region`) | `AWS_REGION` | The bucket's region; required when the SDK has no region |
+| `BEDROCK_FLEET_DATABASE_URL`, `_FILE` (`database_url`) | required | `postgres://USER@HOST:5432/DB?sslmode=require` or `sqlite:PATH` |
 | `BEDROCK_FLEET_DATABASE_PASSWORD`, `_FILE` | | Added to a postgres URL without one |
 | `BEDROCK_FLEET_DATABASE_IAM_AUTH` (`database_iam_auth`) | `false` | Sign in to RDS or Aurora PostgreSQL with IAM tokens, no password (see [IAM database authentication](#iam-database-authentication)) |
-| `BEDROCK_FLEET_GLOBAL_ROLES` (`global_roles`) | required | IAM role ARNs of the global admins, comma-separated; `*` is allowed in the role name only. IAM user ARNs work too |
+| `BEDROCK_FLEET_GLOBAL_ROLES` (`global_roles`) | required, unless `DEV_ROLE` | IAM role ARNs of the global admins, comma-separated; `*` is allowed in the role name only. IAM user ARNs work too |
 | `BEDROCK_FLEET_SESSION_SECRET`, `_FILE` | required | At least 32 bytes; seals the session cookies |
 | `BEDROCK_FLEET_SESSION_TTL` (`session_ttl`) | `8h` | How long a sign-in lasts, `5m` to `168h` |
 | `BEDROCK_FLEET_STS_REGIONS` (`sts_regions`) | every public and GovCloud region | The regional STS endpoints sign-in requests may use, comma-separated; `sts.amazonaws.com` is always allowed |
-| `BEDROCK_FLEET_AUDIT_RETENTION` (`audit_retention`) | `365d` | How long sign-ins are kept: days (`90d`) or a duration, at least `1d`; `0` keeps them forever. Older ones are deleted every hour, in batches |
+| `BEDROCK_FLEET_AUDIT_RETENTION` (`audit_retention`) | `365d` | How long sign-ins are kept: days (`90d`) or a duration, at least `1d`; `0` keeps them forever |
 | `BEDROCK_FLEET_TRUSTED_PROXIES` (`trusted_proxies`) | | Your load balancer's or ingress controller's addresses (CIDRs or IPs, comma-separated). Only from these is `X-Forwarded-For` believed; empty never believes it |
 | `BEDROCK_FLEET_QUEUE_URL` (`queue_url`) | | The event queue; else found by tag |
 | `BEDROCK_FLEET_DISCOVER_QUEUE` (`discover_queue`) | `true` | Look for the tagged queue |
@@ -484,73 +429,20 @@ Access: global
 ```
 
 `web login` (in both `bedrock-fleet` and `bedrock`) takes the URL, or `$BEDROCK_FLEET_URL`, and
-the usual AWS credentials (`--profile`, or `AWS_PROFILE`; sign in to Identity Center first with
-`aws sso login`). It opens the browser, which is signed in; `--no-browser` prints the link
-instead, to open within 60 seconds. How it works, the way Vault and EKS check AWS identities:
+the usual AWS credentials (`--profile` or `AWS_PROFILE`; for Identity Center, `aws sso login`
+first). It opens a signed-in browser; `--no-browser` prints the link instead, to open within 60
+seconds.
 
-1. The CLI signs an `sts:GetCallerIdentity` request with your credentials, without sending it.
-   The signature also covers the app's URL, so the request is good for this app only, for a few
-   minutes, once.
-2. It posts the signed request to the app (`/api/login/aws`). The app checks the URL, the time
-   and that it hasn't seen the request before, then sends it on to STS itself, which answers with
-   your account and role. Only official STS endpoints are used (`BEDROCK_FLEET_STS_REGIONS`).
-3. The app answers with a one-time code that lasts 60 seconds; the browser exchanges it for the
-   session cookie at `/login/aws`.
-
-Your AWS credentials never reach the app, and it never acts as you: the signed request can only
-ask STS who you are. The app reads the bucket with its own identity. The role is that of the
-session: an Identity Center user is known by the permission set's role and their session name
-(usually their email), which the app shows and logs. Several people sharing one role look the same
-to the app, apart from the session name they chose.
+The CLI signs an `sts:GetCallerIdentity` request for this app's URL only, without sending it, and
+the app asks STS who you are with it. Your AWS credentials never reach the app, and it can't act as
+you (see [Security](#security)). An Identity Center user is known by the permission set's role and
+their session name (usually their email), which the app shows and logs; people sharing one role
+differ only by session name.
 
 Sessions last `BEDROCK_FLEET_SESSION_TTL` (8 hours by default). Removing someone's AWS access
-doesn't end a session they already have; removing their role from a mapping does, on their next
-request.
+doesn't end their session; removing their role from a mapping does, on their next request.
 
-### My usage
-
-A Bedrock user who signs in with `bedrock web login <url>` lands on **My usage** (`/me`): this
-month's spend, their limit and what's left, the end-of-month forecast, their status (active,
-paused or not set up) and their models this month. Below are the dashboard's two charts, the same
-components with the same **Cumulative**/**Daily** and **Chart**/**Table** toggles, of their own
-spend only: **Spend, month over month** (this month against last, the forecast dashed, and their
-limit as a red line, kept on the scale so the headroom shows) and **Monthly trend** (up to 12
-months from their first, at least 6, the current one marked "so far"). When a chart has no spend in
-the selected period it shows an empty state instead of inactive toggles; as soon as a day has spend,
-both the chart and its table view are available. Their role must be their personal
-`bedrock-user-<id>-<name>` role, in an account whose setup `<id>` reports to the fleet. They see
-nothing else: other pages send them to `/me`, and `/api/…`, search, and CSV answer 403. Their
-sidebar has **My usage** and the account area at its foot as for admins; **Your profile** is in
-the account menu, as for every role.
-
-My usage has the admin pages' **Month** picker, listing only months with the user's data (plus the
-current month), with the same `?month=` carry-over, **↺ Current** (back to current month) button, no-data/invalid-month fallback note and, on the
-1st, the previous month with a link to the current one. A past month's cards show its spend
-against the month before, its days with usage, and the limit and status **now**, labelled so:
-the app keeps only each setup's latest report, so it doesn't know a past month's limit or status,
-and the chart draws no limit line or forecast for it. The spend chart, the models and the trend's
-highlighted month follow the picked month; a month in **Monthly trend** (a bar, or a row of its
-table) opens that month. If the user's setup sends fleet counts only (no per-person list in its
-reports), My usage explains that per-person usage isn't available rather than reporting the role
-as missing or not set up.
-
-### Your profile
-
-**Your profile** (`/profile`, in the account menu) shows the AWS identity you signed in with, as
-STS confirmed it: the account (with its fleet name when it has one), the role or IAM user, the IAM
-Identity Center permission set for an SSO role (`AWSReservedSSO_FleetAdmin_<hash>` reads
-**FleetAdmin**), the session name, and the full ARN with a **Copy** button. **Session** shows when
-you signed in and when the session expires, with **Sign out**.
-
-**Your access** lists each mapping your identity matches, what it grants and why: for example
-**Group admin** of `platform-team` because `arn:aws:iam::111122223333:role/fleet-platform` is a
-reader of that group, or **Bedrock user** of setup `dev` because the role name starts with
-`bedrock-user-dev-`. A global admin has one line, since it covers everything. Mappings are compared
-with the role's IAM ARN (account and role name, not its path or session), which the page shows too.
-Use it when someone can't see a setup: they send you their profile, and you see which mapping is
-missing. It shows only your own identity, and never credentials or session tokens.
-
-### First deployment, step by step
+## First deployment, step by step
 
 1. Pick the URL (for example `https://fleet.example.com`), and get a certificate and DNS name for
    it: an ACM certificate with the ECS stack's `DomainName` (see [What to ask IT](#what-to-ask-it)),
@@ -564,275 +456,261 @@ missing. It shows only your own identity, and never credentials or session token
 5. Add group readers (`bedrock-fleet group add --reader`) and account admins
    (`bedrock-fleet account set --role`), and tell your Bedrock users about `bedrock web login`.
 
-**Upgrading from the OIDC preview:** the OIDC settings are gone. Remove `config.oidc`,
-`config.globalIdPGroups` and `config.groupRefresh` from your Helm values (and the
-`oidc-client-secret` key from the Secret), or the `Oidc*` and `GlobalIdPGroups` parameters from
-the ECS stack, and set the global roles. Re-run `bedrock-fleet account set --role` for each
-account admin: `_accounts/` files with IdP groups no longer grant anything. Groups' `idp_groups`
-are ignored; their readers are the admins now. You can delete the OIDC client at your IdP.
+**Upgrading from the OIDC preview:** remove `config.oidc`, `config.globalIdPGroups` and
+`config.groupRefresh` from your Helm values (and `oidc-client-secret` from the Secret), or the
+`Oidc*` and `GlobalIdPGroups` ECS parameters, and set the global roles. Re-run
+`bedrock-fleet account set --role` for each account admin: IdP groups in `_accounts/` and groups'
+`idp_groups` no longer grant anything. You can delete the OIDC client at your IdP.
 
 ## Pages
 
-The dashboard (`/`) answers how much the fleet spends, where it's heading and what with:
-
-- Cards: spend so far against the same day of the compare month, the end-of-month forecast against
-  the compare month's total, active users, setups reporting (and stale ones), and users near their
-  limit or paused. "Near" is at least 80% of each user's own limit, so the threshold differs per
-  user; the card splits the count by group (the first three, then "+N more"), or by setup when no
-  setup is in a group.
-
-  Each card opens the page behind its number, keeping the group and product filters: spend and
-  forecast open `/setups` sorted by them, active users `/users?status=active`, setups reporting
-  `/setups` oldest report first (its "N stale" line `/setups?reporting=stale`), and users near
-  their limit `/users?status=paused,near` by share of the limit used, highest first. Those pages
-  show the setups now, so for an earlier month only the spend card links, to that month's days.
-- **Spend, month over month**: the month's spend by day of month, cumulative or daily, with the
-  forecast dashed to the month's end and a line for each compare month (up to 12; the first is the
-  one the cards and breakdowns compare with, the previous month by default, `compare=none` for
-  none). A compare month no setup in view sent usage for is skipped rather than drawn as $0, and
-  a past month's setups table has no forecast column.
-- **Monthly trend**: the last 12 months, the current one marked "so far" with its forecast
-  remainder outlined (the whole bar outlined when there is no forecast yet). The month shown is
-  the bright bar and the marked row; a bar or a row opens its month, keeping the other filters.
-- **Model ranking over time**: each model's rank by spend per month or per day, as a bump chart, or
-  its share or spend; hover for its spend, share and users. The charts run oldest to newest; their
-  **Table** view lists the newest first: the days and months top down (with the forecast in its
-  own column), and in the ranking the periods left to right, rows by the newest period's rank,
-  the model column fixed while the table scrolls sideways. **Top models** lists the month's
-  first five, their spend and users and their move since the month before; in a narrow window
-  it drops the users column rather than cut the model names. When no setup splits its spend by
-  model (bedrock-admin up to 1.6.0), both cards say so rather than rank one `(unknown)` model.
-- Breakdown cards: spend **By setup** (each row links to its setup page using its display ID),
-  **By product**, **By region called from** (as billed), and **By group** (for global and group
-  admins), each with its change against the compare month. Each card shows the top 10 rows and
-  leaves the rest behind **View all**. When no setup splits its spend by region called from, the
-  region breakdown collapses to a compact one-line notice instead of an empty card. Spend outside
-  any group shows as `(no group)` once there is a group.
-- The setups, with their groups (for global and group admins), status, users, spend, change,
-  forecast and last report; search, sort,
-  CSV, and a link to each setup's page. Setups uninstalled or moved before this month are left
-  out of the table, as in `fleet report`, but still count in the sums.
-
-Filters: month, compare months, group, account, setup, product and the region called from, so the
-dashboard narrows the same way as the report pages; its cards and charts link to those pages
-with the filters kept. Every chart with data has a
-**Table** view with the same numbers, which is also what you see without JavaScript; when a chart
-has no spend or model data in the selected period, it shows an empty state instead of an all-zero
-table or inactive toggles.
-
-A setup's page (`/setups/<account>/<id>`) has its cards, its spend by day against the compare
-month with the forecast days outlined, where its users call from, its models, its configuration
-from the last report (version, region, models, limits, alerts, web search, e-mails, and for shared
-cost exports a `Cost export:` line showing `read by <readers>` on the owner's page or
-`shared with <owner>` on a reader's page) and its users,
-with their regions, status, spend, share of their limit and forecast. A setup outside your scope
-is a 404, the same as one that doesn't exist.
+Each report page matches a `bedrock-fleet report` view, with the same numbers:
 
 | Page | Shows | Like |
 | --- | --- | --- |
-| `/` | The dashboard | `fleet report` (the summary) |
-| `/setups` | Each setup's latest report, with forecast and change; Reporting picks the stale ones (no report for 24 hours) | `fleet report --compare` |
-| `/setups/<account>/<id>` | One setup | `fleet show <account>/<id>` |
-| `/users` | Every user in your scope by default, sorted by spend (highest first), with their spend, limit and share used; narrow by group, account, setup, product, or status (active this month, paused, near limit, not set up) | `fleet report --by user --account ...` |
+| `/` | The [dashboard](#dashboard) | `fleet report` (the summary) |
+| `/setups` | Each setup's latest report, with forecast and change. **Reporting** picks the stale ones (no report for 24 hours) or those whose daily usage stopped | `fleet report --compare` |
+| `/setups/<account>/<id>` | [One setup](#a-setups-page) | `fleet show <account>/<id>` |
+| `/users` | Every user in your scope, highest spend first, with spend, limit and share used; narrow by group, account, setup, product or status (active this month, paused, near limit, not set up) | `fleet report --by user --account ...` |
 | `/regions` | Spend by the region users call from | `fleet report --by region` |
 | `/models` | Spend per model | `fleet report --by model` |
 | `/products` | Each product's active users and spend in a month | `fleet report --by product` |
-| `/spend` | Spend: a chart over a table, per day of a month (`by=day`, the default, with a daily or cumulative chart) or per month over the last months (`by=month`, with the current month's forecast remainder); `/days` and `/months` redirect here with their query | `fleet report --by day`, `--by month` |
-| `/groups` | Each group's configured members (linked to their setup or account), admins (readers), setups, users and current-month spend (global and group admins; always shows the current month, or the previous month on the 1st before billing, with no Month picker) | `fleet report --by group` |
-| `/me` | My usage: a Bedrock user's own spend, limit, forecast, status and models (Bedrock users only) | `bedrock usage` |
-| `/access` | Who may see what: the global admin roles, each group's members and IAM readers, the account admins' accounts with the roles of the whole account and of single setups, and each person's last sign-in (time and result) with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
-| `/audit` | Sign-ins, sign-outs and denials, newest first, 100 a page (`page=`), filtered by event, role (global, group, account, Bedrock user, none), person (`person=`, the session name, usually an email) and dates (`from=`, `to=`, both included) (global admins) | |
+| `/spend` | Spend per day of a month (`by=day`, the default; daily or cumulative chart) or per month (`by=month`, with the current month's forecast). `/days` and `/months` redirect here | `fleet report --by day`, `--by month` |
+| `/groups` | Each group's members (linked), admins (readers), setups, users and spend. Always the current month (the previous one on the 1st), no Month picker. Global and group admins | `fleet report --by group` |
+| `/me` | [My usage](#my-usage) (Bedrock users only) | `bedrock usage` |
+| `/profile` | [Your profile](#your-profile) | |
+| `/access` | Who may see what: global admin roles, each group's members and readers, account admins of whole accounts and single setups, and each person's last sign-in with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
+| `/audit` | Sign-ins, sign-outs, denials and [view-as](#view-as-group-admin) events, newest first, 100 a page (`page=`); filter by event, role, person (`person=`, the session name) and dates (`from=`, `to=`, inclusive) (global admins) | |
 
-The foot of the sidebar shows **Updated** and the time the app last loaded the reports (with the
-date when it isn't today; hover it for the latest report's time). It turns amber and reads **Not
-updating** when the app can't read its database or the last bucket sync failed. Below it is your
-account: who you are (the session name, else the role) and your role (**Global admin**, **Group admin:** and your groups, or
-**Account admin:** and your accounts, as "name (ID)" when they have a name, or `ID/setup` for one
-setup). Click
-it, or press Enter on it, for the account menu: the theme (**Light**, **Dark**, or **System** to
-follow the browser), **Your profile**, **Docs** (this guide), the version, and **Sign out**. Esc or a click outside
-closes the menu. The button next to the logo collapses the sidebar to icons; the app remembers it
-in this browser. The rail keeps the freshness icon (amber when stale) and your initials, which
-open the same menu.
+Charts and the access and audit pages are web-only; changes (groups, account admins) stay in the
+CLI.
 
-The top bar has **Back and Forward** (`‹` `›`, when JavaScript is on) at its left start — moving
-through pages you have visited in this tab without leaving the app or returning to sign-in (below
-640 px wide, only Back is shown; the stack survives reloads in the same tab and clears on sign-out
-or a fresh sign-in) — followed by a breadcrumb trail on deeper pages (such as
-**Setups / dev** on a setup page; top-level pages leave it empty because the sidebar and heading
-already name where you are). On the right sit:
+### Dashboard
 
-- **Search** (or ⌘K on a Mac, Ctrl+K elsewhere) finds setups (by ID), accounts (by name or ID),
-  users (by email) and models in your scope. Arrow keys move through the results, Enter opens one
-  and Esc closes the search. A setup opens its page; an account its setups; a user the users of
-  their setup with their row marked; a model the models page with its row marked. A group admin
-  finds only their groups' setups, accounts and users; an account admin only their accounts' or
-  setups'.
-- **Needs attention**, a bell with a count, shown only when something needs it: setups with no
-  report for over 24 hours, setups that still report but stopped sending daily usage (**daily
-  run stopped** or **export stopped**; a stale setup is counted only as stale), paused users and
-  users near their limit, in your scope. Each line opens the page that lists them, as the
-  dashboard's cards do; the stopped setups are `/setups?reporting=stopped`, also the **Daily
-  usage stopped** choice of the Setups page's Reporting filter.
-- Your **scope**, what you see, the same on every page: **Global admin**, **Group:** and your
-  group, **Account:** and your account, or **Setup:** and your setup, such as
-  `Account: platform (111122223333)` or `Setup: 111122223333/dev` (with **+N** for more; hover it
-  for the full list), or for a Bedrock user **Bedrock user ·** and their setup, such as
-  `Bedrock user · dev`.
+**Cards** (each opens the page behind its number, keeping the group and product filters):
 
-Below 960 px wide, the search shrinks to an icon.
+| Card | Shows | Opens |
+| --- | --- | --- |
+| Spend to date | Against the same day of the compare month | `/setups` by spend |
+| Forecast | End of month, against the compare month's total | `/setups` by forecast |
+| Active users | This month | `/users?status=active` |
+| Setups reporting | And how many are stale | `/setups`, oldest report first; "N stale": `/setups?reporting=stale` |
+| Users near limit | At least 80% of each user's own limit, or paused; split by group (the first three, then "+N more"), or by setup without groups | `/users?status=paused,near`, highest share first |
 
-Every page shows its notices the same way: in boxes right under the title and filters, above the
-tables, marked **info** (for example how many removed setups are hidden), **warning** (missing
-daily usage, users a report doesn't list, objects the app can't read) or **error** (a bad filter).
-A notice is shown only when it applies, and there's one per cause rather than one per setup: it
-gives the count and what to do, with the setups under a disclosure (such as **Which setups**),
-collapsed until you open it. Notices about missing numbers can't be dismissed, so a page never
-looks complete when it isn't. Setups that send
-user counts only are one notice per cause on **Users**: a setup on bedrock-admin 1.6.0 or earlier
-without `include_emails: true` (later releases list users by default, so its admin upgrades and
-runs `apply`), or one that opted out with `include_emails: false`. Setups without the month's
-usage file and setups whose daily usage stopped share one warning on the usage pages and the
-dashboard, **Spend for <month> is incomplete for N setups**: under **Which, and what to do**
-each setup is listed once, the stopped ones first, with why and what to do, and when any has
-stopped, **Stopped setups** opens them on the Setups page. A setup's own page says it on its own. Usage counts as stopped
-when the setup's daily run last wrote its file (`updated_at`) more than 2 days before the newest
-file in view or, for a setup on its own, before its own latest report: its status reads **daily
-run stopped**, and the notice says since when and to check the errors of the setup's daily-run
-Lambda in that account, naming its CloudWatch log group. A report from a manual `apply` doesn't count as a run. When the run is
-fine but the AWS cost export it reads is over 2 days older than the run (or missing altogether
-more than 2 days into the month), the status reads
-**export stopped**. The last charge doesn't count, so a setup with little use isn't flagged. Such
-a setup has no forecast, and its days after its usage stopped show **—** rather than $0, here and
-in `bedrock-fleet show`.
+For an earlier month the cards read **Spend**, **Setups reporting now** and **Users near limit
+now** (those come from today's reports), and only the spend card links, to that month's days.
 
-AWS bills each day about a day later, so on the 1st nothing of the new month is billed yet. Until
-it is, the dashboard, the usage pages (products, models, regions, spend) and `/me` show the
-previous month, with a muted line under the filters rather than a notice box, such as
-**Showing November 2026 · December 2026's first numbers arrive on the 2nd … Show December 2026**;
-a month you pick is always kept, and its empty page says when its numbers come. Set `BEDROCK_FLEET_NOW` (local runs and tests only)
-to see a month boundary on any date. For a past month the dashboard's cards read **Spend**
-rather than **Spend to date**, and **Setups reporting now** and **Users near limit now**, since
-those come from today's reports.
-Columns that need explaining have an **ⓘ** button in their header: hover or focus it (Tab) for the
-column's meaning. A table's one-line total sits under its title, and an empty table says why.
+**Charts** (each has a **Table** view with the same numbers, newest first, which is also what you
+see without JavaScript; with no data, an empty state):
 
-Each report page takes the same filters as the CLI (account, id, group, product, call region, month,
-months, sort). The month comes first on every page that shows a month. **Called from** is on the
-Products and Spend pages; Regions already splits by it, and Models can't use it
-because the usage files don't split models by region. Like the dashboard's, it is offered only
-once some report splits spend by region (bedrock-admin releases after 1.6.0); calls from an
-unknown region aren't a choice. You pick filters from lists rather than type
-them: accounts (as `Name (ID)` when named), setups, products and groups come from the setups
-you may see, so a group admin is offered only their groups' accounts and setups (and an account
-admin only their own setups); an admin who may see only one account has no Account list (an
-`account=` link still works); months are the
-ones with data in your scope (plus the current month so carry-over still works before it has
-numbers), newest first, shared across the dashboard, report pages and setup pages. The **Setup** list (the `id` parameter) follows the chosen account; when a setup's `bedrock.yaml` uses `-` or `_` separators (for example `rancher-qa`), pages, pickers, chips and search show that spelling while URL filters and search accept either spelling or the stripped AWS resource ID (`rancherqa`, which is also shown on the setup's page and in the AWS console),
-and every list's empty choice is **All**. A list longer than 50 is a
-text box that suggests the values as you type. A filter applies as soon as it changes (a text box
-when you leave it or press Enter); without JavaScript, a **Show** button applies them. The URL
-parameters are unchanged, so links and bookmarks with several accounts (`account=a,b`) still work.
-Filters left at **All** stay out of the URL (`/audit?event=denied`, not `?event=denied&role=`).
+- **Spend, month over month**: by day of month, cumulative or daily, with the forecast dashed and a
+  line per compare month (up to 12; the first is the one the cards compare with, the previous month
+  by default, `compare=none` for none). A compare month without usage is skipped, not drawn as $0.
+- **Monthly trend**: the last 12 months, the current one "so far" with its forecast outlined. A bar
+  or row opens its month.
+- **Model ranking over time**: each model's rank per month or day (a bump chart), or its share or
+  spend; hover for details. **Top models** lists the month's first five with spend, users and
+  their move since the month before. Without per-model data (bedrock-admin 1.6.0 and earlier),
+  both say so.
 
-Shared filters (`month`, `compare`, `group`, `account`, `id`, `product` and `call_region`) follow
-you across pages: they stay in the URL, and every link to another page — from the sidebar, the
-cards, the tables, the search and **Needs attention** — carries the ones that target page supports
-(for example, **Setups** keeps `group`, `account`, `id` and `month` while dropping `product` and
-`call_region`; **Groups** always lists every group in your scope without filters). The sidebar's
-**Setups**, **Groups** and **Users** counts reflect the active filters too, with a tooltip
-(`N of M in your scope`) showing the unfiltered total. Page-local
-controls (sort order, Chart/Table view, Spend Day/Month tab, and table paging) stay on their own
-page. If a carried setup or account is outside the chosen group, the page drops it with a note
-rather than failing. Whenever shared filters are active, a **Filtered:** bar under the title lists
-each active filter with a `×` button to remove it and a one-click **Clear filters** link that
-resets every shared filter (including `month` and `compare`) back to the defaults. When you're on
-another month, a **↺ Current** button joined to the Month list (named "Back to current month" for
-screen readers) drops only the month while keeping the other filters. Nothing is stored in cookies
-or the session: a fresh visit starts with the defaults, and links stay shareable. A month the app
-can't show (not `YYYY-MM`, in the future, or older than it keeps) is dropped with a note, not
-refused, and a valid month with no data in your scope falls back to the newest available month with
-a note. On **Usage overview**, filtering by a group also shows a **Group** summary strip listing
-that group's linked members and admins.
+**Breakdowns**: **By setup** (linked to the setup's page), **By product**, **By region called
+from** (as billed; a one-line notice when no setup splits by region) and **By group** (global and
+group admins; `(no group)` for the rest). Each shows the change against the compare month and its
+top 10, with **View all**.
 
-Global admins can also preview the exact **group admin** experience for any fleet group: click
-**View as admin** on a group's row in **Groups**, or choose a group under **View as group admin**
-in the account menu. Preview state is stored in the authenticated session cookie (cleared on
-sign-out and fresh sign-in), narrows the session through the same server-side RBAC path as a real
-group admin (hiding other groups, admin-only pages, and full IAM ARNs), logs `view-as` /
-`view-as-exit` events to the audit log, and shows a persistent **Viewing as group admin of …**
-banner with a one-click **Exit preview** button.
-The pages have no download button; `fleet report --format csv` is the main export. For scripts,
-adding `format=csv` to a report page's URL (all but `/users`) returns its table as CSV with the
-same filters and order, for the signed-in user.
-Only the tables' search boxes take free text. Like `fleet report`, `/setups` hides setups
-uninstalled or moved before this month: that is a one-off change, so there is no option to show
-them (`bedrock-fleet report --all` lists them). A setup removed this month stays, with an
-`uninstalled` or `moved to <account>/<id>` status. Spend is the setup's
-tracked spend from its daily usage when that is fresh, else its budgets' spend, as in the CLI. A group admin's `group` filter offers only
-their own groups, and doesn't show for an admin of one group (a `group=` link still works).
-Amounts show as dollars (`$1,234.56`); setup IDs, accounts, emails, regions and models stay on one
-line, cut with an ellipsis when long (hover for the full text). IAM principals (users, roles and
-IAM Identity Center SSO roles) show as compact labels (`name · user · account`,
-`name · role · account`, or `PermissionSet (SSO) · account`); hovering shows the full ARN and
-clicking copies it to the clipboard when the viewer is allowed to see that ARN (non-global admins
-never see other accounts' ARNs), while CSV and JSON exports keep full ARNs. `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON
-for the signed-in user, with the same filters, and `/api/search` the search's index of their scope; signed out, they answer 401 rather than redirect.
+**Setups**: groups, status, users, spend, change, forecast (current month only) and last report,
+with search, sort and CSV. Setups removed before this month are left out, but count in the sums.
+Filtering by one group adds a strip with its members and admins.
 
-Click a column header to sort a report page's table by it; click it again to flip the order. The
-order is in the URL (`sort=<column>&dir=asc|desc`), so the filters, `format=csv` and bookmarks keep
-it, and it works without JavaScript. `sort` is the column's header in lower case with spaces as
-dashes and units left out (`spend`, `set-up`, `region`, `vs` for the change column); an unknown
-column is a 400 that lists the page's columns. Numbers sort largest first and text A to Z unless
-`dir` says otherwise; cells with no value (`-`) go last either way, and ties keep the page's
-order. **Active** (`3/9`) sorts by the active users, not the share. The day and month tables
-(`/spend?by=day`, `/spend?by=month`) list the newest first by default, and so does their CSV; `sort=date&dir=asc`
-or `sort=month&dir=asc` gives the oldest first. `/setups` sorts by spend by
-default; the CLI's `fleet report --sort` keys (`spend`, `forecast`, `set-up`, `onboarded`) work
-the same here, and the other columns are web-only. The dashboard's setups, a setup's users, and
-the access and audit tables sort in the page instead.
+### A setup's page
 
-Charts and the access and audit pages are web-only, and changes (groups, setups) stay in the CLI.
+`/setups/<account>/<id>` has its cards, spend by day against the compare month (forecast
+outlined), where its users call from, its models, and its configuration from the last report:
+version, region, models, limits, alerts, web search, e-mails, and for a shared cost export
+`Cost export: read by <readers>` (on the owner's page) or `shared with <owner>` (on a reader's).
+Then its users, with their regions, status, spend, share of their limit and forecast. A setup
+outside your scope is a 404, like one that doesn't exist.
 
-Health, for load balancers and monitoring, without signing in:
+### My usage
+
+A Bedrock user who signs in with `bedrock web login <url>` lands on **My usage** (`/me`): their
+spend this month, limit and what's left, end-of-month forecast, status (active, paused or not set
+up) and models. Below are the dashboard's two charts for their own spend: **Spend, month over
+month** (with their limit as a red line) and **Monthly trend** (6 to 12 months).
+
+Their role must be their personal `bedrock-user-<id>-<name>` role, in an account whose setup `<id>`
+reports to the fleet. Every other page sends them to `/me`, and `/api/…`, search and CSV answer
+403.
+
+The **Month** picker works as on the admin pages. For a past month the limit and status are
+**now** (the app keeps only the latest report), with no limit line or forecast. If the setup sends
+counts only (`include_emails: false`, or bedrock-admin 1.6.0 and earlier), the page says
+per-person usage isn't available.
+
+### Your profile
+
+**Your profile** (`/profile`, in the account menu, for everyone signed in) shows the identity STS
+confirmed: the account (and its fleet name), the role or IAM user, the Identity Center permission
+set (`AWSReservedSSO_FleetAdmin_<hash>` reads **FleetAdmin**), the session name, the full ARN
+(**Copy**), and when the session started and expires (**Sign out**).
+
+**Your access** lists each mapping the identity matches and why, for example **Group admin** of
+`platform-team` because `arn:aws:iam::111122223333:role/fleet-platform` is a reader, or **Bedrock
+user** of setup `dev` because the role name starts with `bedrock-user-dev-`. Mappings compare the
+role's IAM ARN (account and role name, not path or session), which the page shows too. When
+someone can't see a setup, ask for their profile to see which mapping is missing. It never shows
+credentials.
+
+### Sidebar and top bar
+
+**Sidebar**:
+
+- **Setups**, **Groups** and **Users** show counts that follow the active filters; hover for
+  `N of M in your scope`.
+- At its foot, **Updated** and when the app last loaded the reports (hover for the latest report's
+  time). It turns amber, **Not updating**, when the database or the last bucket sync fails.
+- Below it, your account: session name (else role) and role (**Global admin**, **Group admin:**
+  and groups, **Account admin:** and accounts as "name (ID)" or `ID/setup`). It opens the account
+  menu: theme (**Light**, **Dark**, **System**), **Your profile**, **View as group admin** (global
+  admins), **Docs** (this guide), the version and **Sign out**.
+- The button next to the logo collapses the sidebar to icons, remembered in this browser.
+
+**Top bar**:
+
+- **‹ ›** go back and forward through pages visited in this tab (only **‹** below 640 px), then a
+  breadcrumb on deeper pages (**Setups / dev**).
+- **Search** (⌘K or Ctrl+K; an icon below 960 px) finds setups by ID, accounts by name or ID,
+  users by email, and models, in your scope. A user opens their setup's users with their row
+  marked; a model the models page with its row marked.
+- **Needs attention** (a bell with a count, only when needed): stale setups, setups whose daily
+  usage stopped (a stale one counts only as stale), paused users and users near their limit. Each
+  line opens the list, for stopped setups `/setups?reporting=stopped` (the Reporting filter's
+  **Daily usage stopped**).
+- Your **scope**: **Global admin**, **Group:** `team-a`, **Account:** `platform (111122223333)`,
+  **Setup:** `111122223333/dev` (with **+N** for more; hover for all), or **Bedrock user ·**
+  `dev`.
+
+### Notices
+
+- Boxes under the title and filters: **info** (for example a filter that matched nothing),
+  **warning** (missing daily usage, users a report doesn't list, unreadable objects) or **error**
+  (a bad filter).
+- One per cause, not per setup: the count and what to do, with the setups under a collapsed
+  disclosure (**Which setups**). Notices about missing numbers can't be dismissed.
+- **Users** has one notice per reason a setup sends counts only: bedrock-admin 1.6.0 or earlier
+  without `include_emails: true` (upgrade and `apply`), or `include_emails: false` (its admin's
+  choice).
+- The dashboard and usage pages share one warning, **Spend for <month> is incomplete for N
+  setups**, for setups without the month's usage or whose usage stopped. **Which, and what to do**
+  lists each, stopped ones first, and **Stopped setups** opens them on the Setups page. A setup's
+  page says it on its own.
+- A setup whose usage stopped reads **daily run stopped** or **export stopped**; the notice says
+  since when and which CloudWatch log group to check. What they mean and what to do:
+  [Stale and stopped setups](central-admin-guide.md#stale-and-stopped-setups). Such a setup has no
+  forecast, and its days after the stop show **—** rather than $0.
+- Columns that need explaining have an **ⓘ** in their header (hover or Tab). A table's total sits
+  under its title, and an empty table says why.
+
+AWS bills a day late, so on the 1st nothing of the new month is billed. Until it is, the
+dashboard, usage pages and `/me` show the previous month with a muted line such as **Showing
+November 2026 · December 2026's first numbers arrive on the 2nd … Show December 2026**. A month you
+pick is always kept. `BEDROCK_FLEET_NOW` (local runs and tests only) shows a month boundary on any
+date.
+
+### Filters
+
+- **The same as the CLI**: month (first on every page that has one), compare months, group,
+  account, setup (`id`), product and **Called from** (`call_region`). Called from is on the
+  dashboard, Products and Spend (Regions already splits by it; Models can't), once some report
+  splits by region (bedrock-admin after 1.6.0).
+- **Lists, not free text**, from what you may see: accounts as `Name (ID)`, setups (following the
+  account), products, groups, and months with data (plus the current one), newest first. A group
+  admin of one group has no Group list, and an admin of one account no Account list (`group=` and
+  `account=` links still work). The empty choice is **All**; a list over 50 is a text box with
+  suggestions. Only the tables' search boxes take free text.
+- **Setup IDs** show as in `bedrock.yaml` (`rancher-qa`). Filters and search also accept the other
+  separator or the AWS resource ID without separators (`rancherqa`, shown on the setup's page).
+- **Applying**: a filter applies when it changes (a text box on Enter or leaving it); without
+  JavaScript, press **Show**. Filters at **All** stay out of the URL; `account=a,b` works.
+- **Carried across pages**: `month`, `compare`, `group`, `account`, `id`, `product` and
+  `call_region` stay in the URL and every link (sidebar, cards, tables, search, Needs attention)
+  carries what the target supports; for example **Setups** keeps `group`, `account`, `id` and
+  `month`, and **Groups** takes none. Sort, Chart/Table, the Spend Day/Month tab and paging stay on
+  their page. A carried setup or account outside the chosen group is dropped with a note.
+- **Filtered:** under the title lists each active filter with **×**, and **Clear filters** resets
+  them all (month and compare too). **↺ Current**, next to the Month list, drops only the month.
+- **Nothing is stored**: a fresh visit starts with the defaults, and links are shareable. A month
+  the app can't show (not `YYYY-MM`, future, or too old) is dropped with a note; one without data
+  in your scope falls back to the newest month with data.
+
+Setups uninstalled or moved before this month are always hidden, as in `fleet report`
+(`bedrock-fleet report --all` lists them). One removed this month stays, with status `uninstalled`
+or `moved to <account>/<id>`. Spend is tracked spend from daily usage when fresh, else budgets'
+spend, as in the CLI.
+
+### Sorting, CSV and JSON
+
+- Click a column header to sort by it, again to flip. It's in the URL (`sort=<column>&dir=asc|desc`)
+  and works without JavaScript. `sort` is the header in lower case, spaces as dashes, without units
+  (`spend`, `set-up`, `region`, `vs` for the change); an unknown one is a 400 listing the columns.
+- Numbers sort largest first, text A to Z; empty cells (`-`) last; ties keep the page's order.
+  **Active** (`3/9`) sorts by active users.
+- `/setups` and `/users` sort by spend by default, and `/setups` takes the CLI's `--sort` keys
+  (`spend`, `forecast`, `set-up`, `onboarded`). Day and month tables list the newest first
+  (`sort=date&dir=asc` or `sort=month&dir=asc` for oldest first). The dashboard's setups, a
+  setup's users, and the access and audit tables sort in the page.
+- No download button: `fleet report --format csv` is the main export. For scripts, add
+  `format=csv` to a report page's URL (all but `/users`), with the same filters and order.
+- `/api/dashboard` and `/api/setups/<account>/<id>` return the pages' data as JSON, and
+  `/api/search` the search index, for the signed-in user; signed out, they answer 401.
+
+### How values show
+
+- Amounts as dollars (`$1,234.56`). Setup IDs, accounts, emails, regions and models stay on one
+  line, cut with an ellipsis (hover for the full text).
+- IAM principals show as chips: `name · user · account`, `name · role · account`, or
+  `PermissionSet (SSO) · account`. Hover shows the full ARN and a click copies it, where you may see
+  it (non-global admins never see other accounts' ARNs). CSV and JSON keep full ARNs.
+
+### View as group admin
+
+A global admin can see exactly what a group's admins see: **View as admin** on the group's row in
+**Groups**, or **View as group admin** in the account menu. Other groups, admin-only pages and
+full ARNs are hidden, a **Viewing as group admin of …** banner shows with **Exit preview**, and the
+audit log records `view-as` and `view-as-exit`. Signing out ends it.
+
+### Health
+
+Without signing in, for load balancers and monitoring:
 
 - `/readyz`: 200 once the app has data to serve, else 503.
-- `/healthz`: always 200 while the process runs, with `status` `ok` or `degraded` (the database or
-  the last sync failed), the ingest mode and the time of the last sync. It holds no account IDs,
-  queue URLs or error text; those are in the logs.
+- `/healthz`: 200 while the process runs, with `status` `ok` or `degraded` (the database or the
+  last sync failed), the ingest mode and the last sync's time. No account IDs, queue URLs or
+  errors; those are in the logs.
 
 ## Security
 
-- Sign-in: a signed `sts:GetCallerIdentity` request (see [Signing in](#signing-in)). The app
-  accepts it only for an official STS host, with an `X-Bedrock-Fleet-Server` header (covered by
-  the signature) equal to its own URL, signed within 5 minutes, and once: its nonce is kept until
-  it expires. The one-time code that follows lasts 60 seconds and works once. No AWS secret
-  reaches the app, and its own identity has no STS rights.
-- The session is an encrypted, `HttpOnly`, `SameSite=Lax` cookie (`__Host-`, `Secure` over https;
-  over plain http, as on a laptop, its name has the port, so local instances don't share it) holding only the caller's account, role ARN and session name. Every page, JSON and CSV is
-  filtered on the server by what that role may see, worked out again on each request from the
-  current roles, groups and mappings.
-- Sign-out needs a CSRF token; there's nothing else to change. Signing out from a tab opened
-  before you signed in again shows **Sign out?** once more instead of signing out, since that tab
-  holds the older session's token.
-- Pages send a strict Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no inline
-  script or style, no other origin), `X-Frame-Options: DENY` and HSTS over https. The charts use
-  [Apache ECharts](https://echarts.apache.org/) 5.5.1 (Apache-2.0), built into the binary and
-  served by the app: no CDN, nothing loaded from elsewhere. The logo and favicon are the SUSE
-  chameleon, embedded too: the dark-background variant is the chameleon of
-  `https://www.suse.com/siteassets/layout/suse-white-logo-green.svg` and the light-background one
-  `https://static.scc.suse.com/assets/landing/chameleon-….svg`, both unchanged. SUSE and the
-  chameleon are trademarks of SUSE LLC, used under the [SUSE brand guidelines](https://brand.suse.com/suse-logo);
-  if you rebrand the app, replace `internal/fleetweb/web/static/suse-chameleon-*.svg`. Static files are served with a content
-  hash, so browsers cache them until the next release. CSV cells that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
-- Sign-ins, sign-outs and denials go to the audit log (`/audit`) with the role ARN, the session name, the access and the client's IP,
-  and the raw addresses (the peer and any `X-Forwarded-For`) in the IP's tooltip. `X-Forwarded-For`
-  is believed only when the peer is in `BEDROCK_FLEET_TRUSTED_PROXIES`, and then the app takes the
-  rightmost address that isn't a trusted proxy: a client can prepend addresses but not replace the
-  one your proxy added. Set it to your load balancer's addresses; left empty, the IP is the peer's,
-  which behind a proxy is the proxy's. The ECS template leaves it empty: its load balancer keeps
-  the client's IP. Sign-ins are kept for
-  `BEDROCK_FLEET_AUDIT_RETENTION` (a year by default).
+- **Sign-in**: the app accepts a signed `sts:GetCallerIdentity` request only for an official STS
+  host (`BEDROCK_FLEET_STS_REGIONS`), signed for its own URL (`X-Bedrock-Fleet-Server`) within 5
+  minutes, and once. The one-time code that follows lasts 60 seconds and works once. No AWS secret
+  reaches the app, and its own identity needs no STS rights.
+- **Session**: an encrypted, `HttpOnly`, `SameSite=Lax`, `Secure` (over https) cookie with only
+  the account, role ARN and session name. Every page, JSON and CSV is filtered on the server by
+  what that role may see now. Sign-out needs a CSRF token; a tab opened before your latest sign-in
+  asks **Sign out?** again.
+- **Pages** load nothing from other origins, under a strict Content-Security-Policy. CSV cells
+  that start like a formula (`=`, `+`, `-`, `@`) get a leading `'`.
+- **Audit**: sign-ins, sign-outs and denials go to `/audit` with the role ARN, session name, access
+  and client IP (raw addresses in its tooltip), kept for `BEDROCK_FLEET_AUDIT_RETENTION` (a year).
+  `X-Forwarded-For` is believed only from `BEDROCK_FLEET_TRUSTED_PROXIES`, taking the rightmost
+  untrusted address; set it to your load balancer's addresses, or the IP is the proxy's. The ECS
+  stack leaves it empty: its load balancer keeps the client's IP.
+- **Logo**: the SUSE chameleon (from `https://www.suse.com/siteassets/layout/suse-white-logo-green.svg`
+  and `https://static.scc.suse.com/assets/landing/chameleon-….svg`, unchanged), a trademark of
+  SUSE LLC used under the [SUSE brand guidelines](https://brand.suse.com/suse-logo). To rebrand,
+  replace `internal/fleetweb/web/static/suse-chameleon-*.svg`.
+
+How these work (headers, caching, the bundled Apache ECharts): [design.md](design.md#fleet-web-app).
 
 ## Troubleshooting
 

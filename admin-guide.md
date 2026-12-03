@@ -121,22 +121,19 @@ bedrock-admin whoami --profile bedrock-admin
 bedrock-admin doctor
 ```
 
-`configure sso` signs you in, asks which account and permission set to use (`--account` and
-`--role` pick without asking) and writes the profile `bedrock-admin` (or `--profile-name <name>`)
-to `~/.aws/config`, as in the [user guide's example](user-guide.md#step-1-create-your-sign-in-profile).
-On a terminal it asks for the start URL and the SSO region when you don't pass them. The start URL
-is the AWS access portal URL you sign in to AWS with; it and the region of IAM Identity Center are
-on the Settings page of IAM Identity Center in the console. A profile with the same sign-in is
-reused. After that, `bedrock-admin login` signs in again when the session expires, like
-`aws sso login`, so you don't need the AWS CLI. `whoami` shows the account and permission set the
-profile signs in as.
-`bedrock-admin login` without `--profile` signs in to the `profile:` in `bedrock.yaml`, and without either to the only
-SSO sign-in in `~/.aws/config` (several profiles that share one `sso-session` count as one). `bedrock-admin` is only a suggested name: any profile for the
-admin permission set works, so use its name in place of `bedrock-admin` after `--profile`.
-
-`doctor` prints `ok` or `FAIL` per check, with the fix under each failure, and exits 2 when one
-failed. Before you have a `bedrock.yaml` it stops at the first check and tells you to run
-`bedrock-admin configure` (step 2); run it again afterwards.
+- `configure sso` signs you in, asks which account and permission set to use (`--account` and
+  `--role` skip the question) and writes the profile `bedrock-admin` (or `--profile-name <name>`)
+  to `~/.aws/config`, as in the [user guide's example](user-guide.md#step-1-create-your-sign-in-profile).
+  Without `--start-url` and `--sso-region` it asks for them: both are on the Settings page of IAM
+  Identity Center. A profile with the same sign-in is reused.
+- `bedrock-admin login` signs in again when the session expires, so you don't need the AWS CLI.
+  Without `--profile` it uses the `profile:` in `bedrock.yaml`, else the only SSO sign-in in
+  `~/.aws/config` (profiles that share one `sso-session` count as one).
+- `whoami` shows the account and permission set the profile signs in as.
+- `bedrock-admin` is only a suggested profile name: any profile for the admin permission set works.
+- `doctor` prints `ok` or `FAIL` per check, with the fix under each failure, and exits 2 when one
+  failed. Before you have a `bedrock.yaml` it stops at the first check and tells you to run
+  `bedrock-admin configure` (step 2).
 
 <details>
 <summary>What doctor checks</summary>
@@ -151,11 +148,10 @@ failed. Before you have a `bedrock.yaml` it stops at the first check and tells y
 | `direct model calls` | Every permission set but the admin one carries the deny ([step 9](#9-block-direct-model-calls)). A warning otherwise |
 | `model <id>` | A test call to each model in `models:` and the baseline works (only the baseline when `models:` is empty) |
 
-In an account that isn't the organization's management account, `bedrock-admin` can't read the cost allocation tag (Step 1.6). It then looks for signs that the
-tag is active: a budget on `iamPrincipal/owner` with spend this month, or the tag in this or last
-month's cost export. With either, Step 1.6 is `ok`; otherwise it's a warning (`WARN` in `doctor`),
-which doesn't change the exit code of `plan`, `apply` or `doctor` but matters: until the tag is
-active, budgets count no spend, so nobody gets alerts or is paused.
+Outside the management account, Step 1.6 can only be inferred (see the
+[step table](#3-set-up-the-account-plan-then-apply)). Its `WARN` doesn't change the exit code, but
+take it seriously: until the tag is active, budgets count no spend, so nobody gets alerts or is
+paused.
 
 </details>
 
@@ -193,15 +189,13 @@ ok    model us.anthropic.claude-haiku-5-5: test call ok
 
 ### Admin permissions
 
-A permission set with `AdministratorAccess` has everything you need. You don't need AWS
-Organizations rights. Name the permission set `BedrockAdmin`: that is the one
-[`block`](#9-block-direct-model-calls) leaves out by default.
+A permission set with `AdministratorAccess` has everything you need; you don't need AWS
+Organizations rights. Name it `BedrockAdmin`, the one [`block`](#9-block-direct-model-calls) leaves
+out by default (or tell your org admin its name for `--admin-permission-set`): the block denies
+model calls from every other SSO role, and `apply` and `doctor` make model calls.
 
 <details>
 <summary>Rights per service</summary>
-
-The admin role needs rights in these services. A permission set with `AdministratorAccess` has
-them all.
 
 | Service | Used for |
 | --- | --- |
@@ -216,19 +210,11 @@ them all.
 | Bedrock AgentCore | The web search gateway and its target (Step 1.8, only with `web_search.enabled`) |
 | STS | `sts:GetCallerIdentity` |
 
-You don't need AWS Organizations rights. Blocking direct model calls does, so your org admin runs
-`bedrock-admin block apply` (see [step 9](#9-block-direct-model-calls)).
-
-Name your admin permission set `BedrockAdmin`, or tell your org admin its name for
-`--admin-permission-set`. The block denies model calls from every other SSO role, and `apply` and
-`doctor` make model calls.
-
 </details>
 
-`bedrock-admin` refuses to run with a Bedrock user's own credentials: a personal role
-(`bedrock-user-<id>-<name>`), or an IAM user that is some user's `iam_user` (in the file, or
-tagged `bedrock-admin:id`). This only guards against using the wrong profile. What really keeps
-users out is IAM: their credentials have no rights to change the setup.
+`bedrock-admin` refuses to run with a Bedrock user's own credentials (a personal role, or an IAM
+user that is some user's `iam_user`). That only catches the wrong profile; IAM is what keeps users
+out of the setup.
 
 ## 2. Create `bedrock.yaml`
 
@@ -236,12 +222,14 @@ users out is IAM: their credentials have no rights to change the setup.
 bedrock-admin configure --profile bedrock-admin
 ```
 
-`configure` asks a few questions and writes everything except your users. For the id and the product,
-give your team or product name (for example `rancher`): the id names everything `apply` creates and
-users pass it to `bedrock setup` (see [choosing an id](#choosing-an-id)); central fleet reports group
-usage by the product. It also asks for your users' SSO sign-in, for the commands `apply`
-prints: the start URL and SSO region (it suggests your own SSO profile's) and, optionally, the permission set your users have (answer `-` to the
-start URL to leave it out):
+`configure` asks a few questions and writes everything except your users:
+
+- **id** and **product**: your team or product name, for example `rancher`. The id names everything
+  `apply` creates and users pass it to `bedrock setup` (see [choosing an id](#choosing-an-id));
+  central fleet reports group usage by the product.
+- **Your users' SSO sign-in**, for the commands `apply` prints: the start URL and SSO region (it
+  suggests your own profile's) and, optionally, the permission set your users have. Answer `-` to
+  the start URL to leave it out. Flags: `--sso-start-url`, `--sso-region`, `--sso-role`.
 
 ```yaml
 sso:
@@ -250,8 +238,7 @@ sso:
   role: Developer                 # your users' permission set; empty: each user picks one of theirs
 ```
 
-The flags are `--sso-start-url`, `--sso-region` and `--sso-role`. Then add
-your users:
+Then add your users:
 
 ```yaml
 users:
@@ -260,23 +247,20 @@ users:
     limit_usd: 100              # overrides defaults.limit_usd
 ```
 
-Use each user's SSO username, the email they sign in with, not an alias or another address. Their
-personal role trusts only that exact name, so with any other address `bedrock setup` can't use it.
-When you're not sure, ask the user to run this with their SSO profile (not the `bedrock` profile,
-which works only once the email is right):
+Use each user's SSO username, the email they sign in with, not an alias: their personal role
+trusts only that exact name. If you're not sure, it is the **Username** in IAM Identity Center, or
+ask the user to run this with their SSO profile (not the `bedrock` profile, which works only once
+the email is right):
 
 ```bash
 bedrock whoami --profile <their-sso-profile>
 ```
 
-The address to use is the one after `SSO user`, here `achen@example.com`:
+The address after `SSO user` is the one to use (`bedrock doctor` shows it as `SSO sign-in:`):
 
 ```
 Identity: SSO user achen@example.com, permission set Developer
 ```
-
-`bedrock doctor` shows the same address as `SSO sign-in: achen@example.com`. If you can see IAM
-Identity Center, it is the user's **Username** there.
 
 The file holds no secrets. Keep it in Git and review changes in pull requests.
 
@@ -297,30 +281,25 @@ users:
 - creates `bedrock-iam-users-<id>` (Step 1.9) and attaches it to the IAM user. It lets the user
   assume only their own personal role and read their own tags, and denies direct model calls, so
   IAM users need nothing from your org admin;
-- tags the IAM user like the personal role: `owner=<email>`, `product` and `bedrock-admin:id`. The
-  budget counts the Bedrock calls the IAM user makes directly as well as the personal role's.
-  Billing records IAM principal tags only on Bedrock, so the IAM user's other AWS spend never counts;
-- adds the IAM user to the pause action, next to the personal role: when the budget pauses the user,
-  or you run `bedrock-admin pause`, `bedrock-deny-<id>` is attached to both, and the monthly Lambda
-  and `unpause` take it off both. On the IAM user it also stops direct calls with the access key:
-  an explicit deny wins over any Allow the IAM user has, even `AdministratorAccess`;
-- adds a second statement to the personal role's trust: the IAM user may assume it with session name
-  `<email>`. The user's SSO login, if they have one, still works too;
+- tags the IAM user like the personal role (`owner=<email>`, `product`, `bedrock-admin:id`), so the
+  budget counts the user's direct Bedrock calls too. Only Bedrock bills by principal tag, so their
+  other AWS spend never counts;
+- pauses the IAM user together with the personal role: `bedrock-deny-<id>` goes on and off both. On
+  the IAM user the explicit deny wins over any Allow, even `AdministratorAccess`. If you add
+  `iam_user:` to someone already paused, `apply` attaches the deny right away;
+- lets the IAM user assume the personal role with session name `<email>`. Their SSO login, if any,
+  still works;
 - prints `bedrock configure access-key && bedrock setup ... --source-profile bedrock-key
-  --default-region <region>`: the setup's region, used only when the user's key profile has none
-  (or `--region <region>` instead, when your profile's region differs from the setup's).
+  --default-region <region>` (the setup's region, used only when the key profile has none), or
+  `--region <region>` when your profile's region differs from the setup's.
 
-Send the user the access key and those commands. `bedrock configure access-key` asks for the key
-and stores it in `~/.aws/credentials` itself; see the
-[user guide](user-guide.md#sign-in-with-an-iam-user-access-key).
+Send the user the access key and those commands; `bedrock configure access-key` stores the key in
+`~/.aws/credentials` (see the [user guide](user-guide.md#sign-in-with-an-iam-user-access-key)).
 
-If you add `iam_user:` to someone who is paused, `apply` attaches the deny to the IAM user right away.
-
-`plan` warns, and changes nothing on the IAM user, when it doesn't exist, when its name differs only
-in case, or when another setup's id manages it. Take `iam_user:` out (or remove the user) and `apply`
-detaches the policy (and any pause), removes the tags and takes it out of the pause action, but keeps the IAM user and its keys: delete them yourself.
-That removal needs `--yes`, like offboarding. When no user has `iam_user:` left, `apply` deletes the
-Step 1.9 policy.
+`plan` warns, and leaves the IAM user alone, when it doesn't exist, its name differs only in case,
+or another id manages it. Take `iam_user:` out (or remove the user) and `apply --yes` detaches the
+policy and any pause, removes the tags and the pause action entry, but keeps the IAM user and its
+keys: delete them yourself. When no user has `iam_user:` left, `apply` deletes the Step 1.9 policy.
 
 <details>
 <summary>configure without questions, and its flags</summary>
@@ -343,6 +322,8 @@ bedrock-admin configure --profile bedrock-admin --yes --id acmeprod --product ge
 | `--model` (repeatable) | Claude Opus, Sonnet and Haiku 5.5 through the region's `us.` or `eu.` inference profiles, or `global.` in other regions |
 | `--bucket` | `bedrock-cur-<account>-<id>` |
 | `--prefix` | `cur` |
+| `--sso-start-url`, `--sso-region`, `--sso-role` | Your own SSO profile's start URL and region; no role |
+| `--report-bucket`, `--report-region` | None: no [central report](#central-reporting-optional) |
 
 `configure` writes `-f`, or `./bedrock.yaml`. On an existing file it keeps `users:`. `--dry-run`
 prints the file instead of writing it. It ends with "Next: add users: entries, then run
@@ -381,6 +362,13 @@ web_search:                     # optional, see step 10
   enabled: false
   exclude_domains: []           # domains never returned, e.g. [example.com]
 
+sso:                            # optional: your users' sign-in, for the commands apply prints
+  start_url: https://example.awsapps.com/start
+  region: us-east-1
+  role: Developer
+
+# report: {bucket: ..., region: ...}  # optional, from your central admin; see Central reporting
+
 users:                          # or: users: !include users.yaml
   - email: achen@example.com
   - email: bkim@example.com
@@ -399,10 +387,12 @@ users:                          # or: users: !include users.yaml
 
 | Key | Notes |
 | --- | --- |
-| `id` | Required. Lowercase letters and digits with optional single `-` or `_` separators (1–20 letters and digits after stripping separators, starting and ending with a letter or digit). Separators are stripped for every AWS resource name `apply` creates, while CLI output, reports and the web app show the spelling from `bedrock.yaml`. See [the id](#the-id-several-setups-in-one-account). |
+| `id` | Required. Lowercase letters and digits with optional single `-` or `_` separators; see [choosing an id](#choosing-an-id). |
 | `account` | 12 digits, in quotes |
+| `region` | The Bedrock region of the setup. An opt-in region must be enabled in the account first. |
+| `profile` | Optional AWS profile; `--profile` and `$AWS_PROFILE` win over it. |
 | `product` | Required. The `product` tag on every personal role, to charge spend to a team or product, like `owner` charges it to a person. Billing only shows it once your org admin activates it as a cost allocation tag, as in Step 1.6. Letters, digits, spaces and `_.:/=+@-`, up to 128. A user's own `product:` overrides it for that user. `plan` warns about `bedrock`, the old default, which names no team. |
-| `models` | Optional. Inference profile IDs (or foundation model IDs) personal roles may call, and only those plus the baseline models (see [Choosing models](#choosing-models)); `apply` enables each and `doctor` tests each. Empty: personal roles may call any Claude model except the Claude Fable family, and `apply` still enables every baseline model and `doctor` tests the region's. Only Claude models other than Fable may be listed. |
+| `models` | Optional. Inference profile (or foundation model) IDs users may call, besides the baseline models; Claude models other than Fable only. Empty: any Claude model except Fable. See [Choosing models](#choosing-models). |
 | `limit_usd` | More than 0, at most 1,000,000, at most 2 decimals. Each user needs one, or `defaults.limit_usd`. |
 | `pause_at_percent` | 1–200. The pause fires when spend reaches `limit_usd × pause_at_percent / 100` (the trigger). Default 100. |
 | `alert_at_percent` | Up to 4 values, each 1–200. Default `[80]`. |
@@ -414,9 +404,11 @@ users:                          # or: users: !include users.yaml
 | `cost_export.name` | Export name. Default `bedrock-cur-<id>` (the `shared_with` id when set). |
 | `cost_export.shared_with` | Optional, for a new setup only. The id of another setup in the account whose cost export and bucket this setup reads instead of making its own; see [More than five setups in one account](#more-than-five-setups-in-one-account). Not with `cost_export.tags`. |
 | `cost_export.snapshot_prefix` | Where the Lambda writes snapshots in the bucket. Default `bedrock-admin/snapshots`, or `bedrock-admin/snapshots-<id>` with `shared_with`. |
-| `cost_export.tags` | Optional. Extra tags, as a map, on the cost export bucket and on the resources of the daily run: the Lambda `bedrock-monthly-unpause-<id>` and its two roles (`bedrock-monthly-unpause-<id>` and `bedrock-monthly-unpause-scheduler-<id>`). Use it when a cleanup job in your org deletes resources without a certain tag, for example `tags: {pcw_ignore: "1"}`; without the Lambda, usage stops reaching the central report. `apply` sets them when it creates each resource and adds missing or changed ones later (shown in `plan`); it never removes tags. The EventBridge Scheduler schedules can't be tagged (they're in the default group), so a cleaner that deletes untagged schedules still removes them; `apply` recreates them. At most 49 (S3 allows 50 tags per bucket and bedrock-admin uses one for `bedrock-admin:id`); keys may not start with `aws:` or be `bedrock-admin:id`. |
+| `cost_export.tags` | Optional. Extra tags on the cost export bucket and the daily run's Lambda `bedrock-monthly-unpause-<id>` and its two roles, for an org cleanup job that deletes untagged resources, for example `tags: {pcw_ignore: "1"}` (without the Lambda, usage stops reaching the central report). `apply` adds missing or changed tags (shown in `plan`) and never removes any. The schedules can't be tagged, so such a job may delete them; `apply` recreates them. At most 49; keys may not start with `aws:` or be `bedrock-admin:id`. |
 | `report.bucket`, `report.region` | Optional. The central report bucket and its region, from your central admin; see [Central reporting](#central-reporting-optional). Both or neither. |
 | `report.include_emails` | Default true: the report lists each user's email, kind, product, set up and paused. False sends counts only. |
+| `web_search.enabled`, `web_search.exclude_domains` | See [step 10](#10-turn-on-web-search-optional). |
+| `sso.start_url`, `sso.region`, `sso.role` | Optional. Your users' SSO sign-in, for the commands `apply` prints; see [step 2](#2-create-bedrockyaml). |
 
 `!include` works anywhere in the file. Duplicate emails or names are rejected. Every problem in the
 file is reported at once.
@@ -429,27 +421,22 @@ Which file is used: `-f`, then `$BEDROCK_ADMIN_CONFIG`, then `./bedrock.yaml`, t
 ### Choosing models
 
 Leave `models:` empty to let users call any Claude model except Fable, or list the ones they may
-call. When you list any, users may always call the **baseline models** too: the models in
-[`models.toml`](models.toml) (now Claude Opus, Sonnet and Haiku 5.5), built into both CLIs, so
-the Claude models the `bedrock` user CLI and Claude Code use always work. A new file from
-`configure` starts with them. To see which models your region offers, and which your file allows:
+call. Users may always call the **baseline models** too: Claude Opus, Sonnet and Haiku 5.5 (the
+list in [`models.toml`](models.toml), built into both CLIs), so the `bedrock` user CLI and Claude
+Code always work. A new file from `configure` starts with them. To see what your region offers:
 
 ```bash
 bedrock-admin models                    # every provider's inference profiles
 bedrock-admin models --filter claude    # only those whose ID or name contains "claude" (any case)
 ```
 
-Personal roles may call only Claude models other than Fable, so every other model shows `never`
-under USERS.
-
-The REGIONS column shows the regions each allowed model sends requests to, which is what
-matters for data residency. A `global.` profile shows `any region (global)`. The column shows
-where AWS processes users' calls.
-
-`models` lists only the region's profiles: `eu.` profiles exist only in EU regions, for example.
-Users can pick another region in `bedrock setup`, so use `--region` to see what they get there.
-`bedrock claude` gives users Claude Opus, Sonnet and Haiku 5.5 through their region's profiles,
-which the baseline always allows.
+- **USERS**: `allowed`, `not listed` (your `models:` lists others) or `never` (not Claude, or Claude
+  Fable).
+- **REGIONS**: where AWS processes calls to each allowed model, which is what matters for data
+  residency (`any region (global)` for a `global.` profile). It is what AWS reports today; AWS can
+  add regions later.
+- Only the region's profiles are listed (`eu.` profiles exist only in EU regions, for example).
+  Users can pick another region in `bedrock setup`; `--region` shows what they get there.
 
 <details>
 <summary>Sample output and notes</summary>
@@ -464,43 +451,32 @@ us.anthropic.claude-opus-5-5             US Anthropic Claude Opus 5.5        ACT
 us.anthropic.claude-sonnet-5-5           US Anthropic Claude Sonnet 5.5      ACTIVE  allowed     us-east-1 us-east-2 us-west-2
 ```
 
-- `USERS` is `allowed` when `models:` is empty or it or the baseline lists the model, `not listed`
-  when they list others, and `never` for the Claude Fable family. `--region` picks another region; `--json`
-  prints JSON (allowed models have a `regions` list; `["any"]` for a `global.` profile).
-- REGIONS is what AWS reports today: one read-only `GetInferenceProfile` call per allowed model. AWS
-  can add regions to a profile later.
-- A listed inference profile allows the profile and its foundation model in every region, since
-  cross-region profiles route requests to several regions. Changing `models:` updates every personal
-  role's policy on the next `apply`.
+`--json` prints allowed models with a `regions` list (`["any"]` for a `global.` profile).
 
-- The prefix picks where requests run. `us.`/`eu.`/`apac.` keep them in that geography. `global.`
-  may use any commercial region, for better availability and a slightly lower price. The `bedrock`
-  user CLI picks the prefix from each user's own region (`us.`/`eu.`, `global.` elsewhere), so list
-  both a `us.` or `eu.` and a `global.` ID when users work outside your geography. Leave out
-  `global.` if requests must stay in your geography.
-- Then run `bedrock-admin plan`: Step 1.5 shows `unknown model in <region>` for a wrong ID, and
-  `first call` for a model the account hasn't enabled yet (`apply` enables it).
-- Users can't enable a model themselves: their first call to a model the account hasn't enabled
-  fails with AccessDenied (personal roles have no AWS Marketplace permissions). `apply` enables the
-  models in `models:` and every baseline model, whatever your region (`us.` profiles from us-east-1 and `eu.` ones from eu-central-1 when they aren't your region's). With an empty `models:`, users may call any
-  other Claude model except Fable only once the account has enabled it (for example, an admin's
-  first call); list it in `models:` to have `apply` enable it.
-- `models.toml` lists each baseline model with every prefix (`us.`, `eu.` and `global.`), and the
-  personal role policy allows all of them, since each user's `bedrock` CLI picks the prefix from the
-  user's own region, which can differ from `region:`. Step 1.5 enables them all, each from a region of
-  its geography. `doctor` and `configure` use only your region's: its prefix (`us.` or `eu.`), or
-  `global.` in other regions (a US or EU region can call the `global.` ones too, but they're the
-  same models). Each `bedrock-admin` release carries its own copy of [`models.toml`](models.toml), so a
-  new baseline arrives with a new release (`plan` then shows the personal role policies changing).
-  You can't remove a baseline model; leave `models:` empty instead to allow any Claude model.
-- For a new file, `bedrock-admin configure` writes the region's baseline models into `models:`. `--model` or
-  your answer wins (the baseline is still allowed); an existing file keeps its `models:`.
-  The `bedrock` user CLI has its own copy of `models.toml`: `bedrock doctor` tests the baseline
-  models with the user's region's prefix (`us.`/`eu.` by region, `global.` elsewhere) and `bedrock claude` prints its Opus, Sonnet and Haiku. The user CLI doesn't read
-  `bedrock.yaml`, but `bedrock models` reads the user's own role policy and lists the models
-  allowed there. If you list other models, announce them: users then update the model IDs in
-  their own Claude Code settings and Claude desktop app model list, and can test one with
-  `bedrock doctor --model <id>`.
+- **The prefix picks where requests run.** `us.`/`eu.`/`apac.` keep them in that geography;
+  `global.` may use any commercial region, for better availability and a slightly lower price. The
+  `bedrock` CLI picks each user's prefix from their own region (`us.`/`eu.`, else `global.`), so
+  list both a `us.` or `eu.` and a `global.` ID when users work outside your geography, or leave out
+  `global.` if requests must stay in it.
+- **A listed profile** allows the profile and its foundation model in every region it routes to.
+  Changing `models:` updates every personal role's policy on the next `apply`.
+- **Check new IDs with `plan`**: Step 1.5 shows `unknown model in <region>` for a wrong ID, and
+  `first call` for a model the account hasn't enabled yet.
+- **Users can't enable a model.** Their first call to a model the account hasn't enabled fails with
+  AccessDenied. `apply` enables every listed and baseline model, in every geography's prefix. With
+  an empty `models:`, any other Claude model works only once the account has enabled it (for
+  example by an admin's first call); list it to have `apply` enable it.
+- **The baseline comes with each release**, so a new baseline arrives with a new `bedrock-admin`
+  (`plan` then shows the personal role policies changing). You can't remove a baseline model;
+  leave `models:` empty instead. `--model` or your answer to `configure` replaces the suggested list
+  in a new file (the baseline stays allowed); an existing file keeps its `models:`.
+- **What users see.** `bedrock doctor` tests the baseline models for the user's region, `bedrock
+  claude` prints Opus, Sonnet and Haiku, and `bedrock models` lists what their role allows. If you
+  list other models, announce them: users add the IDs to their Claude Code settings and Claude
+  desktop app model list, and can test one with `bedrock doctor --model <id>`.
+
+How the baseline's prefixes, regions and checks work:
+[design](design.md#3-desired-state-bedrockyaml).
 
 </details>
 
@@ -513,20 +489,23 @@ bedrock-admin export > bedrock.yaml
 <details>
 <summary>Details</summary>
 
-The file starts with `# Exported from account 111122223333 by bedrock-admin export on <date>.` It
-exports only users with this config's `id`. Without a file or `--id` it reads the id from the
-`bedrock-deny-<id>` policy; with several setups in the account it asks for `--id`. It reads `models:` from a personal role's policy, baseline models included (empty when it allows
-any Claude model); `--model` overrides it. `product:` is the product tag most roles have (`--product`
-overrides it); a user whose role has another one gets their own `product:`. Deployed `report:`,
-`web_search:` (including `exclude_domains`) and `cost_export.shared_with` settings are preserved in
-the exported file as well.
+The file starts with `# Exported from account 111122223333 by bedrock-admin export on <date>.`
 
-Export fails if an alert or pause action has a subscriber that is not an email address, such as an
-SNS topic added by hand, rather than silently leaving it out of the file. The error lists every such
-subscriber with its budget. bedrock-admin manages only email recipients, so `apply` would remove
-them; remove them from the budgets, then export again. It also fails, listing the budgets, when a
-budget's alerts and pause action email different addresses, because the file has one recipient list
-per user and `apply` would set it everywhere.
+- Users: only those of this config's `id`. Without a file or `--id` it reads the id from the
+  `bedrock-deny-<id>` policy, and asks for `--id` when the account has several setups.
+- `models:`: `--model`, else the file's, else a personal role's policy (with the region's baseline
+  models; empty when it allows any Claude model).
+- `product:`: `--product`, else the file's, else the tag most roles have; a user whose role has
+  another gets their own `product:`.
+- Deployed `report:`, `web_search:` and `cost_export.shared_with` settings are kept.
+
+It fails, listing the budgets, when:
+
+- an alert or pause action has a subscriber that isn't an email address, such as an SNS topic
+  added by hand. `apply` would remove it, since bedrock-admin manages only email recipients; remove
+  it from the budget, then export again;
+- a budget's alerts and pause action email different addresses: the file has one recipient list
+  per user.
 
 </details>
 
@@ -548,14 +527,16 @@ Send each new user their commands (IAM users also need their access key):
 ```
 
 With `sso:` in `bedrock.yaml` (see [step 2](#2-create-bedrockyaml)), `bedrock configure sso`
-creates the user's SSO profile and signs them in, so they need nothing else: no AWS CLI, no
-`~/.aws/config` editing. Without it, the command is just `bedrock setup --id acmeprod` and users
-sign in first with their own SSO profile. `bedrock configure` needs a recent `bedrock`: users with
-an older one get `unknown command` and must upgrade first. To print the commands again later, run
-`bedrock-admin users --commands`.
+creates the user's SSO profile and signs them in: no AWS CLI or `~/.aws/config` editing. Without
+`sso:` the command is just `bedrock setup --id acmeprod`, after the user signs in with their own SSO
+profile. Users with an older `bedrock` get `unknown command` and must upgrade first.
+`bedrock-admin users --commands` prints the commands again.
 
-Send it, and point them to the [user guide](user-guide.md). Step 1.6 clears by itself within 24
-hours of the first user call.
+Send them as printed, with a pointer to the [user guide](user-guide.md): users can't look up their
+role, so they need the flags from you (`--role-arn` for a custom `name:`, `--region` when your
+profile's region differs from the file's). After setup they run `bedrock claude` for the Claude Code
+and Claude desktop app settings. Step 1.6 clears by itself within 24 hours of the first
+user call.
 
 <details>
 <summary>Sample plan output</summary>
@@ -583,7 +564,7 @@ Users
 + bkim@example.com   onboard, limit 100
 + cdiaz@example.com  onboard, limit 30
 
-Plan: 11 to create.
+Plan: 12 to create.
 ```
 
 </details>
@@ -616,24 +597,15 @@ Plan: 11 to create.
 <summary>More about apply</summary>
 
 `apply` creates what is missing and fixes what differs, so running it again is safe. It ends with a
-summary such as `Done: 11 created. 1 still pending.`, then a `Failed:` and a `Pending:` list with
-the reason under each item. If a step fails, fix the cause and run `apply` again; users wait until
-the account setup succeeds.
+summary such as `Done: 12 created. 1 still pending.`, then `Failed:` and `Pending:` lists with the
+reason under each item. If a step fails, fix the cause and run `apply` again; users wait until the
+account setup succeeds.
 
-The `bedrock setup` part it prints has `--id <id>`, or `--role-arn` when the user has a custom
-`name:`, and `--region` when your profile's region differs from the file's region. Send it
-as printed: users can't look up their role, so they need these flags from you. A message to a new
-user:
-
-1. Install the `bedrock` CLI and set up AWS SSO, as in the [user guide](user-guide.md).
-2. Run the line `apply` printed for them (`bedrock configure ... && bedrock setup ...`).
-3. Run `bedrock claude` for the Claude Code and Claude desktop app settings.
-
-`apply` exits 2 when something is still pending, for example a conflict, or a removal without
-`--yes`. When an account-setup step has a conflict (for example, pointing at another setup's cost
-export or bucket without `cost_export.shared_with`), `apply` refuses before modifying any AWS
-resources. `apply --dry-run` shows the plan and changes nothing. Once everything is in place, `plan`
-prints `No changes.` and exits 0.
+- It exits 2 when something is still pending, such as a conflict or a removal without `--yes`.
+- An account-setup conflict (for example, pointing at another setup's cost export or bucket without
+  `cost_export.shared_with`) stops it before it changes anything.
+- `apply --dry-run` shows the plan and changes nothing.
+- Once everything is in place, `plan` prints `No changes.` and exits 0.
 
 </details>
 
@@ -680,7 +652,7 @@ Users
   - dlee@example.com  offboard  (needs --yes)
 
   Plan: 1 to remove.
-  error: dlee@example.com need --yes (removals can be skipped with --no-delete); nothing was changed
+  error: these changes need --yes: dlee@example.com (removals can be skipped with --no-delete); nothing was changed
   ```
 
   `apply --yes` then prints `- dlee@example.com: offboard` and `Done: 1 removed.` `apply
@@ -764,9 +736,8 @@ Paused cdiaz@example.com by hand. Model calls now fail with an explicit deny.
 Undo: bedrock-admin unpause cdiaz@example.com
 ```
 
-`pause` attaches `bedrock-deny-<id>` to the role and tags it with who, when and why. A pause by hand
-stays until you `unpause`. `apply`, limit changes and the monthly Lambda leave it alone.
-`--reason` is required for `pause`.
+`pause` attaches `bedrock-deny-<id>` to the role and tags it with who, when and why (`--reason` is
+required). `apply`, limit changes and the monthly Lambda leave a pause by hand alone.
 
 `unpause` on someone who isn't paused prints "... is not paused (...). Nothing changed." and exits
 0. If someone is paused by hand and also over their limit, the first `unpause` removes the hand
@@ -795,35 +766,26 @@ bedrock-admin usage --tracked             # only spend in personal roles
 bedrock-admin usage --json                # for scripts
 ```
 
-`usage` exits 2 when it finds spend outside personal roles, so a scheduled job can alert on it.
-A user is active in a month when they spent at least $0.01; the users table ends with "N of M users
-active", and `--by product` shows `ACTIVE` as active/onboarded users per product (with `--months`,
-active users per month in brackets).
+`usage` exits 2 when it finds spend outside personal roles, so a scheduled job can alert on it. A
+user is active when they spent at least $0.01 (in the month, or that day with `--by day`).
 
-`--by product` sums the users per `product` (the file's, or a user's own `product:`): users, limits,
-spend and forecast per product, also with `--months`. A user's product is the one in the file for
-this month and the one in the snapshot for past months. It doesn't need `product` activated as a
-cost allocation tag, and untracked spend has no product, so it stays per caller.
+Users see their own spend and pause state with `bedrock usage`, and their allowed models with
+`bedrock models`: their role may read only its own budget, tags, `bedrock-invoke` policy and daily
+usage files. (Roles created before this show a `~` on `bedrock-invoke` in `plan`; `apply` updates
+them.)
 
-`--product <name>` keeps only that product's users, with any `--by` and any month. Use `(none)` for
-users without a product. Untracked spend has no product, so `--product` leaves it out (and exits 0);
-run without `--product` to see it. An unknown product is an error that lists the known ones.
+<details>
+<summary>Options in detail</summary>
 
-`--by region` sums the tracked spend per region the users called models from, as billed (the cost
-export's `product_region_code`): where the user's tools sent the call. With cross-region inference
-the model may run in another region; the bill, and this view, show the region called. Usage from
-before the region was recorded shows `unknown`. `--by model` sums it per model.
-
-`--compare YYYY-MM` adds an earlier month beside `--by product`, `region`, `model` or `day`, with the
-change. For the current month the compare month is cut to the same day (`2026-09 1-8`), so a month
-so far is compared with the same days; a past month is compared with the whole compare month.
-`--compare` can't be used with `--months`.
-
-`--by day` shows one row per day of the month (through today): users active that day (spent at least
-$0.01 that day), tracked and untracked spend, and a bar scaled to the largest day. `*` marks days
-whose spend may still grow, since billing lags up to ~16 h. The Total row counts users active in the
-month. It works with `--month` and `--product`, not `--months`; `--by day <email>` is the one-person
-view, which already lists days.
+| Option | Notes |
+| --- | --- |
+| `--by product` | Users, limits, spend, forecast and `ACTIVE` (active/onboarded users) per `product`: the file's for this month, the snapshot's for past months. Doesn't need `product` as a cost allocation tag. Untracked spend has no product, so it stays per caller. Works with `--months` (active users per month in brackets). |
+| `--product <name>` | Only that product's users, with any `--by` and any month; repeatable. `(none)` is users without a product. Untracked spend is left out (so it exits 0). An unknown product is an error that lists the known ones. |
+| `--by region` | Tracked spend per region the users' tools called, as billed (the cost export's `product_region_code`). With cross-region inference the model may run elsewhere. Older usage shows `unknown`. |
+| `--by model` | Tracked spend per model. |
+| `--by day` | One row per day through today: active users, tracked and untracked spend, and a bar. `*` marks days that may still grow (billing lags up to ~16 h); Total counts users active in the month. Works with `--month` and `--product`, not `--months`. For one person, `usage <email>` already lists days. |
+| `--compare YYYY-MM` | An earlier month beside `--by product`, `region`, `model` or `day`, with the change. For the current month it is cut to the same day (`2026-09 1-8`). Not with `--months`. |
+| `--month`, `--months` | Can't be combined. `--months` takes 1 to 24 and no email. |
 
 ```text
 $ bedrock-admin usage --by day
@@ -841,10 +803,7 @@ ACTIVE: users who spent at least $0.01 that day; Total: in the month (3 of 3 use
 *: still growing; billing lags up to ~16 h
 ```
 
-Users can check their own spend and pause state with `bedrock usage`, and their allowed models with
-`bedrock models`: their personal role may read only its own budget, its own tags, its own
-`bedrock-invoke` policy and its own daily usage files (spend per day and per model). Roles created before this show a `~` on `bedrock-invoke` in `plan`;
-`apply` updates them.
+</details>
 
 <details>
 <summary>Sample output</summary>
@@ -904,11 +863,9 @@ Everyone used their personal role. Nothing to follow up.
 </details>
 
 <details>
-<summary>Columns and options</summary>
+<summary>Columns</summary>
 
-A past month with no export files prints a note on top, for example when the export didn't exist
-yet.
-
+- A past month with no export files (for example before the export existed) gets a note on top.
 - Pause states: `armed`, `PAUSED (date)` (over the limit), `PAUSED by hand (date: reason)`,
   `off until <date>` (unpaused for the month), and `no pause action`.
 - Forecast is spend so far scaled to the whole month. It is left out when the user is paused or off.
@@ -917,8 +874,6 @@ yet.
 - Callers under $0.01 are left out.
 - With no untracked spend, the section is one line: "Everyone used their personal role. Nothing to
   follow up."
-- `usage` exits 2 when there is untracked spend, so a scheduled job can alert on it.
-- `--month` and `--months` can't be combined. `--months` takes 1 to 24 and no email.
 
 </details>
 
@@ -1160,7 +1115,7 @@ Each `bedrock.yaml` is one setup, named by its `id`. Every name `apply` creates
 ends in the id, and everything is tagged `bedrock-admin:id` with it (schedules can't be tagged, so
 the id is in the schedule's description). So several setups can share one AWS account, each with its
 own users, budgets, `models:`, pause policy, monthly Lambda, cost export and bucket (a new setup can
-[share another's cost export](#more-than-five-setups-in-one-account)):
+[share another's cost export](#more-than-five-setups-in-one-account)).
 
 Several teams don't need several setups. If one admin runs them all and they can share `models:`
 and the pause policy, keep one setup and give each team's users their own `product:`: spend is
@@ -1220,14 +1175,12 @@ renamed. So pick:
   account.
 
 It may use lowercase letters and digits with single `-` or `_` separators, starting and ending with
-a letter or digit, with 1–20 letters and digits once separators are stripped. Every AWS resource
-name, IAM path, tag and S3 key uses the stripped canonical form (for example, `rancher-qa` deploys
-as `rancherqa`, which is what you see in the AWS console), while `bedrock-admin`, fleet reports and
-the web app show the spelling from `bedrock.yaml`. CLI flags and web filters accept either spelling.
-Two ids that strip to the same canonical id (such as `rancher-qa` and `rancher_qa`) name the same
-setup; changing only the separators updates the displayed spelling without renaming AWS resources.
-If a user mistypes it, `bedrock setup` finds no role
-and stops without changing their profile.
+a letter or digit, with 1–20 letters and digits once separators are stripped. AWS names, paths,
+tags and S3 keys use the stripped form (`rancher-qa` deploys as `rancherqa`, which is what the AWS
+console shows); `bedrock-admin`, fleet reports and the web app show your spelling, and flags and
+web filters accept either. Ids that strip to the same form (`rancher-qa`, `rancher_qa`) are the same
+setup, so changing only the separators renames nothing in AWS. If a user mistypes the id,
+`bedrock setup` finds no role and stops without changing their profile.
 
 ### List, change or remove a setup
 
@@ -1243,9 +1196,8 @@ team1 *   rancher   12     1       2026-10-31  210.40       1200.00
 ```
 
 A setup is `idle` when none of its personal roles has been used for 30 days and it is older than
-that. `plan` also prints a `Note:` for other idle setups in the account. Tenants that are in use are
-never flagged. When other setups share a setup's cost export, `setups` also notes `read by <ids>`
-next to the owner.
+that; `plan` also prints a `Note:` for other idle setups in the account. `read by <ids>` marks a
+setup whose cost export [other setups share](#more-than-five-setups-in-one-account).
 
 An id can't be renamed: a new `id:` is a new setup next to the old one, and `apply` never touches
 the old one. Until the old setup is removed, both report to `fleet report`, and the old one keeps
@@ -1280,38 +1232,29 @@ cost_export:
   shared_with: team1    # reads bedrock-cur-team1 in bedrock-cur-<account>-team1
 ```
 
-- `apply` doesn't create or change the export or bucket; `plan` shows them as `shared with team1`.
-  Set up `team1` first. If `team1` set `cost_export.name`, `bucket` or `prefix`, set the same values.
-  As its first mutating step (before creating the Lambda), `apply` writes a small reader marker at
-  `bedrock-admin/readers/<id>` in the shared bucket; `uninstall` removes it. If the tagged owner no
-  longer exists in the account (an orphaned export or bucket), `plan` offers an update to retag it
-  to this reader, applied through the normal `plan`/`apply` flow. If two readers claim an orphaned
-  export at the same time, last tag wins and the next `plan` shows who took ownership.
-- The new setup writes its snapshots to `bedrock-admin/snapshots-team6` (or its configured
-  `snapshot_prefix`) and its users' usage files under `bedrock-admin/usage/team6/`, so neither setup
-  reads or overwrites the other's.
-- Readers are detected from each live setup's reader marker `bedrock-admin/readers/<id>`, its
-  monthly Lambda, or its files under `bedrock-admin/snapshots-<id>/` or
-  `bedrock-admin/usage/<id>/` in the export bucket (leftover markers or folders of uninstalled
-  setups don't count; the marker also covers custom `snapshot_prefix` values and closes the window
-  before the Lambda exists). `bedrock-admin setups` lists each export's readers (`read by team6, …`),
-  and the owner's setup page in the fleet web app shows them too.
-- `team1` can't rename the export or point it at another bucket while other setups read it; `plan`
-  shows that as a conflict naming them.
-- Uninstalling or moving `team1` keeps the export and bucket for the setups still reading them and
-  tags them `bedrock-admin:id=<first of them>` (`--delete-data` keeps the bucket too). Just before
-  deleting or handing over, `uninstall` and `move` re-check the readers and verify the handover
-  target still exists; if the reader list changed since `plan`, that item aborts with a message to
-  re-run without deleting anything. After a handover or orphan claim, the new owner's `plan` shows
-  the export and bucket as `owned (handed over from team1)` and its `apply`/`uninstall` behave as
-  an owner even while its file still lists `shared_with: team1`. Uninstalling `team6` while it is a
-  reader removes its marker, keeps the export and bucket, and with `--delete-data` deletes only
-  `team6`'s snapshots and usage files.
-- Sharing is for new setups only: `plan` refuses `shared_with` for an id that already has its own
-  export. To free an export, set up a new id with `shared_with` and `move` the old one to it, as in
-  [List, change or remove a setup](#list-change-or-remove-a-setup).
-- Every admin of a setup that reads or owns a shared export needs this version of `bedrock-admin`:
-  an older one doesn't know `shared_with` and would delete the owner's export on `uninstall`.
+- **Set up `team1` first.** If it set `cost_export.name`, `bucket` or `prefix`, set the same values.
+  `apply` doesn't create or change the export or bucket; `plan` shows them as `shared with team1`.
+- **Each setup keeps its own files**: `team6` writes its snapshots to `bedrock-admin/snapshots-team6`
+  (or its `snapshot_prefix`) and usage files under `bedrock-admin/usage/team6/`.
+- **Readers are listed** by `bedrock-admin setups` (`read by team6, …`) and on the owner's page in
+  the fleet web app. While others read it, `team1` can't rename the export or move it to another
+  bucket (`plan` shows a conflict naming them).
+- **Removing the owner hands it over.** Uninstalling or moving `team1` keeps the export and bucket
+  (even with `--delete-data`) and tags them to the first remaining reader. Its `plan` then shows
+  `owned (handed over from team1)`, and it acts as the owner even while its file still says
+  `shared_with: team1`. If the readers changed since `plan`, that step aborts and asks you to run it
+  again; nothing is deleted. An export left with no owner shows in a reader's `plan` as an update
+  that claims it.
+- **Removing a reader** keeps the export and bucket; `--delete-data` deletes only that reader's
+  snapshots and usage files.
+- **New setups only.** `plan` refuses `shared_with` for an id that already has its own export. To
+  free an export, set up a new id with `shared_with` and `move` the old one to it
+  ([List, change or remove a setup](#list-change-or-remove-a-setup)).
+- **Every admin of the owner and its readers needs this version** of `bedrock-admin`: an older one
+  doesn't know `shared_with` and would delete the owner's export on `uninstall`.
+
+How readers are detected and handed over:
+[design](design.md#10-the-id-several-setups-in-one-account).
 
 ## Several accounts
 
@@ -1358,24 +1301,29 @@ report:
   # include_emails: false  # send counts only, no user's email
 ```
 
-The setup then sends a short report on every `apply`, daily at 07:00 UTC from the monthly Lambda
-(schedule `bedrock-daily-<id>`), and once more on `uninstall`, marked `uninstalled`. The daily run
-also sends the setup's daily usage, `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`: per day and per
-product, active users and tracked spend, and, unless `include_emails: false`, each user's spend by
-personal role, for the fleet web app's My usage page.
-A failed report is only a warning. The report is `s3://<bucket>/<account>/<id>.json`: the id,
-region, `bedrock-admin` version, `product:`, default limit and pause and alert percentages, `models:`, web
-search on or off, counts of onboarded, set up and paused users, and this month's total spend from
-the users' budgets, with the counts and spend also split by each user's product. It also lists each
-onboarded user (email, kind, product, set up, paused), so your users' emails leave the account for the
-central bucket; set `include_emails: false` and apply to send counts only. `apply` and `report`
-say which they sent: `Sent the central report to s3://… (with each user's email; set
-include_emails: false under report: to send counts only).` Before this default, an
-unset `include_emails` meant counts only: after upgrading `bedrock-admin`, `plan` shows `update the
-central report settings: now with users' emails`, and `apply` turns it on unless the file says
-`include_emails: false`. Your setup can write only its
-own account's reports. Remove `report:` and run `apply` to stop; the daily schedule
-stays for the users' own usage files.
+The setup then sends a short report:
+
+- on every `apply`, daily at 07:00 UTC from the monthly Lambda (schedule `bedrock-daily-<id>`),
+  once more on `uninstall` (marked `uninstalled`) and on `move` (marked `moved`);
+- to `s3://<bucket>/<account>/<id>.json`: the setup's settings (id, region, `bedrock-admin` version,
+  `product:`, default limit, pause and alert percentages, `models:`, web search on or off), counts of
+  onboarded, set up and paused users, and this month's spend from the budgets, also split by
+  product;
+- with each onboarded user's email, kind, product, set up and paused, so your users' emails leave
+  the account. Set `include_emails: false` and `apply` to send counts only. `apply` says which it
+  sent: `Sent the central report to s3://… (with each user's email; set include_emails: false under
+  report: to send counts only).`
+
+The daily run also sends the setup's daily usage to `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`
+(per day and product, active users and tracked spend, and each user's spend unless
+`include_emails: false`), for the fleet web app's My usage page.
+
+A failed report is only a warning. Your setup can write only its own account's reports. Remove
+`report:` and `apply` to stop; the daily schedule stays for the users' own usage files.
+
+Upgrading from a release where an unset `include_emails` meant counts only: `plan` shows `update
+the central report settings: now with users' emails`, and `apply` turns emails on unless the file
+says `include_emails: false`.
 
 ### Your own usage, and a fleet view
 
@@ -1422,8 +1370,7 @@ No email is sent for a pause or unpause by hand, an unpause by `apply`, or a mon
   in Identity Center settings by the Organizations admin), or, with an IAM user access key, until
   the key is deactivated. Raising the role's 1-hour limit
   wouldn't help: SSO users reach the role by role chaining, which AWS caps at 1 hour.
-- `--json` works on every command, for scripts. Exit codes: 0 ok, 1 error, 2 ran fine but found a
-  problem.
+- `--json` works on every command, for scripts.
 
 ### A daily run that fails
 
@@ -1476,13 +1423,12 @@ The end-to-end tests run the real binaries against a real AWS account, by hand, 
 | Unblock a paused user and keep a cap | Raise `limit_usd` or `pause_at_percent`, then `apply` |
 | Unblock a paused user for the month | `bedrock-admin unpause <email> --reason "..."` |
 | Block a user now | `bedrock-admin pause <email> --reason "..."` |
-| See spend | `bedrock-admin usage` |
+| See my setup's spend | `bedrock-admin usage` |
 | See who has set up | `bedrock-admin users` |
 | Send a user their commands again | `bedrock-admin users --commands` |
 | List the setups (ids) in the account | `bedrock-admin setups` |
 | Report to a central bucket | Add `report:` to `bedrock.yaml`, then `apply` |
-| See my setup's users and spend | `bedrock-admin usage` |
-| A fleet view of my account's setups | Ask the central admin for a group, then `bedrock-fleet group use ARN` |
+| A fleet view of my account's setups | Ask the central admin for a group, then `bedrock-fleet group use <access point ARN>` it gives you |
 | Capture an account in a file | `bedrock-admin export > bedrock.yaml` |
 | Check my setup | `bedrock-admin doctor` |
 | Stop direct model calls | `bedrock-admin block policy`, send the file to your org admin; then `bedrock-admin block status` |

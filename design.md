@@ -156,15 +156,48 @@ users:
 - Which file: `-f`, then `$BEDROCK_ADMIN_CONFIG`, then `./bedrock.yaml`, then
   `~/.config/bedrock-admin/bedrock.yaml`. Flags win over environment variables, which win over the
   file.
-- The `id` is lowercase letters and digits with optional single `-`/`_` separators (1 to 20 letters and digits after stripping separators, starting and ending with a letter or digit), required (`configure` asks for it). Separators are stripped to a canonical id for every AWS resource name, IAM path, tag, S3 key and report key (so the AWS console shows the stripped form, and existing setups are unaffected), while the original spelling is preserved as `display_id` in reports, CLIs and the web app. Inputs accept either spelling and match on the canonical id. Each file is one setup; see
+- The `id` is required (`configure` asks for it). Each file is one setup; see
   [section 10](#10-the-id-several-setups-in-one-account).
+  - It is lowercase letters and digits with optional single `-`/`_` separators: 1 to 20 letters
+    and digits once the separators are stripped, starting and ending with a letter or digit.
+  - The stripped form is the canonical id, used in every AWS resource name, IAM path, tag, S3 key
+    and report key. So the AWS console shows the stripped form, and existing setups are unaffected.
+  - The original spelling is kept as `display_id` in reports, the CLIs and the web app. Inputs
+    accept either spelling and match on the canonical id.
 - The user's name is derived from the email unless `name:` is set, at most 30 characters. It names
   the role (`bedrock-user-<id>-<name>`) and the budget (`bedrock-<id>-<name>`).
 - The trigger is `limit_usd × pause_at_percent / 100`. Both are percentages on the budget, so the
   trigger follows the limit. `pause_at_percent` is 1 to 200. Forecast-based pauses and fixed-dollar
   thresholds are not offered: forecasts are noisy early in the month, and fixed amounts would not
   follow the limit.
-- `models:` is optional. When listed, personal roles may call only those models and the baseline models (`Config.AllowedModels`): each inference profile and its foundation model in every region (cross-region profiles route to several). The baseline is `models.toml` in the repository, built into `bedrock-admin` and `bedrock` with `go:embed` (each release pins its copy), so the Claude models the user CLI and Claude Code use always stay allowed; it lists each model with every prefix (`us.`, `eu.`, `global.`; an ID without a prefix gets all three) and the policy allows them all, since the user CLI picks the prefix from each user's region, which can differ from the setup's; Step 1.5 enables them all, calling another geography's `us.`/`eu.` profiles from us-east-1 or eu-central-1 (`Config.ModelRegion`), so users in any region find them enabled; `doctor`, `configure`, `bedrock doctor` and `bedrock models` use only the region's (`config.BaselineModels`: its `us.`/`eu.` prefix, or `global.` in other regions; a US or EU region can call the `global.` ones too, but they're the same models), and `export` drops the other baseline entries. When empty, they may call any Claude model except Fable, and `apply` still enables every baseline model (personal roles can't enable a model themselves) and `doctor` tests the region's. Listing a non-Claude or Fable model is a config error; `policy.AllowedModel` is the only rule on what may be listed (its wording is `policy.AllowedModelsText`), and the policy statements, budgets, usage and `Converse` test calls don't depend on the provider, so allowing other providers later means changing that rule. `bedrock-admin models` lists the region's inference profiles from every provider, `--filter` keeps those whose ID or name contains a text, and its USERS column marks what personal roles may call. Its REGIONS column shows the regions each allowed profile routes requests to, from `GetInferenceProfile` (`any` for `global.` profiles, which AWS reports only as the calling region). `configure` fills `models:` in a new file with the baseline models.
+- `models:` is optional.
+  - When listed, personal roles may call only those models and the baseline models
+    (`Config.AllowedModels`): each inference profile and its foundation model in every region
+    (cross-region profiles route to several).
+  - When empty, they may call any Claude model except Fable. `apply` still enables every baseline
+    model (personal roles can't enable a model themselves), and `doctor` tests the region's.
+  - The baseline is `models.toml` in the repository, built into `bedrock-admin` and `bedrock` with
+    `go:embed` (each release pins its copy), so the Claude models the user CLI and Claude Code use
+    always stay allowed. It lists each model with every prefix (`us.`, `eu.`, `global.`; an ID
+    without a prefix gets all three), and the policy allows them all, since the user CLI picks the
+    prefix from each user's region, which can differ from the setup's.
+  - Step 1.5 enables every baseline model, calling another geography's `us.`/`eu.` profiles from
+    us-east-1 or eu-central-1 (`config.ModelRegion`), so users in any region find them enabled.
+  - `doctor`, `configure`, `bedrock doctor` and `bedrock models` use only the region's baseline
+    models (`config.BaselineModels`: its `us.`/`eu.` prefix, or `global.` in other regions; a US or
+    EU region can call the `global.` ones too, but they're the same models). `export` drops the
+    other baseline entries, and `configure` fills `models:` in a new file with the region's.
+  - Listing a non-Claude or Fable model is a config error. `policy.AllowedModel` is the only rule on
+    what may be listed (its wording is `policy.AllowedModelsText`). The policy statements, budgets,
+    usage and `Converse` test calls don't depend on the provider, so allowing other providers later
+    means changing that rule.
+  - `bedrock-admin models` lists the region's inference profiles from every provider. `--filter`
+    keeps those whose ID or name contains a text, the USERS column marks what personal roles may
+    call, and the REGIONS column shows where each allowed profile routes requests, from
+    `GetInferenceProfile` (`any` for `global.` profiles, which AWS reports only as the calling
+    region).
+- `cost_export.tags` takes at most 49 tags (`config.MaxBucketTags`): S3 allows 50 on a bucket, and
+  `bedrock-admin:id` is one.
 - The full list of fields and defaults is in the
   [admin guide](admin-guide.md#2-create-bedrockyaml).
 
@@ -373,16 +406,19 @@ statement stays, so the user may use either:
   IAM users or keys. `aws:username` is case-sensitive, so `plan` warns when the name differs in case.
 - `apply` attaches the Step 1.9 policy `bedrock-iam-users-<id>` to the IAM user: `sts:AssumeRole`
   on the id's personal roles (each trust admits only its own IAM user), `iam:ListUserTags` on itself,
-  and the same deny as `bedrock-admin block`, so the access key can't call models directly. This needs no org admin. One managed policy instead of an inline one per user,
-  so removals are found with `ListEntitiesForPolicy`.
+  and the same deny as `bedrock-admin block`, so the access key can't call models directly. This
+  needs no org admin. It is one managed policy rather than an inline one per user, so removals are
+  found with `ListEntitiesForPolicy`.
 - It tags the IAM user like the personal role, `owner=<email>`, `product` and `bedrock-admin:id`, so
   the budget's `iamPrincipal/owner` filter counts the IAM user's direct Bedrock calls, the same as an
   SSO user's role. Billing records IAM principal tags only on Bedrock line items, so the IAM user's
   other AWS spend never reaches the budget. `bedrock configure access-key` writes the key to
   `~/.aws/credentials` as profile `bedrock-key`, and `bedrock setup --source-profile <key profile>`
   reads the email from the `owner` tag (or `--email`). The line `apply` prints is
-  `bedrock configure access-key && bedrock setup ... --source-profile bedrock-key --default-region <setup region>`, the region, used only when neither `--region` nor the key profile sets one. `export` rebuilds `iam_user:` from the tags. `usage` counts lines of an IAM user tagged
-  with a user's `owner` as that user's.
+  `bedrock configure access-key && bedrock setup ... --source-profile bedrock-key --default-region <setup region>`;
+  `--default-region` is used only when neither `--region` nor the key profile sets one. `export`
+  rebuilds `iam_user:` from the tags. `usage` counts lines of an IAM user tagged with a user's
+  `owner` as that user's.
 - The pause action's `IamActionDefinition` lists the IAM user in `Users` next to the role, so AWS
   Budgets attaches and detaches `bedrock-deny-<id>` on both. `apply` updates `Users` in place (no
   re-arm) and, when the user is paused, attaches or detaches the deny itself. `pause`/`unpause` act
@@ -395,35 +431,43 @@ statement stays, so the user may use either:
   policy is deleted when no user has `iam_user:` left; `uninstall` detaches it from every user and
   group first.
 
-`bedrock setup` writes an AWS profile that uses the SSO profile as `source_profile` and sets
-`role_session_name` to the SSO email. With `sso:` in `bedrock.yaml`, the line `apply` prints starts with
-`bedrock configure sso --start-url ... --sso-region ... --account ... [--role ...] --region ... &&`,
-which creates or reuses the SSO profile (`bedrock-sso`) and signs in through the SSO OIDC device
-flow, like `aws configure sso`; no user needs the AWS CLI. `bedrock-admin configure sso` creates the
-admin's SSO profile (`bedrock-admin`) the same way; `bedrock-admin configure` only reads it.
-Profile creation stays out of `setup` and `configure`, so each command does one thing.
-`bedrock login` and `bedrock-admin login` only sign in again. `bedrock whoami` and
-`bedrock-admin whoami` replace `aws sts get-caller-identity`. It first assumes the role once and, if that's denied (a wrong `--id`,
-or a user not onboarded yet), writes nothing. Without `--id` or `--role-arn`, it reuses the existing
-profile's role: the id when the ARN is `/bedrock-users/<id>/bedrock-user-<id>-...`, else the ARN.
-`bedrock doctor` prints its fixes as that command (`bedrock setup --id <id> --yes`). `bedrock doctor` checks each part. `bedrock claude` runs
-`claude -p` once with the profile, in a temporary empty `CLAUDE_CONFIG_DIR` (no tools, MCP servers,
-hooks or plugins), to show it works, then prints the Claude Code settings (`env` block, and
-`awsAuthRefresh` when the source profile signs in with SSO; an access key profile
-needs none). It also prints the values for the Claude desktop app's Amazon Bedrock settings (region, profile, AWS CLI
-path, model list). It never writes Claude Code's settings: the user adds them, or uses `/setup-bedrock`.
-`bedrock usage` reads the user's own budget (spend, forecast, the pause action's threshold) and the
-pause state (budget action status and the role's pause tags) with the personal role. The budget name
-comes from the profile's `role_arn`. It doesn't read the cost export, which holds everyone's spend:
-the spend per day and per model comes from the role's own daily usage file (see
-[Daily usage](#daily-usage)), found through the role's `bedrock-admin:usage` tag. `--days N` (1–62,
-default 14) picks the days; `--month YYYY-MM` shows one month's file without the budget.
-`bedrock models` reads the role's own `bedrock-invoke` policy (`policy.ListedModels`) and lists the
-allowed models the profile's region can call (`config.CallableModels`); when the policy allows any
-Claude model, or the role predates `GetRolePolicy`, it lists the region's baseline models.
-`bedrock doctor` tests the region's baseline models (`config.BaselineModels`), and `bedrock claude`
-takes its Opus, Sonnet and Haiku from them (`config.ClaudeModels`): the user CLI embeds the same
-`models.toml`.
+### The user CLI
+
+Each `bedrock` command does one thing; the [user guide](user-guide.md) has the steps.
+
+- **Profiles.** `bedrock setup` writes an AWS profile that uses the SSO profile as `source_profile`
+  and sets `role_session_name` to the SSO email. Profile creation stays out of `setup`:
+  - With `sso:` in `bedrock.yaml`, the line `apply` prints starts with
+    `bedrock configure sso --start-url ... --sso-region ... --account ... [--role ...] --region ... &&`.
+    It creates or reuses the SSO profile (`bedrock-sso`) and signs in through the SSO OIDC device
+    flow, like `aws configure sso`, so no user needs the AWS CLI.
+  - `bedrock-admin configure sso` creates the admin's SSO profile (`bedrock-admin`) the same way;
+    `bedrock-admin configure` only reads it.
+  - `bedrock login` and `bedrock-admin login` only sign in again. `bedrock whoami` and
+    `bedrock-admin whoami` replace `aws sts get-caller-identity`.
+- **`setup`** first assumes the role once and, if that's denied (a wrong `--id`, or a user not
+  onboarded yet), writes nothing. Without `--id` or `--role-arn`, it reuses the existing profile's
+  role: the id when the ARN is `/bedrock-users/<id>/bedrock-user-<id>-...`, else the ARN.
+  `bedrock doctor` checks each part and prints its fixes as that command
+  (`bedrock setup --id <id> --yes`).
+- **`claude`** runs `claude -p` once with the profile, in a temporary empty `CLAUDE_CONFIG_DIR`
+  (no tools, MCP servers, hooks or plugins), to show it works. It then prints the Claude Code
+  settings (the `env` block, and `awsAuthRefresh` when the source profile signs in with SSO; an
+  access key profile needs none) and the values for the Claude desktop app's Amazon Bedrock settings
+  (region, profile, AWS CLI path, model list). It never writes Claude Code's settings: the user adds
+  them, or uses `/setup-bedrock`.
+- **`usage`** reads, with the personal role, the user's own budget (spend, forecast, the pause
+  action's threshold) and pause state (the budget action's status and the role's pause tags). The
+  budget name comes from the profile's `role_arn`. It doesn't read the cost export, which holds
+  everyone's spend: the spend per day and per model comes from the role's own daily usage file
+  (see [Daily usage](#daily-usage)), found through the role's `bedrock-admin:usage` tag. `--days N`
+  (1–62, default 14) picks the days; `--month YYYY-MM` shows one month's file without the budget.
+- **Models.** The user CLI embeds the same `models.toml`. `bedrock models` reads the role's own
+  `bedrock-invoke` policy (`policy.ListedModels`) and lists the allowed models the profile's region
+  can call (`config.CallableModels`); when the policy allows any Claude model, or the role predates
+  `GetRolePolicy`, it lists the region's baseline models. `bedrock doctor` tests the region's
+  baseline models (`config.BaselineModels`), and `bedrock claude` takes its Opus, Sonnet and Haiku
+  from them (`config.ClaudeModels`).
 
 ## 6. Budgets and the pause
 
@@ -504,8 +548,8 @@ pause.
 ## 8. The monthly Lambda, snapshots and central reports
 
 A Go Lambda, `cmd/monthly-unpause`, runs at 06:00 UTC on the 1st of each month
-(EventBridge Scheduler, `cron(0 6 1 * ? *)`). For every pause action on a `bedrock-*` budget in
-the account:
+(EventBridge Scheduler, `cron(0 6 1 * ? *)`). For every pause action on one of its id's budgets
+(`bedrock-<id>-*`):
 
 1. It saves a snapshot of the month that just ended.
 2. It re-arms each pause action that is paused (over the limit) or off: it reverses the action if
@@ -584,38 +628,43 @@ role to the account (`fleet account set`, below).
 | Global (central) admin | Everything | The bucket's account | Everything, and the groups |
 
 - **Bucket** (`fleet init`, in the central admin's account): public access blocked,
-  `BucketOwnerEnforced`, versioning on, SSE-S3, no lifecycle (reports are kept). The bucket policy
-  allows `s3:PutObject` on `arn:aws:s3:::<bucket>/${aws:PrincipalAccount}/*` to principals of one
-  organization (`aws:PrincipalOrgID`, default: the caller's, read with `DescribeOrganization`) or to
-  listed accounts, and no reads to them (one read path less to secure: a setup's own view is
-  `usage`); it delegates `s3:GetObject` and `s3:ListBucket` to the
-  owner's access points (Principal `*` with `s3:DataAccessPointAccount` = the owner, AWS's
-  delegation pattern: across accounts only an access point policy can grant through it, while in
-  the owner's account an IAM policy can too, so each access point policy denies the rest), and denies requests
-  without TLS. Setups can't read or list the bucket, or write another account's prefix. `fleet init` refuses a bucket tagged `bedrock-admin:id` (a setup's cost
-  export bucket), and tags its bucket `bedrock-admin:report-bucket`: without `--bucket`, `fleet init`
-  and `fleet report` list the account's buckets (`ListBuckets`, `GetBucketTagging`) and use the one
-  tagged bucket, in its own region; with several they ask for `--bucket`. With none, `fleet init`
-  creates `bedrock-reports-<account>` (in `--region`, else the profile's region, else the region of
-  the file given with `-f`) and `fleet report` stops. `fleet` reads a `bedrock.yaml` only when `-f`
-  is given, and takes only its `profile:` and `region:`.
-- **Fleet groups** (`internal/fleet.Group`, schema 1, `bedrock-fleet group`): the single
-  source of truth is `s3://<bucket>/_groups/<group>.json`: name, members (an account, for all its
-  setups, or `account/id`), readers (IAM role or user ARNs, checked: 12-digit account, no
-  wildcard; also the group's admins in the [web app](#fleet-web-app)) and the access point ARN. Each group has one
-  access point, `bedrock-<group>`, in the bucket's account and region, public access blocked, no
-  tags. Its policy allows the readers `s3:GetObject` on `<account>/*` (account members) or
-  `<account>/<id>.json` and `<account>/<id>/usage/*` (setup members) and on `_groups/<group>.json`,
-  and `s3:ListBucket` with `s3:prefix` limited to those prefixes, and denies everyone (`Principal`
-  `*`) any other `s3:GetObject` (`NotResource`) or `s3:ListBucket` (`StringNotLike` on `s3:prefix`)
-  through the access point, since a principal of the bucket's own account needs no policy grant;
-  without readers only the denials stay. `group add`
-  merges into the group and `group remove` takes entries away or, with none, deletes the access
-  point and then the file; both build a plan (`--dry-run`, `--yes`) like `fleet init`, which
-  reconciles every group's access point and policy with its file (drift is put back, a `bedrock-*`
-  access point of the bucket with no group is deleted, an unreadable group file is a problem and
-  its access point is left). `group add` refuses a bucket whose policy lacks the delegation
-  statement (run `fleet init`), and an access point of the name on another bucket.
+  `BucketOwnerEnforced`, versioning on, SSE-S3, no lifecycle (reports are kept).
+  - The bucket policy allows `s3:PutObject` on `arn:aws:s3:::<bucket>/${aws:PrincipalAccount}/*`
+    to principals of one organization (`aws:PrincipalOrgID`, default: the caller's, read with
+    `DescribeOrganization`) or to listed accounts, and no reads to them (one read path less to
+    secure: a setup's own view is `usage`). Setups can't read or list the bucket, or write another
+    account's prefix. It denies requests without TLS.
+  - It delegates `s3:GetObject` and `s3:ListBucket` to the owner's access points (Principal `*`
+    with `s3:DataAccessPointAccount` = the owner, AWS's delegation pattern). Across accounts only an
+    access point policy can grant through it, while in the owner's account an IAM policy can too, so
+    each access point policy denies the rest.
+  - `fleet init` refuses a bucket tagged `bedrock-admin:id` (a setup's cost export bucket), and tags
+    its bucket `bedrock-admin:report-bucket`. Without `--bucket`, `fleet init` and `fleet report`
+    list the account's buckets (`ListBuckets`, `GetBucketTagging`) and use the one tagged bucket, in
+    its own region; with several they ask for `--bucket`. With none, `fleet init` creates
+    `bedrock-reports-<account>` (in `--region`, else the profile's region, else the region of the
+    file given with `-f`) and `fleet report` stops.
+  - `fleet` reads a `bedrock.yaml` only when `-f` is given, and takes only its `profile:` and
+    `region:`.
+- **Fleet groups** (`internal/fleet.Group`, schema 1, `bedrock-fleet group`): the single source of
+  truth is `s3://<bucket>/_groups/<group>.json`: name, members (an account, for all its setups, or
+  `account/id`), readers (IAM role or user ARNs, checked: 12-digit account, no wildcard; also the
+  group's admins in the [web app](#fleet-web-app)) and the access point ARN. Setup members are
+  stored with the canonical id (`fleet.ParseMember`), whatever spelling was given.
+  - Each group has one access point, `bedrock-<group>`, in the bucket's account and region, public
+    access blocked, no tags. Its policy allows the readers `s3:GetObject` on `<account>/*` (account
+    members) or `<account>/<id>.json` and `<account>/<id>/usage/*` (setup members) and on
+    `_groups/<group>.json`, and `s3:ListBucket` with `s3:prefix` limited to those prefixes.
+  - It also denies everyone (`Principal` `*`) any other `s3:GetObject` (`NotResource`) or
+    `s3:ListBucket` (`StringNotLike` on `s3:prefix`) through the access point, since a principal of
+    the bucket's own account needs no policy grant. Without readers only the denials stay.
+  - `group add` merges into the group. `group remove` takes entries away or, with none, deletes the
+    access point and then the file. Both build a plan (`--dry-run`, `--yes`) like `fleet init`.
+  - `fleet init` reconciles every group's access point and policy with its file: drift is put back,
+    a `bedrock-*` access point of the bucket with no group is deleted, and an unreadable group file
+    is a problem whose access point is left.
+  - `group add` refuses a bucket whose policy lacks the delegation statement (run `fleet init`), and
+    an access point of the name on another bucket.
 - **Discovery**: the central admin lists the groups (`fleet group list`, `show`, `fleet report --by
   group`: one line per group with members, installed setups, onboarded and active users and
   spend; a setup counts in each of its groups) and gives readers the access point ARN, which
@@ -624,179 +673,225 @@ role to the account (`fleet account set`, below).
   `~/.config/bedrock-admin/fleet-groups.json` (0600). Their `fleet group list` shows the saved
   groups and whether each is still readable; `fleet report --group` (shell completion: saved
   groups, and the bucket's for the owner) switches.
-- **Report** (`internal/fleet.Report`, schema 1): `s3://<bucket>/<account>/<id>.json` with the id,
-  region, `bedrock-admin` version, default product, status (`active`, `uninstalled` or `moved`, with `moved_to`), source (`apply`, `lambda`,
-  `uninstall` or `move`), time, default limit, pause and alert percentages, `models:`, web search, user counts
-  (onboarded, set up, paused, with an IAM user), the month and the sum of the id's budgets' actual
-  spend, and the same counts and spend per product (the product tag on each user's role, else the
-  setup's), and `include_emails`. Unless `include_emails: false`, also each user's email, kind,
-  product, set up and paused. `include_emails` defaults to true (`config.Report.Emails`); it was false
-  before, so an upgraded setup starts sending emails on its next `apply`. `REPORT_SETUP` always
-  carries `include_emails`, so `export` can tell an explicit `false` (kept) from an older Lambda's
-  missing one (left unset, the new default). The field is additive: the schema stays 1.
-- **Fleet usage** (`internal/usage.FleetUsage`, schema 1): `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`,
-  rewritten by the daily run: `month`, `as_of` (the newest charge's hour), `updated_at` (when the
-  run wrote it), `export_at` (when AWS last wrote the export it read), per day the active users (at least $0.01 that day)
-  and tracked spend, overall and per product, and per product the month's active users, onboarded
-  users and tracked spend. With `include_emails` (the default) also `people`: each user's
-  personal role name (`bedrock-user-<id>-<name>`), month's tracked spend, days and models, for
-  the web app's My usage; without it, nothing per person. The product is the role's `product` tag,
-  else the setup's.
-- **Senders**: `apply` after a run with no failures, `uninstall` (status `uninstalled`) and `move` (status `moved`, on the old id), with
-  the admin's credentials; a failure is a warning. The Lambda, in its daily run (`bedrock-daily-<id>`,
-  input `{"action":"daily"}`; `{"action":"report"}` sends only the report). `apply` passes it
-  the setup part as the `REPORT_SETUP` environment variable (`fleet.Setup` as JSON) and grants its
-  role `s3:PutObject` on `<bucket>/<account>/*`, plus `iam:GetRole` on the id's personal roles. With
-  `report:` removed, `apply` removes the variable and the permission; the daily schedule stays for
-  the users' files. `apply` deletes the old `bedrock-daily-report-<id>` schedule of earlier versions.
-- **Reading**: `fleet report` resolves its tier first. The bucket's owner (the profile's account
-  has the tagged bucket, or may list all of `--bucket`) reads it all, or with `--group` what that group sees.
-  Without `--bucket` anyone else reads their default saved group through its access point (the
-  client in the access point's region, the ARN as the bucket). With `--bucket`, a list of the whole
-  bucket that is denied is an error pointing a setup's admin to `bedrock-admin usage` and to a
-  group for a fleet view. Every view then works the same
-  on the scope (`fleet.Scope`: prefixes to list and keys to read). Reads run with bounded
-  concurrency (8); a key or prefix that can't be read is a problem listed under the table, not a
-  failure, so one bad member doesn't hide the others (S3 answers 403 for a missing key without
-  `s3:ListBucket`, so that reads as "not reported yet, or not readable"). It lists the latest
-  report of each setup; it skips `_groups/`, objects whose content doesn't match their key, and keys
-  below `<account>/<id>/`. Its `ACTIVE`
-  column is the active and onboarded users of the setup's usage file for this month. Its `SPEND`
-  (and each product's) is that file's tracked spend when its month is the report's and its `updated_at` is at most 2 days
-  older than the report (and its `export_at` at most 2 days older than its `updated_at`) (`spend_from: usage` in `--json`), else the report's budget spend, which counts a person in two
-  setups of one account in both, since budgets filter by email only. It adds a
-  `NAME` column when `organizations:ListAccounts` works, and notes setups with product `bedrock`, the
-  old default of `configure`, which now requires `--product`. It shows counts, never users, so its
-  length grows with setups, not users. A summary block comes first (`fleet.SummarizeFleet`): the
-  month's tracked spend, forecast and the compare month to date; active, onboarded, near-limit and
-  paused users; setups, accounts, regions called from, stale and silent setups. Each setup row adds
-  `FORECAST` and `VS <month>` (`fleet.StatsOf`), and `stale` replaces the status after 25 hours
-  without a report. `daily run stopped` replaces it when the usage file's `updated_at` (or, for
-  older files, its S3 LastModified) is over 2 days behind the newest file or the setup's own report
-  (`fleet.StoppedUsage`; in the current month a setup without a file yet is checked with its
-  report's month's file), and `export stopped` when its `export_at` is over 2 days behind its
-  `updated_at`, or missing altogether more than 2 days into the month on a modern daily run; a note says since when (or that no export was written for the month), and the JSON lists them under `stopped`. The last charge
-  (`as_of`) doesn't count: a setup with little use has an old one. `--by user` lists users, one line each (account, id, email,
-  product, kind, set up, paused, regions called from, budget spend and limit, forecast), of the active setups in the `--account` accounts only (required; with `--id` and `--product` to narrow), plus a line per setup that sends counts only on why
-  (`include_emails` false, or missing: an older version). It refuses `--format`, which holds no
-  emails; `--json` without `--by` still has every report's `people`, for scripts.
-  `--by product` and `--by day` (with `--product` and `--month`) read every setup's usage file for the
-  month, including uninstalled setups', and sum them per product or per day; days from the billing time
-  (`fleet.UsageAsOf`: the newest `as_of` among files written within 2 days of the newest, held back
-  to the oldest `export_at`) on are partial. Active setups without a file are listed. `--by month` reads
-  the usage files of the last `--months` months (6 by default, up to 24, ending at `--month`) and
-  sums each month's products; the current month is partial. `--by region` and `--by model` sum the
-  usage files' per-product region and model splits; `--by model --months N` ranks the models in each
-  month (`fleet.RankModels`) with their move. `--call-region` keeps the spend called from one region
-  (not with `--by model` or `user`: the files hold no region × model or per-user region split).
+- **Report** (`internal/fleet.Report`, schema 1): `s3://<bucket>/<account>/<id>.json`.
+  - It holds the id (and `display_id`, the spelling with separators), region, `bedrock-admin`
+    version, default product, status (`active`, `uninstalled` or `moved`, with `moved_to`), source
+    (`apply`, `lambda`, `uninstall` or `move`), time, default limit, pause and alert percentages,
+    `models:`, web search, and `shared_with` and `export_readers` for a shared cost export.
+  - Counts: users (onboarded, set up, paused, with an IAM user), the month and the sum of the id's
+    budgets' actual spend, and the same counts and spend per product (the product tag on each
+    user's role, else the setup's).
+  - `include_emails`, and unless it is false, each user's email, personal role name (so a user
+    signed in to the web app finds their own row), kind, product, set up, paused, budget spend and
+    limit, and regions called from.
+  - `include_emails` defaults to true (`config.Report.Emails`); it was false before, so an upgraded
+    setup starts sending emails on its next `apply`. `REPORT_SETUP` always carries `include_emails`,
+    so `export` can tell an explicit `false` (kept) from an older Lambda's missing one (left unset,
+    the new default). New fields are additive: the schema stays 1.
+- **Fleet usage** (`internal/usage.FleetUsage`, schema 1):
+  `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`, rewritten by the daily run.
+  - `month`, `as_of` (the newest charge's hour), `updated_at` (when the run wrote it) and
+    `export_at` (when AWS last wrote the export it read).
+  - Per day, the active users (at least $0.01 that day) and tracked spend, overall and per product.
+  - Per product, the month's active users, onboarded users and tracked spend, and its split by
+    region called from and by model. The product is the role's `product` tag, else the setup's.
+  - With `include_emails` (the default), also `people`: each user's personal role name
+    (`bedrock-user-<id>-<name>`), month's tracked spend, days and models, for the web app's My
+    usage. Without it, nothing per person.
+- **Senders**:
+  - `apply` after a run with no failures, `uninstall` (status `uninstalled`) and `move` (status
+    `moved`, on the old id), with the admin's credentials; a failure is a warning.
+  - The Lambda, in its daily run (`bedrock-daily-<id>`, input `{"action":"daily"}`;
+    `{"action":"report"}` sends only the report). `apply` passes it the setup part as the
+    `REPORT_SETUP` environment variable (`fleet.Setup` as JSON) and grants its role `s3:PutObject`
+    on `<bucket>/<account>/*`, plus `iam:GetRole` on the id's personal roles.
+  - With `report:` removed, `apply` removes the variable and the permission; the daily schedule
+    stays for the users' files. `apply` deletes the old `bedrock-daily-report-<id>` schedule of
+    earlier versions.
+- **Reading**: `fleet report` resolves its tier first, then every view works the same on the scope
+  (`fleet.Scope`: prefixes to list and keys to read).
+  - The bucket's owner (the profile's account has the tagged bucket, or may list all of
+    `--bucket`) reads it all, or with `--group` what that group sees. Without `--bucket` anyone else
+    reads their default saved group through its access point (the client in the access point's
+    region, the ARN as the bucket). With `--bucket`, a denied list of the whole bucket is an error
+    pointing a setup's admin to `bedrock-admin usage` and to a group for a fleet view.
+  - Reads run with bounded concurrency (8). A key or prefix that can't be read is a problem listed
+    under the table, not a failure, so one bad member doesn't hide the others. S3 answers 403 for a
+    missing key without `s3:ListBucket`, so that reads as "not reported yet, or not readable".
+  - It lists the latest report of each setup. It skips `_groups/`, objects whose content doesn't
+    match their key, and keys below `<account>/<id>/`.
+- **The setup table** shows counts, never users, so its length grows with setups, not users.
+  - A summary block comes first (`fleet.SummarizeFleet`): the month's tracked spend, forecast and
+    the compare month to date; active, onboarded, near-limit and paused users; setups, accounts,
+    regions called from, stale and silent setups.
+  - `ACTIVE` is the active and onboarded users of the setup's usage file for this month. Each row
+    adds `FORECAST` and `VS <month>` (`fleet.StatsOf`).
+  - `SPEND` (and each product's) is the usage file's tracked spend when its month is the report's,
+    its `updated_at` is at most 2 days older than the report, and its `export_at` is at most 2 days
+    older than its `updated_at` (`spend_from: usage` in `--json`). Otherwise it is the report's
+    budget spend, which counts a person in two setups of one account in both, since budgets filter
+    by email only.
+  - It adds a `NAME` column when `organizations:ListAccounts` works, and notes setups with product
+    `bedrock`, the old default of `configure`, which now requires `--product`.
+  - The highest spend comes first; `--sort set-up|onboarded|forecast` orders by those counts or the
+    forecast instead (setups without daily usage last; ties by account and id).
+  - Uninstalled and moved setups are hidden from the table (and its `--json`) after the month they
+    last reported, with a note; `--all` shows them.
+- **Status**: `stale` replaces a setup's status after 25 hours without a report.
+  - `daily run stopped` replaces it when the usage file's `updated_at` (or, for older files, its S3
+    LastModified) is over 2 days behind the newest file or the setup's own report
+    (`fleet.StoppedUsage`; in the current month a setup without a file yet is checked with its
+    report's month's file).
+  - `export stopped` replaces it when the file's `export_at` is over 2 days behind its
+    `updated_at`, or is missing more than 2 days into the month on a modern daily run.
+  - A note says since when (or that no export was written for the month), and the JSON lists them
+    under `stopped`. The last charge (`as_of`) doesn't count: a setup with little use has an old
+    one.
+- **Other views**:
+  - `--by user` lists users, one line each (account, id, email, product, kind, set up, paused,
+    regions called from, budget spend and limit, forecast), of the active setups in the
+    `--account` accounts only (required; `--id` and `--product` narrow it). A setup that sends
+    counts only gets one line saying why (`include_emails` false, or missing: an older version).
+    It refuses `--format`, which holds no emails; `--json` without `--by` still has every report's
+    `people`, for scripts.
+  - `--by product` and `--by day` (with `--product` and `--month`) read every setup's usage file
+    for the month, including uninstalled setups', and sum them per product or per day. Days from
+    the billing time on are partial (`fleet.UsageAsOf`: the newest `as_of` among files written
+    within 2 days of the newest, held back to the oldest `export_at`). Active setups without a file
+    are listed.
+  - `--by month` reads the usage files of the last `--months` months (6 by default, up to 24,
+    ending at `--month`) and sums each month's products; the current month is partial.
+  - `--by region` and `--by model` sum the usage files' per-product region and model splits;
+    `--by model --months N` ranks the models in each month (`fleet.RankModels`) with their move.
+    `--call-region` keeps the spend called from one region (not with `--by model` or `user`: the
+    files hold no region × model or per-user region split).
+  - `fleet show <account>/<id>` (`fleet.Detail`) prints one setup: its reported configuration, the
+    summary, daily (with running totals), product, region and model splits, and its users.
+- **Filters and formats**: `--account` and `--id` (repeatable, both must match) keep only those
+  setups before any view; an unknown account or id is an error listing the known ones.
+  - The text tables of setups and users leave out a column a filter fixes to one value (`ACCOUNT`
+    and `NAME` with one `--account`, `ID` with one `--id`, `PRODUCT` with `--by user --product`);
+    csv and markdown, read without the command, keep them.
+  - `--format csv|markdown` prints any view to share: plain numbers, no bars, `ACTIVE` split into
+    active and onboarded, a `PARTIAL` column, no users or emails; csv is the main table only.
 - **Comparisons and forecasts** (`internal/fleet/analytics.go`, shared by the CLI and the web app so
-  both show the same numbers): `--compare YYYY-MM` (one month) cuts the compare month to the same day
-  when the month shown is the current one (`fleet.Through`, `fleet.CompareDay`; `usage.CutTo` for
-  `bedrock-admin usage`), so a month so far is never set against a whole month; a past month is
-  compared with the whole compare month. Active users stay whole-month counts. The forecast is end
-  of month only: the tracked spend of the complete days, scaled to the month's days; none before
-  the first full day. A user's forecast scales their budget spend by the elapsed part of the month
-  when the report was sent. `fleet show <account>/<id>` (`fleet.Detail`) prints one setup: its
-  reported configuration, the summary, daily (with running totals), product, region and model splits,
-  and its users.
+  both show the same numbers):
+  - `--compare YYYY-MM` (one month) cuts the compare month to the same day when the month shown is
+    the current one (`fleet.Through`, `fleet.CompareDay`; `usage.CutTo` for `bedrock-admin usage`),
+    so a month so far is never set against a whole month. A past month is compared with the whole
+    compare month. Active users stay whole-month counts.
+  - The forecast is end of month only: the tracked spend of the complete days, scaled to the
+    month's days; none before the first full day. A user's forecast scales their budget spend by
+    the elapsed part of the month when the report was sent.
 - **Region called from**: the cost export's `product_region_code`, else `product['region']`
   (`unknown` when neither). It is the region billed: with cross-region inference the region the call
   was sent to, not where the model ran. Only the daily Lambda reads the export, so a report sent by
   `apply` has no users' regions until the next daily run.
-  `--format csv|markdown` prints any of these views to share: plain numbers, no bars, `ACTIVE`
-  split into active and onboarded, a `PARTIAL` column, no users or emails; csv is the main table only.
-  `--account` and `--id` (repeatable, both must match) keep only those setups before any view; an
-  unknown account or id is an error listing the known ones. The text tables of setups and users
-  leave out a column a filter fixes to one value (`ACCOUNT` and `NAME` with one `--account`, `ID`
-  with one `--id`, `PRODUCT` with `--by user --product`); csv and markdown, read without the
-  command, keep them. The setup table puts the highest
-  spend first; `--sort set-up|onboarded|forecast` orders it by those counts or the forecast instead
-  (setups without daily usage last; ties by account and id).
-  Uninstalled and moved setups are hidden from the setup table (and its `--json`) after the month
-  they last reported, with a note; `--all` shows them.
 - The report's `region` is in the file so neither the CLI nor the Lambda needs to read the bucket's
   location across accounts.
-- Readers of both tiers (and the web app's account admins) see users' emails in their scope where the setup sends them
-  (`include_emails`): a group's reads are of the same objects.
+- Readers of both tiers (and the web app's account admins) see users' emails in their scope where
+  the setup sends them (`include_emails`): a group's reads are of the same objects.
 
 ### Fleet web app
 
-`cmd/bedrock-fleet-web` serves the views of `fleet report` on the web, with AWS sign-in
-([fleet-web-guide.md](fleet-web-guide.md)). It has four roles: global admins, group admins,
-account admins and Bedrock users (My usage, `/me`). Everyone signed in can open `/profile`, which shows the STS-verified identity and lists each mapping it matched (from the same `data.Explain` that decides access), so "why can't I see Z" is answerable without logs. A setup's admin uses `bedrock-admin usage`; for a web view
-of their account, or of one setup in it (an account can host several), the central admin maps
-their IAM role to it with `bedrock-fleet account set <account>[/<id>] --role <arn>
-[--name <n>]`, stored as one file per account, `_accounts/<account>.json`, in the report bucket
-(schema, account, name, the account-wide roles, a `setups` map of `<id>` → `{roles}`,
-updated_at; written only by the bucket's account, like `_groups/`, so one writer per file keeps an
-update a simple read-modify-write). A mapping needs no access point and no AWS reader: only the
-app, which reads the whole bucket, enforces it, so it grants web access only and the CLI has no
-account-admin view. Roles resolve global > group > account; a person's account scope is the union
-of their account-wide and per-setup grants, and with a group mapping the union of both, never
-more. An account admin sees their accounts' (or setups') setups and those setups' users on every
-report page, the dashboard, the setup pages, search and the attention list, but not `/groups`
-(403), `/access` or `/audit`; another account or setup in a filter is a 400 and another setup's
-page a 404 (also a sibling setup of the same account, for a per-setup admin), in HTML, JSON and CSV
-alike. Non-global admins get only the name of the mappings that grant them something, never other
-setups' roles. A mapping's name
-names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
+`cmd/bedrock-fleet-web` serves the views of `fleet report` on the web, with AWS sign-in. The
+[web app guide](fleet-web-guide.md) covers running it and its pages; this section covers how it
+works.
+
+It has four roles: global admins, group admins, account admins and Bedrock users (My usage,
+`/me`). Everyone signed in can open `/profile`, which shows the STS-verified identity and each
+mapping it matched (from the same `data.Explain` that decides access), so "why can't I see Z" is
+answerable without logs.
+
+**Account admins.** A setup's admin uses `bedrock-admin usage`. For a web view of their account, or
+of one setup in it (an account can host several), the central admin maps their IAM role to it with
+`bedrock-fleet account set <account>[/<id>] --role <arn> [--name <n>]`.
+
+- The mapping is one file per account, `_accounts/<account>.json`, in the report bucket: schema,
+  account, name, the account-wide roles, a `setups` map of `<id>` → `{roles}`, and `updated_at`.
+  Like `_groups/`, only the bucket's account writes it, so one writer per file keeps an update a
+  simple read-modify-write.
+- A mapping needs no access point and no AWS reader: only the app, which reads the whole bucket,
+  enforces it. So it grants web access only, and the CLI has no account-admin view.
+- An account admin sees their accounts' (or setups') setups and those setups' users on every report
+  page, the dashboard, the setup pages, search and the attention list, but not `/groups` (403),
+  `/access` or `/audit`. Another account or setup in a filter is a 400, and another setup's page a
+  404 (also a sibling setup of the same account, for a per-setup admin), in HTML, JSON and CSV
+  alike.
+- Non-global admins get only the name of the mappings that grant them something, never other
+  setups' roles. A mapping's name names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES`
+  names it too.
 
 - **Binary**: Go, reusing `internal/fleet` (reports, groups, scopes, and the views' sums, so the CLI
   and the app show the same numbers) and `internal/usage`; one static, distroless, non-root image.
-  `bedrock-fleet-web policy` prints the app's IAM policy. Packages under `internal/fleetweb/`: `store`,
-  `ingest`, `data`, `auth`, `web`, `config`.
-- **Authentication** (`auth`): AWS sign-in, the way Vault and EKS check AWS identities, so it
-  works on every platform without an identity provider or load balancer feature, and people use
-  the AWS identity they already have. `bedrock-fleet web login` and `bedrock web login`
-  (`internal/weblogin`) sign an `sts:GetCallerIdentity` request with the caller's credentials
-  without sending it; the signature covers an `X-Bedrock-Fleet-Server` header with the app's base
-  URL and a random nonce. They POST it to `/api/login/aws`. The app accepts only official STS
-  hosts (`sts.amazonaws.com`, or `sts.<region>.amazonaws.com` for a region in
-  `BEDROCK_FLEET_STS_REGIONS`), a header equal to its base URL, a date within 5 minutes and an
-  unused nonce (`fleet_login_nonces`, `INSERT ... ON CONFLICT DO NOTHING`, so a replay on another
-  replica fails too). It replays the request to STS, which checks the signature and answers with
-  the account, ARN and user ID, and returns a one-time code (60 seconds; `fleet_login_codes`, taken
-  with `DELETE ... RETURNING`, so it works once across replicas); the browser exchanges it at
-  `/login/aws` for the session. The caller's credentials never reach the app, the request can only
-  identify them, and the app's own role needs no STS rights. The principal is the account, the
-  role ARN (`arn:aws:iam::<account>:role/<name>`, from the assumed-role ARN, path dropped) or IAM
-  user ARN, and the session name. The session is an AES-GCM sealed cookie (`__Host-`, `HttpOnly`,
-  `SameSite=Lax`, `Secure` over https) holding only that (plus an optional `view_as_group`
-  read-only preview target for global admins, cleared on sign-out and fresh sign-in and
-  narrowed through the same RBAC path), for `BEDROCK_FLEET_SESSION_TTL` (8h).
-  Sign-out is a POST with a CSRF token and an Origin check; a token that doesn't match (a tab from
-  an older session) lands on `GET /logout`, which asks again with the session's token. Removing someone's AWS access doesn't
-  end a session they have (accepted: sessions are short, and the mappings apply on each request).
-  Sign-ins, denials and sign-outs are audited with the role ARN and session name. A local sign-in
-  as a fixed role (`BEDROCK_FLEET_DEV_ROLE`) replaces AWS sign-in for development and refuses a
-  non-loopback listen address; `BEDROCK_FLEET_STS_ENDPOINT` (tests only, logged as a warning)
-  points the check at a fake STS. `BEDROCK_FLEET_NOW` (tests only, logged as a warning) starts the
-  app's and `bedrock-fleet`'s clock at a fixed time, for month-boundary tests; sign-in and sessions
-  keep the real clock.
+  `bedrock-fleet-web policy` prints the app's IAM policy. Packages under `internal/fleetweb/`:
+  `store`, `ingest`, `data`, `auth`, `web`, `config`. `bedrock-admin` doesn't link
+  `internal/fleetweb` (a test checks it).
+- **Authentication** (`auth`): AWS sign-in, the way Vault and EKS check AWS identities, so it works
+  on every platform without an identity provider or load balancer feature, and people use the AWS
+  identity they already have.
+  - `bedrock-fleet web login` and `bedrock web login` (`internal/weblogin`) sign an
+    `sts:GetCallerIdentity` request with the caller's credentials without sending it. The signature
+    covers an `X-Bedrock-Fleet-Server` header with the app's base URL and a random nonce. They POST
+    it to `/api/login/aws`.
+  - The app accepts only official STS hosts (`sts.amazonaws.com`, or `sts.<region>.amazonaws.com`
+    for a region in `BEDROCK_FLEET_STS_REGIONS`), a header equal to its base URL, a date within 5
+    minutes and an unused nonce (`fleet_login_nonces`, `INSERT ... ON CONFLICT DO NOTHING`, so a
+    replay on another replica fails too).
+  - It replays the request to STS, which checks the signature and answers with the account, ARN and
+    user ID. It returns a one-time code (60 seconds; `fleet_login_codes`, taken with
+    `DELETE ... RETURNING`, so it works once across replicas), which the browser exchanges at
+    `/login/aws` for the session.
+  - The caller's credentials never reach the app, the request can only identify them, and the app's
+    own role needs no STS rights.
+  - The principal is the account, the role ARN (`arn:aws:iam::<account>:role/<name>`, from the
+    assumed-role ARN, path dropped) or IAM user ARN, and the session name.
+  - The session is an AES-GCM sealed cookie (`__Host-bedrock-fleet`, `HttpOnly`, `SameSite=Lax`,
+    `Secure` over https; over plain http `bedrock-fleet-<port>`, since cookies ignore the port and
+    two local apps would sign each other out) for `BEDROCK_FLEET_SESSION_TTL` (8h). It holds only
+    the principal, plus an optional `view_as_group`: a global admin's read-only preview of a group
+    admin's view, narrowed through the same authorization path and cleared on sign-out and on a
+    fresh sign-in.
+  - Sign-out is a POST with a CSRF token and an Origin check. A token that doesn't match (a tab from
+    an older session) lands on `GET /logout`, which asks again with the session's token.
+  - Removing someone's AWS access doesn't end a session they have (accepted: sessions are short,
+    and the mappings apply on each request).
+  - Sign-ins, denials and sign-outs are audited with the role ARN and session name.
+  - For development and tests: a local sign-in as a fixed role (`BEDROCK_FLEET_DEV_ROLE`) replaces
+    AWS sign-in and refuses a non-loopback listen address. `BEDROCK_FLEET_STS_ENDPOINT` points the
+    check at a fake STS, and `BEDROCK_FLEET_NOW` starts the app's and `bedrock-fleet`'s clock at a
+    fixed time, for month-boundary tests (sign-in and sessions keep the real clock). Both are for
+    tests only and logged as a warning.
 - **Authorization** (`data.Resolve`, `Snapshot.For`): roles come from the session's role ARN,
-  matched exactly or by a glob (`*`, in the role name only) by `fleet.MatchRole`: a role in
-  `BEDROCK_FLEET_GLOBAL_ROLES` makes a global admin, a group's `readers` a group admin, an account
-  mapping's `roles` an account or setup admin (the role must be in that account); several give the
-  union. A personal role `bedrock-user-<id>-<name>` whose account has a setup `<id>` in the fleet
-  makes a Bedrock user, who sees only their own row (`/me`; other pages redirect there, and the API
-  and CSV answer 403). They are resolved again on each request against the current `_groups` and
-  `_accounts` files, so a change takes effect at the next sync, for people already signed in too.
-  Every view, filter, CSV and error message works on the caller's view only: the snapshot cut to
-  the union of their scopes (`fleet.Scope.Allows`), with only those groups. A `group` filter outside
-  them is a 400; an unknown account lists only accounts in scope. No access is a 403 page, showing
-  the ARN and how to get access, and an audit `denied`.
+  matched exactly or by a glob (`*`, in the role name only) by `fleet.MatchRole`.
+  - A role in `BEDROCK_FLEET_GLOBAL_ROLES` makes a global admin, which covers everything. Otherwise
+    the grants add up: a group's `readers` make a group admin, an account mapping's `roles` an
+    account or setup admin (the role must be in that account), and a personal role
+    `bedrock-user-<id>-<name>` whose account has a setup `<id>` in the fleet a Bedrock user. A
+    person's account scope is the union of their account-wide and per-setup grants, and with a
+    group mapping the union of both, never more.
+  - A Bedrock user sees only their own row (`/me`; other pages redirect there, and the API and CSV
+    answer 403).
+  - Roles are resolved again on each request against the current `_groups` and `_accounts` files,
+    so a change takes effect at the next sync, for people already signed in too.
+  - Every view, filter, CSV and error message works on the caller's view only: the snapshot cut to
+    their groups' members (`Group.Keep`) and their account grants (`fleet.ContainsSetup`), with only
+    those groups. A `group` filter outside them is a 400; an unknown account lists only accounts in
+    scope.
+  - No access is a 403 page, showing the ARN and how to get access, and an audit `denied`.
 - **Storage** (`store`): PostgreSQL (pgx), or SQLite (modernc, no cgo) for one node and
-  development. `fleet_objects` is the read model: one row per report, usage or group key with its
-  ETag, version ID, time and body; an upsert changes a row only when the ETag or version differs,
-  so replays and duplicate events are harmless, and each change bumps a generation counter.
-  `fleet_audit` holds sign-ins, sign-outs and denials, with the client IP (`X-Forwarded-For` only
-  from `BEDROCK_FLEET_TRUSTED_PROXIES`, rightmost untrusted hop) and the raw addresses, indexed by
-  time and by email, event and roles with time for the Sign-ins page's filters and pages (100 a
-  page, by offset). Every replica deletes events older than `BEDROCK_FLEET_AUDIT_RETENTION` (a
-  year) at start and hourly, 1000 rows a statement, so a big prune never holds the table; deletes
-  from two replicas don't conflict. `fleet_login_nonces` and `fleet_login_codes` hold the sign-in
-  nonces and one-time codes until they expire, and every replica deletes expired rows. Migrations are idempotent, under an advisory
-  lock on PostgreSQL.
+  development. Migrations are idempotent, under an advisory lock on PostgreSQL.
+  - `fleet_objects` is the read model: one row per report, usage or group key with its ETag,
+    version ID, time and body. An upsert changes a row only when the ETag or version differs, so
+    replays and duplicate events are harmless, and each change bumps a generation counter.
+  - `fleet_audit` holds sign-ins, sign-outs and denials, with the client IP (`X-Forwarded-For` only
+    from `BEDROCK_FLEET_TRUSTED_PROXIES`, rightmost untrusted hop) and the raw addresses. It is
+    indexed by time, and by email, event and roles with time, for the Sign-ins page's filters and
+    pages (100 a page, by offset). Every replica deletes events older than
+    `BEDROCK_FLEET_AUDIT_RETENTION` (a year) at start and hourly, 1000 rows a statement, so a big
+    prune never holds the table; deletes from two replicas don't conflict.
+  - `fleet_login_nonces` and `fleet_login_codes` hold the sign-in nonces and one-time codes until
+    they expire, and every replica deletes expired rows.
   - *Schema changes are expand and contract.* A release only adds tables, columns (with defaults)
     and indexes, so old and new replicas share the database during a rolling update, a rollback
     runs the older version on the newer schema, and a database restored from an older snapshot
@@ -815,7 +910,8 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
     `GetQueueAttributes` and a receive work. Consumers run on every replica: they long-poll only as
     many messages as they have free workers (8), fetch or delete only the event's key, and delete
     the message after the store changed; a failure leaves it to SQS's retry and, after 5 receives,
-    the DLQ. The leader re-syncs at start and every hour.
+    the DLQ. The leader re-syncs at start and every hour, as a safety net: an event names only
+    its key, so one that is lost is caught only by listing the bucket.
   - *Pull mode* otherwise: the leader re-syncs every 5 minutes (at least 30 s).
   - The leader is the replica holding a PostgreSQL session advisory lock (always the one process
     on SQLite); the others try the lock every 15 s and take over when it dies. In a rolling update
@@ -824,76 +920,74 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   - A queue that fails at run time (or doesn't answer the probe within 30 s) switches the app to
     pull, and the queue is tried again with exponential backoff from 30 s to 15 minutes.
   - `/healthz` and the logs show the mode, whether it's a fallback, leadership and the last sync.
-- **Serving** (`data`, `web`): the `Loader` rebuilds an in-memory snapshot from the store when the
-  generation changes (kicked by ingestion, or every 15 s for other replicas' changes), so pages
-  never touch S3 or wait on the database. The views are server-rendered `html/template` pages with
-  the same filters, sorts and columns as `fleet report`. There is no download button or Show
-  button: filters apply on change (a `<noscript>` Show button is the fallback), and `format=csv` on
-  a report page's URL serves its table to scripts (cells that start like a formula get a leading `'`). Column headers are sort links (`sort=<column>&dir=`), sorted on the
-  server with a stable sort so the table, CSV and bookmarks agree without JavaScript; any column
-  sorts, numbers descending and text ascending first, missing values last; an unknown column is
-  a 400. Filter values (accounts, setup IDs, products, groups, months with data) are listed from
-  the caller's scoped view, never the whole fleet, and apply on change through `app.js`; a
-  Show button in `<noscript>` keeps the pages usable without it. The dashboard's cards are links to the
-  rows behind them (`/users?status=...`, `/setups?reporting=stale` or sorted), in the same scope;
-  the users and setups pages show the current state, so for a past month only spend links. Days and
-  months are one page, Spend (`/spend?by=day|month`): the dashboard's spend chart (daily or
-  cumulative) or monthly trend over the sortable table, with the same filters; `/days` and `/months`
-  answer 301 to it with their query, so bookmarks and `format=csv` scripts keep working, and the
-  dashboard's two time charts link to it ("View all"). The dashboard (`/`; the setups table moved to `/setups`) and each
-  setup's page (`/setups/<account>/<id>`, a 404 outside the caller's scope) add charts: Apache
-  ECharts 5.5.1 (SVG renderer), vendored into the binary with its sha256 pinned by a test and
-  served only by `bedrock-fleet-web`, never a CDN, under `script-src 'self'`. The logo and favicon
-  are the SUSE chameleon from suse.com (see the [web app guide](fleet-web-guide.md#security)), also
-  embedded: the dark-background variant in the always-dark sidebar, the light or dark one by theme
-  on the sign-in and signed-out pages, the light one as the favicon. The sidebar ends in the
-  account area: one "Updated" line with the snapshot's load time (amber "Not updating" when the
-  database or the last bucket sync fails), then one account row (initials, name, role) that opens a
-  menu (a `details` element, no ARIA menu role; app.js keeps `aria-expanded` and closes it on Esc or
-  an outside click) with the theme (light, dark or system), docs, the version and Sign out. The top bar has
-  in-app Back/Forward buttons on the left (progressive enhancement backed by a same-app `sessionStorage` stack paired with the Navigation API so they never leave the app or return to sign-in; Back only below 640 px) followed by the
-  breadcrumbs (shown only on deeper pages as a trail back to their parent, e.g. "Setups / dev";
-  empty on top-level pages where the sidebar and H1 already name the page), and on the right a search (a `dialog` with an ARIA combobox and listbox, opened by its button or
-  ⌘K/Ctrl+K, over `/api/search`: the scope's installed setups, accounts, report users and models
-  with spend this month or last, fetched once per page and filtered in the browser; `no-store`), a
-  Needs attention popover (stale setups, setups whose daily usage stopped, each setup counted once
-  as its status badge shows it, and paused and near-limit users of the scope, linking to the
-  filtered pages: `/setups?reporting=stale|stopped`, `/users?status=...`; hidden at zero) and a scope chip (what the person sees, never the page:
-  "Global admin", "Group: x", "Account: x", "Setup: account/id" or "Bedrock user · id"). A Bedrock
-  user's sidebar has only My usage (a bar-chart icon); Your profile is in the account menu alone,
-  for every role. The sidebar collapses to an icon rail (inline SVG icons, labels kept for screen
-  readers, link titles as tooltips), kept in `localStorage` like the theme and applied before the
-  first paint by `theme.js`; below 960 px it stays a top bar. Notes use one notice component
-  (info, warning, error; `role="status"`, or `alert` for errors), right under the title bar and
-  filters on every page, with any list under a collapsed disclosure and never dismissible; a
-  `hint` (which month is shown, and why) is a muted line above them instead of a box. Missing
-  and stopped daily usage is one warning listing each setup once. Views return them as
-  `notices` alongside a one-line `summary` and
-  per-column help, which shows as an info button's tooltip in the header (`aria-describedby`,
-  on hover and keyboard focus), so there are no footnotes under tables. Chart data is a JSON
-  `<script type="application/json">` block, and every chart has a table with the same numbers
-  (newest period first, unlike the chart; sortable by header), which is what shows without
-  JavaScript. Static files are content-hashed (`?h=`, immutable
-  caching, ETag, gzip). `/api/dashboard` and `/api/setups/...` return the same models as JSON,
-  and `/api/search` the search index, 401 when signed out. The sums (forecast, compare, region, model ranking) come from
-  `internal/fleet`, shared with the CLI. As in `fleet report`, a report's spend is its setup's tracked
-  spend when the usage file of its month is fresh (`UseTrackedSpend`, applied when the snapshot is
-  built), and `/setups` and the dashboard's setups table hide uninstalled and moved setups of
-  earlier months (`HideRemoved`; only the CLI's `--all` shows them: they are a one-off change), while the sums still count
-  them. `bedrock-admin` doesn't link `internal/fleetweb` (a test
-  checks it). Pages render into a buffer, so a template error is a clean 500. The access page
-  (`/access`) and the audit log are for global admins. A separate data freshness page was left
-  out: each setup's last report and stale badge, and `/healthz`, cover it. The users view (`/users`)
-  lists every user in the viewer's scope by default, sorted by spend descending (narrowed by the
-  shared filters and status/search), and has no CSV. The sidebar's **Setups**, **Groups** and
-  **Users** badges follow the active filters, with a `N of M in your scope` tooltip when filtered.
-  The dashboard's breakdown cards include **By setup** (linking each setup via its display ID)
-  alongside product, region and group, capped at the top 10 with **View all**. IAM principals
-  render as compact chips (`name · user · acct`, `name · role · acct`, or
-  `PermissionSet (SSO) · acct`) with full-ARN hover tooltips and click-to-copy (non-global admins
-  never see other accounts' ARNs). Months are limited to the last 24, like `--months`. The app has no
-  Organizations rights, so account names, shown as `Production (111122223333)` and as a `NAME`
-  CSV column, come from its settings (`BEDROCK_FLEET_ACCOUNT_NAMES`).
+- **Serving** (`data`, `web`): pages never touch S3 or wait on the database.
+  - *Snapshot.* The `Loader` rebuilds an in-memory snapshot from the store when the generation
+    changes (kicked by ingestion, or every 15 s for other replicas' changes). As in `fleet report`,
+    a report's spend is its setup's tracked spend when the usage file of its month is fresh
+    (`UseTrackedSpend`, applied when the snapshot is built). `/setups` and the dashboard's setups
+    table hide uninstalled and moved setups of earlier months (`HideRemoved`; only the CLI's `--all`
+    shows them, as they are a one-off change), while the sums still count them. The sums
+    (forecast, compare, region, model ranking) come from `internal/fleet`, shared with the CLI.
+    Months are limited to the last 24, like `--months`.
+  - *Pages.* Server-rendered `html/template` pages with the same filters, sorts and columns as
+    `fleet report`. Pages render into a buffer, so a template error is a clean 500. The dashboard is
+    `/`, the setups table `/setups`, each setup's page `/setups/<account>/<id>` (a 404 outside the
+    caller's scope), and the users view `/users` (every user in scope by default, the most spend
+    first). Days and months are one page, Spend (`/spend?by=day|month`); `/days` and `/months`
+    answer 301 to it with their query, so bookmarks and `format=csv` scripts keep working. The
+    dashboard's breakdown cards (product, region, group and setup) show the top 10 and link to the
+    full view. The access page (`/access`) and the audit log are for global admins. A separate data
+    freshness page was left out: each setup's last report and stale badge, and `/healthz`, cover
+    it. The [web app guide](fleet-web-guide.md#pages) describes each page.
+  - *Tables, filters and CSV.* There is no download or Show button: filters apply on change through
+    `app.js` (a `<noscript>` Show button is the fallback), and `format=csv` on a report page's URL
+    serves its table to scripts (cells that start like a formula get a leading `'`). `/users` has no
+    CSV, as it lists emails. Column headers are sort links (`sort=<column>&dir=`), sorted on the
+    server with a stable sort so the table, CSV and bookmarks agree without JavaScript: any column
+    sorts, numbers descending and text ascending first, missing values last; an unknown column is a
+    400. Filter values (accounts, setup IDs, products, groups, months with data) are listed from the
+    caller's scoped view, never the whole fleet. The dashboard's cards link to the rows behind them
+    (`/users?status=...`, `/setups?reporting=stale` or sorted), in the same scope; the users and
+    setups pages show the current state, so for a past month only spend links.
+  - *Charts.* Apache ECharts 5.5.1 (SVG renderer), vendored into the binary with its sha256 pinned
+    by a test and served only by `bedrock-fleet-web`, never a CDN, under `script-src 'self'`. Chart
+    data is a JSON `<script type="application/json">` block, and every chart has a table with the
+    same numbers (newest period first, unlike the chart; sortable), which is what shows without
+    JavaScript.
+  - *Layout.* The logo and favicon are the SUSE chameleon from suse.com (see the
+    [web app guide](fleet-web-guide.md#security)), embedded in light and dark variants. The sidebar
+    collapses to an icon rail (inline SVG, labels kept for screen readers), kept in `localStorage`
+    like the theme and applied before the first paint by `theme.js`; below 960 px it is a top bar.
+    Its **Setups**, **Groups** and **Users** badges count what the active filters show. Its
+    "Updated" line is the snapshot's load time, or an amber "Not updating" when the database or the
+    last bucket sync fails. Its account menu is a `details` element (no ARIA menu role; `app.js`
+    keeps `aria-expanded` and closes it on Esc or an outside click). The top bar's Back and Forward
+    buttons are progressive enhancement: a same-app `sessionStorage` stack (it survives reloads in
+    the tab), paired with the Navigation API, so they never leave the app or return to sign-in.
+  - *Search and attention.* The search dialog (an ARIA combobox and listbox, ⌘K/Ctrl+K) fetches
+    `/api/search` once per page (`no-store`): the scope's installed setups, accounts, report users
+    and models with spend this month or last, filtered in the browser. Needs attention counts stale
+    setups and setups whose daily usage stopped (each once, as its status badge shows it), and the
+    scope's paused and near-limit users, linking to `/setups?reporting=stale|stopped` and
+    `/users?status=...`. The scope chip names what the person sees, never the page.
+  - *Notes and help.* Views return their notes as `notices` alongside a one-line `summary` and
+    per-column help. Notes use one notice component (info, warning, error; `role="status"`, or
+    `alert` for errors) under the title bar and filters, with any list in a collapsed disclosure;
+    a `hint` (which month is shown, and why) is a muted line. Missing and stopped daily usage is
+    one warning listing each setup once. Column help is an info button's tooltip in the header
+    (`aria-describedby`), so there are no footnotes under tables.
+  - *IAM principals* render as compact chips (`name · user · acct`, `name · role · acct`, or
+    `PermissionSet (SSO) · acct`), with the full ARN on hover and click-to-copy; non-global admins
+    never see other accounts' ARNs.
+  - *Account names.* The app has no Organizations rights, so account names, shown as
+    `Production (111122223333)` and as a `NAME` CSV column, come from its settings
+    (`BEDROCK_FLEET_ACCOUNT_NAMES`).
+  - *Headers.* Every response sets a strict CSP (`default-src 'none'`, `script-src` and
+    `style-src 'self'`, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `nosniff`,
+    `Referrer-Policy: same-origin`, and HSTS over https (`web.headers`).
+  - *Static files and API.* Static files are content-hashed (`?h=`, immutable caching, ETag, gzip).
+    `/api/dashboard` and `/api/setups/...` return the same models as JSON, and `/api/search` the
+    search index; all answer 401 when signed out.
 - **Least privilege**: the app may only `s3:ListBucket` and `s3:GetObject` the bucket, and on its
   queue `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` and
   `sqs:ListQueueTags` (with `sqs:ListQueues` on `*`, which can't be narrowed, to find it). It never
@@ -951,7 +1045,8 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
   only; the tasks accept only that security group, and run in public subnets with a public IP so
   that no NAT gateway is needed. Deploys are rolling (100% minimum, 200% maximum) with the
   deployment circuit breaker. `DatabaseAuth=iam` runs `db setup-iam` in a one-off Fargate task
-  from a custom resource before the service starts.
+  from a custom resource before the service starts. A database restored from a snapshot keeps its
+  old master password, so a small Lambda (`MasterPasswordReset`) sets it to the stack's secret.
 - **Environments** (`scripts/fleet-env.sh`, `deploy/envs/`, `make env-<phase> ENV=dev|staging|prod`):
   one script runs each environment's life cycle (setup, install, upgrade, status, uninstall,
   teardown, and an idempotent `up`). dev is a local kind cluster with the Helm chart and a
@@ -968,10 +1063,10 @@ names the account in the app unless `BEDROCK_FLEET_ACCOUNT_NAMES` names it too.
 - **Database IAM authentication** (`BEDROCK_FLEET_DATABASE_IAM_AUTH`): on RDS or Aurora the app
   makes a 15-minute IAM token for each new connection (pgx `BeforeConnect`, signed in the
   database's region with the app's credentials), so no password is stored. `bedrock-fleet-web db
-  setup-iam`, run once as the admin user, creates the tables and a login role with `rds_iam`, and
+  setup-iam`, run as the admin user, creates the tables and a login role with `rds_iam`, and
   gives it the tables (on PostgreSQL 16+ the admin first takes `SET` on the role it created, since
-  `CREATEROLE` no longer implies it). The app's identity gets `rds-db:connect` on that one user.
-  Password URLs stay for SQLite, local PostgreSQL and Helm.
+  `CREATEROLE` no longer implies it). It can run again. The app's identity gets `rds-db:connect`
+  on that one user. Password URLs stay for SQLite, local PostgreSQL and Helm.
 
 ## 9. Usage and untracked spend
 
@@ -1053,6 +1148,7 @@ for teams with their own admins, models or settings.
 | Pause policy | `bedrock-deny-<id>` |
 | Budget actions role | `bedrock-budget-actions-<id>` |
 | Monthly Lambda, its role, its schedule | `bedrock-monthly-unpause-<id>` |
+| Daily schedule | `bedrock-daily-<id>` |
 | Scheduler role | `bedrock-monthly-unpause-scheduler-<id>` |
 | IAM user policy | `bedrock-iam-users-<id>` |
 | Web search gateway, its role | `bedrock-web-search-<id>`, `bedrock-web-search-gateway-<id>` |
@@ -1130,7 +1226,8 @@ into a file, as a convenience.
 | The user, signed in with SSO, session name = their email | Yes, their own role only |
 | Another user, with any session name | No |
 | An account admin (for example `AWSAdministratorAccess`) | No: the trust conditions apply to every caller |
-| IAM users, other roles, or a personal role chaining into another | No: only SSO sessions are trusted |
+| The IAM user named in the user's `iam_user:` | Yes, that user's role only (see [IAM users](#iam-users)) |
+| Other IAM users, other roles, or a personal role chaining into another | No |
 
 The protection doesn't depend on admin rights, because `aws:userid` is a value Identity Center
 sets.
@@ -1153,11 +1250,12 @@ sets.
   credentials can't run `bedrock-admin` anyway. This is a guardrail against the wrong profile. IAM
   is the control: personal roles and users' IAM users have no admin rights.
 - Central reports leave the account only when `report:` is set and go only to that bucket. They hold
-  the users' emails unless `include_emails: false`, the setup owner's opt-out; `apply` and `report`
-  say which they sent and how to opt out. Who may read them: the bucket's account, the
-  setup's own account (its prefix only, as its IAM allows), and the readers of the groups the setup
-  is in (through the group's access point, read-only). Group readers need no access to the setups'
-  accounts and get none; a group's access point is created and changed only by the bucket's account.
+  the users' emails unless `include_emails: false`, the setup owner's opt-out; `apply`,
+  `uninstall` and `move` say which they sent and how to opt out. Who may read them: the bucket's
+  account, and the readers of the groups the setup is in (through the group's access point,
+  read-only). The setup's own account may only write its prefix. The web app's account admins see
+  their setups through the app only. Group readers need no access to the setups' accounts and get
+  none; a group's access point is created and changed only by the bucket's account.
 - `bedrock-deny-<id>` and the budget actions role are scoped to the id's `/bedrock-users/<id>/` roles
   and the IAM users tagged `bedrock-admin:id=<id>`.
 - The cost export bucket is private and writable only by Data Exports.
@@ -1191,14 +1289,14 @@ and a real AWS account (except `cli` and `web`):
 
 | Suite | Covers |
 | --- | --- |
-| `cli` | A smoke test of the built binaries, with no AWS |
-| `account` | The account steps: `plan`, `apply`, re-runs, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`; central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product` and `--by month`, `fleet show`, fleet groups (`group add` creates the access point, a reader role reads the group with `group use`, `fleet report` and `fleet show`, reads outside the group are denied, `group remove` deletes the access point), the fleet web app (`fleet init --events` makes the queue, `bedrock-fleet-web` finds it, lists the setup on `/setups` and `/api/dashboard`, takes a new report from its event and falls back to pull when `--events=false` removes it), `setups` with and without a file, `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `cli` | A smoke test of the built binaries, with no AWS: they run, `configure` then `plan` stops at the AWS call, and setup IDs with `-`/`_` separators are accepted |
+| `account` | The account steps: `plan`, `apply`, re-runs, `doctor`, `models`, drift fixed by `apply`, `export`, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled), `uninstall`. Central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product`, `--by month` and `--by group`, `fleet show`, fleet groups (`group add` creates the access point, a reader reads only the group, `group remove` deletes it). The web app against the real bucket: `fleet init --events` makes the queue, `bedrock-fleet-web` finds it and takes a new report from its event, and falls back to pull when `--events=false` removes it. `setups` with and without a file; `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
-| `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role, `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
+| `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role (baseline models without listing them, only listed models otherwise), `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
-| `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
-| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite, as a global admin, a group admin, an account admin and the admin of one setup: sign-in redirect, dashboard cards and charts (including **By setup**) with no console or CSP errors, the cards linking to their rows, month compare (every compare choice keeping the page whole), a month's total equal to its days and to `bedrock-fleet report --by month`, filters in the URL, a setup's page (including shared cost export `read by` / `shared with` and `-`/`_` setup ID display), `/users` listing all in-scope users by default, regions and models, removed setups kept hidden, `format=csv` with no download buttons, dark theme, notes only in the shared notice component and column help in header tooltips, filter controls lining up and buttons meeting WCAG AA contrast in both themes on every page, column headers sorting the tables (order in the URL and the CSV), filters picked from lists and applied on change, the SUSE logo variant for each background, the sidebar rail kept across pages, filtered sidebar counts (`Setups`, `Groups`, `Users`) and the account area's role, view-as group admin preview, compact IAM principal chips, the Sign-ins page's filters, pages and refused sign-ins, the access page's last sign-ins, the group admin's scope, the account admin's scope (no groups, access or sign-ins pages; another account a 400, its setups a 404) and the per-setup admin's (the account's other setup a 404 and absent from search), sign out. The AWS sign-in tests run `bedrock-fleet web login --no-browser` against a fake STS (no dev sign-in) as a global, group, account and setup admin, a Bedrock user and someone with no access: the access each gets, the link working once, a key STS doesn't know refused, and My usage showing only the user's own spend, with other pages and the API refused. `./run.sh web-preview` serves the same data to click through |
+| `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the user CLI finds the gateway (also from another region) and its printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |
+| `web` | No AWS: the web app in headless Chromium against a seeded fake S3 (moto) and SQLite. Each page as a global, group, account and per-setup admin, with no console or CSP errors: the scopes (what each sees, 400s and 404s outside them, view-as preview), the dashboard, Spend, setup, users, regions and models pages, month picking and compare (a month's total equal to its days and to `bedrock-fleet report --by month`), filters in the URL and applied on change, sorting, `format=csv`, hidden removed setups, stopped daily runs, search, Needs attention, notices and column help, theme, logo, sidebar rail and counts, and WCAG AA contrast in both themes. AWS sign-in through `bedrock-fleet web login --no-browser` against a fake STS: each role's access, the one-time link, an unknown key refused, My usage and Your profile, sign-out. `./run.sh web-preview` serves the same data to click through |
 | `billing` | Real spend, the automatic pause and the monthly Lambda, in phases over a day or more; the cost export's called-from region for cross-region inference |
 
 `scripts/fleet-env_test.sh` (`make env-test`) tests the environment script against fake `aws`,
@@ -1252,4 +1350,3 @@ Differences from the original design spec:
 | IAM account access manager | Assigns the personal role directly, without role chaining. IT must enable it in the management account; only the trust policy and the user sign-in change. |
 | Exception approvals | Decide who may approve an unpause or a limit raise mid-month, and how |
 | Fleet web app, later | Write actions (group changes) in the app |
-| Exact gateway ARN | `bedrock-invoke` allows `gateway/*`. Narrow it to the one gateway if the account hosts others. |
