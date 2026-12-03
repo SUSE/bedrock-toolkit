@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/SUSE/bedrock-toolkit/internal/account"
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
 	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
@@ -72,6 +73,17 @@ that). To remove a leftover setup:
 			if err != nil {
 				return err
 			}
+			ids := make([]string, len(infos))
+			for i, info := range infos {
+				ids[i] = info.ID
+			}
+			if readers, err := account.ExportReaders(ctx, c, ids); err == nil {
+				for i := range got {
+					got[i].ExportReaders = readers[got[i].ID]
+				}
+			} else if !awsx.IsAccessDenied(err) {
+				_, _ = fmt.Fprintf(a.Err, "warning: could not read cost export readers: %v\n", shortAWSError(err.Error()))
+			}
 			out := SetupsJSON{Account: c.Account, Current: base.ID, Setups: got}
 			if a.JSON {
 				return cli.WriteJSON(a.Out, out)
@@ -117,12 +129,15 @@ func writeSetups(w io.Writer, v SetupsJSON, profile string) error {
 		if product == "" {
 			product = "-"
 		}
-		flag := ""
+		var notes []string
 		if s.Idle {
-			flag = "idle"
+			notes = append(notes, "idle")
 			idle = append(idle, s.ID)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%s\t%.2f\t%.2f\t%s\n", id, product, s.Users, s.Paused, last, s.SpendUSD, s.LimitUSD, flag)
+		if len(s.ExportReaders) > 0 {
+			notes = append(notes, "read by "+strings.Join(s.ExportReaders, ", "))
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%s\t%.2f\t%.2f\t%s\n", id, product, s.Users, s.Paused, last, s.SpendUSD, s.LimitUSD, strings.Join(notes, ", "))
 	}
 	if err := tw.Flush(); err != nil {
 		return err

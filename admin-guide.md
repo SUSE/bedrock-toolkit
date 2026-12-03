@@ -1277,13 +1277,22 @@ cost_export:
 
 - `apply` doesn't create or change the export or bucket; `plan` shows them as `shared with team1`.
   Set up `team1` first. If `team1` set `cost_export.name`, `bucket` or `prefix`, set the same values.
+  If the tagged owner no longer exists in the account (an orphaned export or bucket), `plan` offers an
+  update to retag it to this reader, applied through the normal `plan`/`apply` flow.
 - The new setup writes its snapshots to `bedrock-admin/snapshots-team6` and its users' usage files
   under `bedrock-admin/usage/team6/`, so neither setup reads or overwrites the other's.
+- Readers are detected from each live setup's monthly Lambda or from its files under
+  `bedrock-admin/snapshots-<id>/` or `bedrock-admin/usage/<id>/` in the export bucket (leftover
+  folders of uninstalled setups don't count). `bedrock-admin setups` lists each export's readers
+  (`read by team6, …`), and the owner's setup page in the fleet web app shows them too.
 - `team1` can't rename the export or point it at another bucket while other setups read it; `plan`
   shows that as a conflict naming them.
 - Uninstalling or moving `team1` keeps the export and bucket for the setups still reading them and
-  tags them `bedrock-admin:id=<first of them>` (`--delete-data` keeps the bucket too). Uninstalling
-  `team6` keeps them; with `--delete-data` it deletes only `team6`'s snapshots and usage files.
+  tags them `bedrock-admin:id=<first of them>` (`--delete-data` keeps the bucket too). Just before
+  deleting or handing over, `uninstall` and `move` re-check the readers and verify the handover
+  target still exists; if the reader list changed since `plan`, that item aborts with a message to
+  re-run without deleting anything. Uninstalling `team6` keeps them; with `--delete-data` it deletes
+  only `team6`'s snapshots and usage files.
 - Sharing is for new setups only: `plan` refuses `shared_with` for an id that already has its own
   export. To free an export, set up a new id with `shared_with` and `move` the old one to it, as in
   [List, change or remove a setup](#list-change-or-remove-a-setup).

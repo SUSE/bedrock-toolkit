@@ -409,8 +409,9 @@ Move Replaces Another Setup
 
 A New Setup Can Share Another's Cost Export
     [Documentation]    With cost_export.shared_with, a setup reads the owner's export and bucket and makes
-    ...    neither. Uninstalling the owner keeps them for the sharer and hands it the id tag; the
-    ...    sharer's own uninstall --delete-data then removes them.
+    ...    neither. `bedrock-admin setups` lists the sharer under the owner (`read by <sharer>`).
+    ...    Uninstalling the owner re-checks readers at apply time, keeps the export and bucket for the
+    ...    sharer, and hands it the id tag; the sharer's own uninstall --delete-data then removes them.
     ${owner}=    Set Variable    ${ID}o
     ${sharer}=    Set Variable    ${ID}s
     ${fo}=    Write Config With Id    ${owner}
@@ -420,6 +421,8 @@ A New Setup Can Share Another's Cost Export
     Lambda Should Exist    ${sharer}
     Cost Export Should Not Exist    ${sharer}
     Bucket Should Not Exist    ${sharer}
+    ${setups}=    Admin    setups    config=${fo}
+    Should Contain    ${setups}    read by ${sharer}
     ${p}=    Admin    plan    --json    config=${fs}
     Plan Should Have No Changes    ${p}
     ${status}=    Evaluate    " ".join(str(i.get("status", "")) for i in $p["items"])

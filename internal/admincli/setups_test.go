@@ -11,8 +11,8 @@ import (
 func TestWriteSetups(t *testing.T) {
 	last := time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC)
 	v := SetupsJSON{Account: "111122223333", Current: "team1", Setups: []fleet.SetupSummary{
-		{ID: "bedrock", Product: "bedrock", Users: 5, LimitUSD: 500, Idle: true},
-		{ID: "team1", Product: "rancher", Users: 12, Paused: 1, LastUsed: last, SpendUSD: 210.4, LimitUSD: 1200},
+		{ID: "bedrock", Product: "bedrock", Users: 5, LimitUSD: 500, Idle: true, ExportReaders: []string{"team5"}},
+		{ID: "team1", Product: "rancher", Users: 12, Paused: 1, LastUsed: last, SpendUSD: 210.4, LimitUSD: 1200, ExportReaders: []string{"team6", "team7"}},
 	}}
 	var b strings.Builder
 	if err := writeSetups(&b, v, "profile bedrock-admin"); err != nil {
@@ -22,8 +22,8 @@ func TestWriteSetups(t *testing.T) {
 	for _, want := range []string{
 		"Setups in account 111122223333 (profile bedrock-admin)",
 		"ID", "LAST USED",
-		"never", "idle",
-		"team1 *", "2026-10-31", "210.40", "1200.00",
+		"never", "idle, read by team5",
+		"team1 *", "2026-10-31", "210.40", "1200.00", "read by team6, team7",
 		"* the id of the loaded bedrock.yaml.",
 		"idle: no personal role used for 30+ days (bedrock)",
 		"bedrock-admin export --id <id> > <id>.yaml, set users: [] in it",

@@ -175,13 +175,20 @@ func (e *Env) Uninstall(ctx context.Context, deleteData bool) ([]*plan.Item, err
 		}
 		switch {
 		case len(u) > 0:
-			out = append(out, e.handOver("cost export "+e.Cfg.CostExport.Name, u, func(ctx context.Context) error {
-				return tagExport(ctx, e.C.Exports, x, u[0])
+			planned := u
+			out = append(out, e.handOver("cost export "+e.Cfg.CostExport.Name, planned, func(ctx context.Context) error {
+				if err := e.recheckReaders(ctx, bucket, planned, true); err != nil {
+					return err
+				}
+				return tagExport(ctx, e.C.Exports, x, planned[0])
 			}))
 		case e.sharing() && id != "" && id != e.Cfg.ID:
 			out = append(out, e.keptShared("cost export "+e.Cfg.CostExport.Name, id))
 		default:
 			del("1.1", "cost export "+e.Cfg.CostExport.Name, id, func(ctx context.Context) error {
+				if err := e.recheckReaders(ctx, bucket, nil, false); err != nil {
+					return err
+				}
 				_, err := e.C.Exports.DeleteExport(ctx, &bcmdataexports.DeleteExportInput{ExportArn: aws.String(x)})
 				return err
 			})
@@ -202,12 +209,16 @@ func (e *Env) Uninstall(ctx context.Context, deleteData bool) ([]*plan.Item, err
 	case !ok:
 		missing("1.1", "cost export bucket "+bucket)
 	case len(u) > 0:
-		it := e.handOver("cost export bucket "+bucket, u, func(ctx context.Context) error {
-			merged, _ := tagUpdate(tags, map[string]string{policy.IDTag: u[0]})
+		planned := u
+		it := e.handOver("cost export bucket "+bucket, planned, func(ctx context.Context) error {
+			if err := e.recheckReaders(ctx, bucket, planned, true); err != nil {
+				return err
+			}
+			merged, _ := tagUpdate(tags, map[string]string{policy.IDTag: planned[0]})
 			return e.fixBucket(ctx, bucket, "", false, false, merged)
 		})
 		if deleteData {
-			it.Notes = append(it.Notes, "kept, not deleted: ids "+strings.Join(u, ", ")+" still read it")
+			it.Notes = append(it.Notes, "kept, not deleted: ids "+strings.Join(planned, ", ")+" still read it")
 		}
 		out = append(out, it)
 	case e.sharing() && id != "" && id != e.Cfg.ID:
@@ -225,12 +236,30 @@ func (e *Env) Uninstall(ctx context.Context, deleteData bool) ([]*plan.Item, err
 		it.Op, it.Status = plan.Info, "kept (billing history and snapshots; --delete-data removes it)"
 		out = append(out, it)
 	default:
-		del("1.1", "cost export bucket "+bucket, id, func(ctx context.Context) error { return EmptyAndDeleteBucket(ctx, e.C.S3In(region), bucket) })
+		del("1.1", "cost export bucket "+bucket, id, func(ctx context.Context) error {
+			if err := e.recheckReaders(ctx, bucket, nil, false); err != nil {
+				return err
+			}
+			return EmptyAndDeleteBucket(ctx, e.C.S3In(region), bucket)
+		})
 		if it := out[len(out)-1]; it.Op == plan.Delete {
 			it.Notes = append(it.Notes, BucketDeleteNote)
 		}
 	}
 	return out, nil
+}
+
+// recheckReaders recomputes bucket readers just before deleting or handing over an export or bucket.
+func (e *Env) recheckReaders(ctx context.Context, bucket string, planned []string, handOver bool) error {
+	liveIDs, err := SetupIDs(ctx, e.C.IAM)
+	if err != nil {
+		return err
+	}
+	current, err := bucketUsersWithIDs(ctx, e.C, liveIDs, bucket, e.Cfg.ID)
+	if err != nil {
+		return err
+	}
+	return verifyReaders(planned, current, liveIDs, handOver)
 }
 
 // readersIfOwned returns the other setups that read the bucket when this id holds the tag.

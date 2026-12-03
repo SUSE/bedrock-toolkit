@@ -232,6 +232,8 @@ type Setup struct {
 	// IncludeEmails is always written, so a setup from before it became the default (absent) can be
 	// told from one that opted out (false).
 	IncludeEmails bool `json:"include_emails"`
+	// SharedWith is cost_export.shared_with when this setup reads another setup's cost export.
+	SharedWith string `json:"shared_with,omitempty"`
 }
 
 // Display returns DisplayID when set, else ID.
@@ -252,7 +254,7 @@ func SetupFrom(cfg *config.Config, version string) Setup {
 	return Setup{ID: cfg.ID, DisplayID: displayID, Region: cfg.Region, Version: version, Product: cfg.Product,
 		Defaults: Defaults{LimitUSD: d.LimitUSD, PauseAtPercent: d.PauseAtPercent, AlertAtPercent: d.AlertAtPercent},
 		Models:   cfg.Models, WebSearch: cfg.WebSearch.Enabled, Bucket: cfg.Report.Bucket, BucketRegion: cfg.Report.Region,
-		IncludeEmails: cfg.Report.Emails()}
+		IncludeEmails: cfg.Report.Emails(), SharedWith: cfg.CostExport.SharedWith}
 }
 
 // Person is one user in a report of a setup with include_emails on (the default).
@@ -304,6 +306,11 @@ type Report struct {
 	// IncludeEmails is the setup's include_emails; nil in reports from versions that didn't send it.
 	IncludeEmails *bool    `json:"include_emails,omitempty"`
 	People        []Person `json:"people,omitempty"`
+	// SharedWith is cost_export.shared_with when this setup reads another setup's cost export.
+	SharedWith string `json:"shared_with,omitempty"`
+	// ExportReaders lists other live setups in the account that read this setup's cost export;
+	// populated by apply when available, omitted in older reports.
+	ExportReaders []string `json:"export_readers,omitempty"`
 }
 
 // ProductSummary is one product's users and spend in a report.
@@ -360,7 +367,7 @@ func Build(s Setup, account, status, source string, us []User, now time.Time) Re
 	r := Report{Schema: SchemaVersion, Account: account, ID: s.ID, DisplayID: displayID, Region: s.Region, Version: s.Version, Product: s.Product, Status: status,
 		Source: source, ReportedAt: now.UTC().Truncate(time.Second), Defaults: s.Defaults, Models: s.Models,
 		WebSearch: s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product),
-		IncludeEmails: &s.IncludeEmails}
+		IncludeEmails: &s.IncludeEmails, SharedWith: s.SharedWith}
 	for _, u := range us {
 		r.SpendUSD += u.SpendUSD
 		if s.IncludeEmails {

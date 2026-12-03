@@ -44,15 +44,16 @@ func ListSetups(ctx context.Context, c iam.ListPoliciesAPIClient) ([]SetupInfo, 
 
 // SetupSummary summarizes one setup's users.
 type SetupSummary struct {
-	ID       string    `json:"id"`
-	Product  string    `json:"product,omitempty"`
-	Created  time.Time `json:"created,omitzero"`
-	Users    int       `json:"users"`
-	Paused   int       `json:"paused"`
-	LastUsed time.Time `json:"last_used,omitzero"`
-	SpendUSD float64   `json:"spend_usd"`
-	LimitUSD float64   `json:"limit_usd"`
-	Idle     bool      `json:"idle"`
+	ID            string    `json:"id"`
+	Product       string    `json:"product,omitempty"`
+	Created       time.Time `json:"created,omitzero"`
+	Users         int       `json:"users"`
+	Paused        int       `json:"paused"`
+	LastUsed      time.Time `json:"last_used,omitzero"`
+	SpendUSD      float64   `json:"spend_usd"`
+	LimitUSD      float64   `json:"limit_usd"`
+	Idle          bool      `json:"idle"`
+	ExportReaders []string  `json:"export_readers,omitempty"`
 }
 
 // Summarize sums a setup's users. Product is the most common user product.

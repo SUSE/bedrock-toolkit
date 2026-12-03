@@ -90,7 +90,7 @@ func percents(ps []int) string {
 	return cmp.Or(strings.Join(s, ", "), "none")
 }
 
-func configOf(r fleet.Report) []setting {
+func configOf(r fleet.Report, readers []string) []setting {
 	models := setting{Label: "Models", Codes: r.Models}
 	if len(r.Models) == 0 {
 		models.Value = "any Claude model"
@@ -117,7 +117,7 @@ func configOf(r fleet.Report) []setting {
 	if r.Display() != r.ID {
 		out = append(out, setting{Label: "AWS resource ID", Codes: []string{r.ID}})
 	}
-	return append(out,
+	out = append(out,
 		setting{Label: "Account", Value: r.Account},
 		setting{Label: "Region", Value: r.Region},
 		setting{Label: "Version", Value: r.Version},
@@ -128,9 +128,47 @@ func configOf(r fleet.Report) []setting {
 		setting{Label: "Pause at", Value: fmt.Sprintf("%d%%", r.Defaults.PauseAtPercent)},
 		setting{Label: "Web search", Value: map[bool]string{true: "on", false: "off"}[r.WebSearch]},
 		setting{Label: "Include emails", Value: emails},
+	)
+	switch {
+	case len(readers) > 0:
+		out = append(out, setting{Label: "Cost export", Value: "read by " + strings.Join(readers, ", ")})
+	case r.SharedWith != "":
+		out = append(out, setting{Label: "Cost export", Value: "shared with " + r.SharedWith})
+	}
+	return append(out,
 		setting{Label: "Status", Value: r.Status},
 		setting{Label: "Last report", Value: r.ReportedAt.UTC().Format("2006-01-02 15:04 UTC") + " from " + source},
 	)
+}
+
+// exportReaders returns the sorted list of other setups in the same account reading r's cost
+// export, combining r.ExportReaders (sent by apply) with active in-scope reports whose SharedWith
+// names r.
+func exportReaders(r fleet.Report, reports []fleet.Report) []string {
+	want := config.CanonicalID(r.ID)
+	byCanon := map[string]string{}
+	for _, id := range r.ExportReaders {
+		if c := config.CanonicalID(id); c != "" && c != want {
+			byCanon[c] = id
+		}
+	}
+	for _, o := range reports {
+		if o.Account != r.Account || o.Status != fleet.StatusActive || config.CanonicalID(o.ID) == want {
+			continue
+		}
+		if config.CanonicalID(o.SharedWith) == want {
+			byCanon[config.CanonicalID(o.ID)] = o.Display()
+		}
+	}
+	if len(byCanon) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(byCanon))
+	for _, id := range byCanon {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // findSetup is the setup account/id among those the admin may see. Accepts either display or canonical id.
@@ -216,7 +254,7 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 	if n, _, ok := fleet.Active(cur, q.Month); ok {
 		p.Active = n
 	}
-	p.Config = configOf(r)
+	p.Config = configOf(r, exportReaders(r, v.Reports))
 	if p.NoRegion > 0 {
 		apply := ""
 		if r.Source == "apply" {

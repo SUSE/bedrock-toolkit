@@ -554,6 +554,8 @@ changes the default. You can't change a group: ask the central admin.
 | `products` | Per product (each user's, else the setup's): `product`, `users` counts, `spend_usd` |
 | `include_emails` | The setup's `include_emails` (missing from older versions' reports) |
 | `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
+| `shared_with` | Optional: `cost_export.shared_with` when this setup reads another setup's cost export |
+| `export_readers` | Optional: other live setups in the account reading this setup's cost export (filled by `apply`; the fleet web app also merges active `shared_with` reports in the same account) |
 
 The daily usage, `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`, rewritten each day: `month`,
 `as_of` (the hour of the newest charge), `updated_at` (when the daily run wrote the file),

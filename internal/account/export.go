@@ -33,11 +33,23 @@ var exportTable = map[string]map[string]string{"COST_AND_USAGE_REPORT": {
 }}
 
 func (e *Env) costExport(ctx context.Context) ([]*plan.Item, error) {
-	b, err := e.bucket(ctx)
+	var ids []string
+	var loaded bool
+	liveIDs := func() ([]string, error) {
+		if !loaded {
+			got, err := SetupIDs(ctx, e.C.IAM)
+			if err != nil {
+				return nil, err
+			}
+			ids, loaded = got, true
+		}
+		return ids, nil
+	}
+	b, err := e.bucket(ctx, liveIDs)
 	if err != nil {
 		return nil, err
 	}
-	x, err := e.export(ctx)
+	x, err := e.export(ctx, liveIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +108,7 @@ func tagUpdate(have, want map[string]string) (map[string]string, []string) {
 	return merged, d
 }
 
-func (e *Env) bucket(ctx context.Context) (*plan.Item, error) {
+func (e *Env) bucket(ctx context.Context, liveIDs func() ([]string, error)) (*plan.Item, error) {
 	bucket := e.Cfg.CostExport.Bucket
 	it := e.item("1.1", "cost export bucket "+bucket)
 	tags, region, exists, err := bucketTags(ctx, e.C, bucket)
@@ -147,6 +159,19 @@ func (e *Env) bucket(ctx context.Context) (*plan.Item, error) {
 		return it, nil
 	}
 	if sharing {
+		if id != "" {
+			ids, err := liveIDs()
+			if err != nil {
+				return nil, err
+			}
+			if !slices.Contains(ids, id) {
+				e.claimOrphan(it, id, func(ctx context.Context) error {
+					merged, _ := tagUpdate(tags, map[string]string{policy.IDTag: e.Cfg.ID})
+					return e.fixBucket(ctx, bucket, "", false, false, merged)
+				})
+				return it, nil
+			}
+		}
 		e.shared(it, true, id)
 		return it, nil
 	}
@@ -260,7 +285,7 @@ func ExportID(ctx context.Context, c *bcmdataexports.Client, arn string) (string
 	return "", nil
 }
 
-func (e *Env) export(ctx context.Context) (*plan.Item, error) {
+func (e *Env) export(ctx context.Context, liveIDs func() ([]string, error)) (*plan.Item, error) {
 	name := e.Cfg.CostExport.Name
 	it := e.item("1.1", "cost export "+name)
 	want := e.wantExport()
@@ -295,7 +320,13 @@ func (e *Env) export(ctx context.Context) (*plan.Item, error) {
 		return nil, err
 	}
 	if e.sharing() && id != e.Cfg.ID {
-		return it, e.sharedExport(ctx, it, arn, id, want)
+		var ids []string
+		if id != "" {
+			if ids, err = liveIDs(); err != nil {
+				return nil, err
+			}
+		}
+		return it, e.sharedExport(ctx, e.C.Exports, it, arn, id, want, ids)
 	}
 	if !e.owned(it, id) {
 		return it, nil
