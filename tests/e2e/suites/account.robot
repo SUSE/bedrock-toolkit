@@ -475,6 +475,26 @@ A Setup In Another Region Can Share The Cost Export
     [Teardown]    Run Keywords    Admin    uninstall    --yes    --delete-data    config=${fs}    rc=any
     ...    AND    Admin    uninstall    --yes    --delete-data    config=${fo}    rc=any
 
+Data Retention Is Kept At None
+    [Documentation]    In DATA_RETENTION_REGION, a mode someone chose is a conflict; data_retention.mode:
+    ...    none replaces it, and the apply test-calls each model under none. The old mode is put back.
+    Skip If    not $DATA_RETENTION_REGION    set DATA_RETENTION_REGION in the variable file to run it
+    ${old_mode}=    Data Retention Mode    ${DATA_RETENTION_REGION}
+    Set Data Retention Mode    ${DATA_RETENTION_REGION}    default
+    Set Config    data_retention    {"regions": ["${DATA_RETENTION_REGION}"]}
+    ${p}=    Plan
+    ${item}=    Plan Op Should Be    ${p}    data retention    conflict
+    Should Contain    ${item}[status]    ${DATA_RETENTION_REGION} (default)
+    Set Config    data_retention.mode    none
+    Apply
+    ${now}=    Data Retention Mode    ${DATA_RETENTION_REGION}
+    Should Be Equal    ${now}    none
+    ${p}=    Plan
+    Plan Should Have No Changes    ${p}
+    [Teardown]    Run Keyword If    $DATA_RETENTION_REGION    Run Keywords
+    ...    Set Data Retention Mode    ${DATA_RETENTION_REGION}    ${old_mode}
+    ...    AND    Set Config    data_retention    {"mode": "unmanaged"}
+
 Uninstall Keeps The Bucket
     Admin    uninstall    --yes
     Lambda Should Not Exist

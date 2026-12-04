@@ -49,6 +49,10 @@ func TestEnvChange(t *testing.T) {
 		{with(EnvVersion, "v2.0.0"), base, "settings changed outside the file"},
 		{with(EnvVersion, "v2.0.0", EnvReportSetup, `{"version":"v2.0.0"}`), with(EnvVersion, "v2.1.0", EnvReportSetup, `{"version":"v2.1.0"}`),
 			"update the central report settings"},
+		{base, with(EnvDataRetention, `{"mode":"unmanaged"}`), "record data_retention: unmanaged"},
+		{with(EnvDataRetention, `{"mode":"unmanaged"}`), base, "record data_retention: none in every region"},
+		{base, with(EnvVersion, "v2.1.0", EnvDataRetention, `{"regions":["us-east-1"]}`),
+			"record bedrock-admin v2.1.0; record data_retention: none in us-east-1"},
 	} {
 		if got := envChange(c.have, c.want); got != c.out {
 			t.Errorf("envChange(%v, %v) = %q, want %q", c.have, c.want, got, c.out)
@@ -73,5 +77,28 @@ func TestDeployedReportEmails(t *testing.T) {
 			(want != nil && *r.IncludeEmails != *want) {
 			t.Errorf("%s: %+v, %v", setup, r, err)
 		}
+	}
+}
+
+type fnEnv map[string]string
+
+func (f fnEnv) GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error) {
+	return &lambda.GetFunctionConfigurationOutput{Environment: &ltypes.EnvironmentResponse{Variables: f}}, nil
+}
+
+func TestDeployedDataRetention(t *testing.T) {
+	for v, want := range map[string]string{
+		"":                     "none in every region",
+		`{"mode":"unmanaged"}`: "unmanaged",
+		`{"mode":"none","regions":["us-east-1"]}`: "none in us-east-1",
+	} {
+		d, err := DeployedDataRetention(context.Background(), fnEnv{EnvDataRetention: v}, "x")
+		if err != nil || d.Summary() != want {
+			t.Errorf("%q: %+v (%s), %v", v, d, d.Summary(), err)
+		}
+	}
+	d, _ := DeployedDataRetention(context.Background(), fnEnv{EnvDataRetention: `{"mode":"none"}`}, "x")
+	if !d.Override() {
+		t.Errorf("mode none not kept: %+v", d)
 	}
 }

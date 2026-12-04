@@ -40,8 +40,12 @@ func TestCount(t *testing.T) {
 }
 
 func TestBuild(t *testing.T) {
-	s := Setup{ID: "acme", Region: "us-west-2", Version: "1.2.3", Bucket: "central", BucketRegion: "us-east-1"}
+	s := Setup{ID: "acme", Region: "us-west-2", Version: "1.2.3", Bucket: "central", BucketRegion: "us-east-1",
+		DataRetention: "none in every region"}
 	r := Build(s, "123456789012", StatusActive, SourceApply, users(), now)
+	if r.DataRetention != "none in every region" {
+		t.Fatalf("data retention: %q", r.DataRetention)
+	}
 	if r.People != nil || r.IncludeEmails == nil || *r.IncludeEmails {
 		t.Fatalf("emails sent without include_emails: %+v", r)
 	}
@@ -68,8 +72,8 @@ func TestBuild(t *testing.T) {
 
 func TestSetupFromEmailsByDefault(t *testing.T) {
 	cfg := &config.Config{ID: "acme"}
-	if !SetupFrom(cfg, "1").IncludeEmails {
-		t.Fatal("unset include_emails should send emails")
+	if s := SetupFrom(cfg, "1"); !s.IncludeEmails || s.DataRetention != "none in every region" {
+		t.Fatalf("unset include_emails should send emails, unset data_retention is none everywhere: %+v", s)
 	}
 	off := false
 	cfg.Report.IncludeEmails = &off

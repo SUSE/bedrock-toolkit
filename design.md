@@ -139,6 +139,10 @@ web_search:                     # optional: Step 1.8
   enabled: false                # true needs region us-east-1, eu-west-1 or ap-northeast-1
   exclude_domains: [example.com]
 
+data_retention:                 # optional: Step 1.5; unset is none in every enabled region
+  regions: [us-east-1, us-west-2] # optional: only these
+  # mode: none                  # also replace a mode someone chose; unmanaged: leave every region alone
+
 report:                         # optional: central reporting, see section 8
   bucket: bedrock-reports-999999999999
   region: us-east-1             # the bucket's region
@@ -225,6 +229,7 @@ and the record is the role tag and CloudTrail. Pause overrides in the file (for 
 | 1.2 | The `bedrock-deny-<id>` policy (path `/bedrock/`) | The pause: one policy per setup that denies `bedrock:InvokeModel`, `InvokeModelWithResponseStream`, `CreateModelInvocationJob`, `CallWithBearerToken` and `bedrock-agentcore:InvokeGateway` (web search) |
 | 1.3 | The budget actions role `bedrock-budget-actions-<id>` | AWS Budgets needs a role to attach the policy. It may only attach and detach `bedrock-deny-<id>` on the id's roles under `/bedrock-users/<id>/` and on IAM users tagged `bedrock-admin:id=<id>`. |
 | 1.4 | The monthly Lambda `bedrock-monthly-unpause-<id>` (1024 MB), its schedule (06:00 UTC on the 1st) and the daily schedule `bedrock-daily-<id>` (07:00 UTC); the Lambda and its two roles carry any `cost_export.tags` (schedules in the default group can't be tagged) | Re-arms every pause of the id's users each month, after saving a snapshot; writes each user's daily usage file and, with `report:`, sends the central report. See [section 8](#8-the-monthly-lambda-snapshots-and-central-reports). |
+| 1.5 | Data retention: the account's Bedrock data retention mode is `none` in every enabled region (or `data_retention.regions`), unless `data_retention.mode: unmanaged`. See [Step 1.5: data retention](#step-15-data-retention). | Users' prompts and completions are never retained, in whichever region they call |
 | 1.5 | Model access: a first call to each model in `models:` and every baseline model (only those when `models:` is empty), from a region of the model's geography | Some models need a first call, from the account, before anyone can use them |
 | 1.6 | The `iamPrincipal/owner` cost allocation tag is active | Budgets can only filter on active tags. It can be activated only after a personal role has made a Bedrock call, so it may wait up to a day after the first user starts. Only the management account can read and activate it; from a member account Step 1.6 is `ok` when a budget on the tag has spend or the cost export carries the tag, else a warning (`WARN` in `doctor`) that doesn't change the exit code. |
 | 1.8 | Only with `web_search.enabled`: the web search gateway, its target and its role | Claude Code's built-in web search doesn't work on Bedrock. See [Step 1.8](#step-18-web-search). |
@@ -307,6 +312,27 @@ The deny doesn't cover:
 
 The real checks are end to end: `user-access.robot` makes a direct SSO call and expects a deny, and
 `usage` lists any spend from SSO roles.
+
+### Step 1.5: data retention
+
+- Bedrock keeps one data retention mode per account and region (`none`, `default`, `aws_review`,
+  `provider_data_share`, or `inherit` before anyone sets it); a project can override it. The item
+  runs before the model items, so the first calls already run under `none`.
+- Regions: `data_retention.regions`, else the account's enabled regions from the Account API's
+  `ListRegions` (`ENABLED`, `ENABLED_BY_DEFAULT`). Without `account:ListRegions` the item is info,
+  asking for `regions:`. It reads each region's mode with `GetAccountDataRetention`, eight at a
+  time; a region without a Bedrock endpoint (DNS not found, with a client that doesn't retry it) is
+  skipped unless listed, and one it can't read is a warning.
+- `inherit` is set to `none`. Another mode is a conflict, since someone chose it on purpose (for
+  example `aws_review` for Claude Fable), unless the file says `mode: none`. `unmanaged` skips the
+  item.
+- In each region it turns to `none`, Step 1.5 makes a test call to every listed and baseline model
+  there, so a model that refuses `none` fails in `apply`, not for users.
+- The mode is account-wide, so setups in one account share it. Apply records a set `data_retention:`
+  in the Lambda's `DATA_RETENTION` (for `export`), and the central report carries a summary (`none
+  in every region`, `none in <regions>`, `unmanaged`). An SCP denying
+  `bedrock:PutAccountDataRetention` unless `bedrock:DataRetentionMode` is `none` enforces it
+  org-wide (central admin guide).
 
 ### Step 1.8: web search
 
@@ -677,7 +703,8 @@ role to the account (`fleet account set`, below).
   - It holds the id (and `display_id`, the spelling with separators), region, `bedrock-admin`
     version, default product, status (`active`, `uninstalled` or `moved`, with `moved_to`), source
     (`apply`, `lambda`, `uninstall` or `move`), time, default limit, pause and alert percentages,
-    `models:`, web search, and `shared_with` and `export_readers` for a shared cost export.
+    `models:`, web search, the `data_retention:` summary, and `shared_with` and `export_readers`
+    for a shared cost export.
   - Counts: users (onboarded, set up, paused, with an IAM user), the month and the sum of the id's
     budgets' actual spend, and the same counts and spend per product (the product tag on each
     user's role, else the setup's).
@@ -1308,7 +1335,7 @@ and a real AWS account (except `cli` and `web`):
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS: they run, `configure` then `plan` stops at the AWS call, and setup IDs with `-`/`_` separators are accepted |
-| `account` | The account steps: `plan`, `apply`, re-runs, `doctor`, `models`, drift fixed by `apply`, `export`, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled; with `OTHER_REGION`, a sharer in another region), `uninstall`. Central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product`, `--by month` and `--by group`, `fleet show`, fleet groups (`group add` creates the access point, a reader reads only the group, `group remove` deletes it). The web app against the real bucket: `fleet init --events` makes the queue, `bedrock-fleet-web` finds it and takes a new report from its event, and falls back to pull when `--events=false` removes it. `setups` with and without a file; `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, `doctor`, `models`, drift fixed by `apply`, `export`, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled; with `OTHER_REGION`, a sharer in another region), with `DATA_RETENTION_REGION` the data retention conflict and `mode: none` replacing it (the old mode put back), `uninstall`. Central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product`, `--by month` and `--by group`, `fleet show`, fleet groups (`group add` creates the access point, a reader reads only the group, `group remove` deletes it). The web app against the real bucket: `fleet init --events` makes the queue, `bedrock-fleet-web` finds it and takes a new report from its event, and falls back to pull when `--events=false` removes it. `setups` with and without a file; `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role (baseline models without listing them, only listed models otherwise), `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |

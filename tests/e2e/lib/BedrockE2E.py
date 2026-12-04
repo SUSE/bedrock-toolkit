@@ -51,6 +51,7 @@ DEFAULTS = {
     "ADMIN_PROFILE": "default",
     "REGION": "us-west-2",
     "OTHER_REGION": "",
+    "DATA_RETENTION_REGION": "",
     "MODELS": [],
     "PRODUCT": "bedrock-e2e",
     "ADMIN_PERMISSION_SET": "BedrockAdmin",
@@ -209,6 +210,8 @@ class BedrockE2E:
             "product": s["PRODUCT"],
             "models": list(s["MODELS"]),
             "defaults": {"limit_usd": 1, "notify": s["NOTIFY_EMAIL"] or "owner"},
+            # The mode is account-wide: only the opt-in data retention test touches it.
+            "data_retention": {"mode": "unmanaged"},
             "users": [],
         }
         logger.info(f"Run id: {self.run_id}", also_console=True)
@@ -641,6 +644,15 @@ class BedrockE2E:
 
     def _lambda(self, region=None):
         return self._session("admin").client("lambda", region_name=region) if region else self._session("admin").client("lambda")
+
+    def data_retention_mode(self, region):
+        """The account's Bedrock data retention mode in region."""
+        return self._session("admin").client("bedrock", region_name=region).get_account_data_retention()["mode"]
+
+    def set_data_retention_mode(self, region, mode):
+        """Sets the account's Bedrock data retention mode in region."""
+        logger.info(f"data retention in {region}: {mode}")
+        self._session("admin").client("bedrock", region_name=region).put_account_data_retention(mode=mode)
 
     def lambda_should_exist_in(self, id_, region):
         """Setup id_'s Lambda exists in region."""

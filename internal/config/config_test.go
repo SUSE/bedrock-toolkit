@@ -293,22 +293,26 @@ func TestValidation(t *testing.T) {
 		"bad notify": {base + "users: [{email: a@x.io, notify: someone}]\n", "notify"},
 		"bad additional default": {strings.Replace(base, "  limit_usd: 50\n", "  limit_usd: 50\n  additional_notify_emails: [owner]\n", 1),
 			"defaults.additional_notify_emails[0]"},
-		"bad additional user": {base + "users: [{email: a@x.io, additional_notify_emails: [nope]}]\n", "users[0] (a@x.io): additional_notify_emails[0]"},
-		"bad user product":    {base + "users: [{email: a@x.io, product: \"a,b\"}]\n", "users[0] (a@x.io): product:"},
-		"bad account":         {strings.Replace(base, `"123456789012"`, `"12"`, 1), "account"},
-		"bad id":              {strings.Replace(base, "acmeprod", "Acme Prod", 1), "id:"},
-		"web search region":   {base + "web_search: {enabled: true}\n", "only available in us-east-1"},
-		"web search domain":   {strings.Replace(base, "us-west-2", "us-east-1", 1) + "web_search: {enabled: true, exclude_domains: [Example.com]}\n", "exclude_domains[0]"},
-		"bad iam_user":        {base + "users: [{email: a@x.io, iam_user: \"a b\"}]\n", "iam_user: not an IAM user name"},
-		"dup iam_user":        {base + "users: [{email: a@x.io, iam_user: dave}, {email: b@x.io, iam_user: Dave}]\n", "iam_user: Dave is also used by users[0]"},
-		"no limit any":        {strings.Replace(base, "  limit_usd: 50\n", "", 1) + "users: [{email: a@x.io}]\n", "limit_usd: not set"},
-		"tag aws prefix":      {base + "  tags: {\"AWS:x\": y}\n", `key "AWS:x": the aws: prefix is reserved`},
-		"tag id key":          {base + "  tags: {\"bedrock-admin:id\": y}\n", `key "bedrock-admin:id" is set by bedrock-admin`},
-		"tag bad key":         {base + "  tags: {\"a,b\": y}\n", `key "a,b" must be 1-128`},
-		"shared with self":    {base + "  shared_with: acmeprod\n", "cost_export.shared_with: the id of another setup"},
-		"shared with bad id":  {base + "  shared_with: Team-A\n", "cost_export.shared_with: an id is 1-20"},
-		"shared with tags":    {base + "  shared_with: teama\n  tags: {k: v}\n", "cost_export.tags: not with shared_with"},
-		"tag long value":      {base + "  tags: {k: " + strings.Repeat("v", 257) + "}\n", "cost_export.tags.k: value must be at most 256"},
+		"bad additional user":         {base + "users: [{email: a@x.io, additional_notify_emails: [nope]}]\n", "users[0] (a@x.io): additional_notify_emails[0]"},
+		"bad user product":            {base + "users: [{email: a@x.io, product: \"a,b\"}]\n", "users[0] (a@x.io): product:"},
+		"bad account":                 {strings.Replace(base, `"123456789012"`, `"12"`, 1), "account"},
+		"bad id":                      {strings.Replace(base, "acmeprod", "Acme Prod", 1), "id:"},
+		"web search region":           {base + "web_search: {enabled: true}\n", "only available in us-east-1"},
+		"web search domain":           {strings.Replace(base, "us-west-2", "us-east-1", 1) + "web_search: {enabled: true, exclude_domains: [Example.com]}\n", "exclude_domains[0]"},
+		"bad iam_user":                {base + "users: [{email: a@x.io, iam_user: \"a b\"}]\n", "iam_user: not an IAM user name"},
+		"dup iam_user":                {base + "users: [{email: a@x.io, iam_user: dave}, {email: b@x.io, iam_user: Dave}]\n", "iam_user: Dave is also used by users[0]"},
+		"no limit any":                {strings.Replace(base, "  limit_usd: 50\n", "", 1) + "users: [{email: a@x.io}]\n", "limit_usd: not set"},
+		"tag aws prefix":              {base + "  tags: {\"AWS:x\": y}\n", `key "AWS:x": the aws: prefix is reserved`},
+		"tag id key":                  {base + "  tags: {\"bedrock-admin:id\": y}\n", `key "bedrock-admin:id" is set by bedrock-admin`},
+		"tag bad key":                 {base + "  tags: {\"a,b\": y}\n", `key "a,b" must be 1-128`},
+		"shared with self":            {base + "  shared_with: acmeprod\n", "cost_export.shared_with: the id of another setup"},
+		"shared with bad id":          {base + "  shared_with: Team-A\n", "cost_export.shared_with: an id is 1-20"},
+		"shared with tags":            {base + "  shared_with: teama\n  tags: {k: v}\n", "cost_export.tags: not with shared_with"},
+		"tag long value":              {base + "  tags: {k: " + strings.Repeat("v", 257) + "}\n", "cost_export.tags.k: value must be at most 256"},
+		"retention bad mode":          {base + "data_retention: {mode: default}\n", `data_retention.mode: none or unmanaged (got "default")`},
+		"retention bad region":        {base + "data_retention: {regions: [us-east]}\n", "data_retention.regions[0]: not an AWS region"},
+		"retention dup region":        {base + "data_retention: {regions: [us-east-1, us-east-1]}\n", "data_retention.regions[1]: us-east-1 is listed twice"},
+		"retention unmanaged regions": {base + "data_retention: {mode: unmanaged, regions: [us-east-1]}\n", "data_retention.regions: not with mode unmanaged"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -428,5 +432,29 @@ func TestIAMUserResolved(t *testing.T) {
 	us := cfg.Resolve()
 	if us[0].IAMUser != "a.dev" || us[1].IAMUser != "" {
 		t.Fatalf("got %q %q", us[0].IAMUser, us[1].IAMUser)
+	}
+}
+
+func TestDataRetention(t *testing.T) {
+	for _, tc := range []struct {
+		body              string
+		managed, override bool
+		summary           string
+	}{
+		{"", true, false, "none in every region"},
+		{"data_retention: {regions: [us-east-1, us-west-2]}\n", true, false, "none in us-east-1, us-west-2"},
+		{"data_retention: {mode: none}\n", true, true, "none in every region"},
+		{"data_retention: {mode: unmanaged}\n", false, false, "unmanaged"},
+	} {
+		c, err := Load(write(t, t.TempDir(), "bedrock.yaml", base+tc.body))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.body, err)
+		}
+		if c.DataRetention.Managed() != tc.managed || c.DataRetention.Override() != tc.override {
+			t.Fatalf("%q: managed=%v override=%v", tc.body, c.DataRetention.Managed(), c.DataRetention.Override())
+		}
+		if got := c.DataRetention.Summary(); got != tc.summary {
+			t.Fatalf("%q: summary %q, want %q", tc.body, got, tc.summary)
+		}
 	}
 }

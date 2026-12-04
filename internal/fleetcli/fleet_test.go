@@ -468,7 +468,8 @@ func TestWriteFleetShow(t *testing.T) {
 	if err := writeFleetShow(&App{Base: &cliapp.Base{Out: &out}}, d, "dev", now); err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"1/a (dev)\n", "Region         us-west-2", "Models         any Claude model",
+	for _, w := range []string{"1/a (dev)\n", "Region          us-west-2", "Models          any Claude model",
+		"Data retention  unknown (bedrock-admin before data_retention)",
 		"May 2026: $11.00 tracked", "; April 2026 (days 1-14): $2.00 (+450.0%)",
 		"DATE         ACTIVE  SPEND (USD)  CUMULATIVE  APR 2026 CUMULATIVE", "2026-05-13*  1       7.00         11.00       2.00",
 		"CALLED FROM", "MODEL", "achen@example.com  rancher  sso   yes     no      us-east-1    6.50         50.00", "1 user."} {

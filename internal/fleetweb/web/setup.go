@@ -128,6 +128,7 @@ func configOf(r fleet.Report, readers []string) []setting {
 		setting{Label: "Pause at", Value: fmt.Sprintf("%d%%", r.Defaults.PauseAtPercent)},
 		setting{Label: "Web search", Value: map[bool]string{true: "on", false: "off"}[r.WebSearch]},
 		setting{Label: "Include emails", Value: emails},
+		setting{Label: "Data retention", Value: retentionText(r.DataRetention)},
 	)
 	switch {
 	case len(readers) > 0:
@@ -373,4 +374,9 @@ func (s *Server) setupOut(w http.ResponseWriter, r *http.Request, api bool) {
 	pg.MonthOptions = avail
 	pg.Crumbs = []crumb{{"Setups", "/setups"}, {rep.Display(), ""}}
 	s.render(w, r, http.StatusOK, "setup.html", pg)
+}
+
+// retentionText is a report's data retention setting; reports from versions before it say nothing.
+func retentionText(v string) string {
+	return cmp.Or(v, "unknown (bedrock-admin before data_retention)")
 }

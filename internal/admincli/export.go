@@ -447,9 +447,9 @@ func sharedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) (b
 	return true, nil
 }
 
-// deployedSettings fills the cost export, report and web_search settings that cfg doesn't set from
-// what the account has for cfg.ID: the cost export named for the id (or shared via the Lambda), the
-// Lambda's report settings, and the AgentCore web search gateway.
+// deployedSettings fills the cost export, report, web_search and data_retention settings that cfg
+// doesn't set from what the account has for cfg.ID: the cost export named for the id (or shared via
+// the Lambda), the Lambda's report and data_retention settings, and the AgentCore web search gateway.
 func deployedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) error {
 	if cfg.CostExport.Name == "" {
 		cfg.CostExport.Name = policy.ExportName(cfg.ID)
@@ -489,6 +489,13 @@ func deployedSettings(ctx context.Context, c *awsx.Clients, cfg *config.Config) 
 			return err
 		}
 		cfg.WebSearch = ws
+	}
+	if d := cfg.DataRetention; d.Mode == "" && len(d.Regions) == 0 {
+		d, err := account.DeployedDataRetention(ctx, c.Lambda, cfg.ID)
+		if err != nil {
+			return err
+		}
+		cfg.DataRetention = d
 	}
 	return nil
 }

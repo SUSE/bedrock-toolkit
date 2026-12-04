@@ -95,6 +95,10 @@ leaves it in place to look at after a failure. A run stops at its start when app
   `OTHER_REGION` set, a sharer in that region reads the export of a setup in `REGION`: a clean
   `plan`, `SNAPSHOT_REGION` on its Lambda, and its monthly run writing the snapshot into the
   owner's bucket.
+- Data retention: every e2e setup sets `data_retention: {mode: unmanaged}`, since the mode is
+  account-wide. With `DATA_RETENTION_REGION` set, a mode set there by hand (`default`) is a conflict
+  in `plan`; `mode: none` replaces it, `apply` test-calls each model under `none`, and the next
+  `plan` is clean. The old mode is put back.
 - `uninstall` refuses while users remain and keeps the bucket; `--delete-data` removes it.
 - The reader role, access points, queues and report bucket are deleted at the end.
 

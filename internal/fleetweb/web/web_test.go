@@ -644,6 +644,7 @@ func TestSetupPageShowsExportReaders(t *testing.T) {
 	c := signIn(t, "idp-admins")
 	// Owner has ExportReaders from apply, plus another active setup in the same account with SharedWith.
 	a.data.snap.Reports[0].ExportReaders = []string{"team6"}
+	a.data.snap.Reports[0].DataRetention = "none in us-east-1"
 	a.data.snap.Reports = append(a.data.snap.Reports, fleet.Report{
 		Account: "111122223333", ID: "team7", DisplayID: "team-7", Status: fleet.StatusActive,
 		SharedWith: "a1", ReportedAt: a.data.snap.Reports[0].ReportedAt,
@@ -651,6 +652,9 @@ func TestSetupPageShowsExportReaders(t *testing.T) {
 	code, body, _ := a.get(t, "/setups/111122223333/a1", c)
 	if code != 200 || !strings.Contains(body, "<dt>Cost export</dt><dd>read by team-7, team6</dd>") {
 		t.Fatalf("owner setup page missing export readers: %d\n%s", code, body)
+	}
+	if !strings.Contains(body, "<dt>Data retention</dt><dd>none in us-east-1</dd>") {
+		t.Fatalf("owner setup page missing data retention:\n%s", body)
 	}
 	code, body, _ = a.get(t, "/setups/111122223333/team7", c)
 	if code != 200 || !strings.Contains(body, "<dt>Cost export</dt><dd>shared with a1</dd>") {
@@ -660,6 +664,9 @@ func TestSetupPageShowsExportReaders(t *testing.T) {
 	code, body, _ = a.get(t, "/setups/444455556666/b1", c)
 	if code != 200 || strings.Contains(body, "<dt>Cost export</dt>") {
 		t.Fatalf("unshared setup page should omit Cost export row: %d", code)
+	}
+	if !strings.Contains(body, "<dt>Data retention</dt><dd>unknown (bedrock-admin before data_retention)</dd>") {
+		t.Fatalf("older report should show data retention unknown:\n%s", body)
 	}
 }
 

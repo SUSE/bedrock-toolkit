@@ -54,9 +54,11 @@ type Config struct {
 	// LegacyBlock is the removed block_direct_calls: section, kept only to warn about it.
 	LegacyBlock *yaml.Node `yaml:"block_direct_calls,omitempty" json:"-"`
 	WebSearch   WebSearch  `yaml:"web_search,omitempty" json:"web_search,omitempty"`
-	Report      Report     `yaml:"report,omitempty" json:"report,omitempty"`
-	SSO         SSO        `yaml:"sso,omitempty" json:"sso,omitempty"`
-	Users       []User     `yaml:"users" json:"users"`
+	// DataRetention is the Bedrock data retention mode kept in the account's regions.
+	DataRetention DataRetention `yaml:"data_retention,omitempty" json:"data_retention,omitempty"`
+	Report        Report        `yaml:"report,omitempty" json:"report,omitempty"`
+	SSO           SSO           `yaml:"sso,omitempty" json:"sso,omitempty"`
+	Users         []User        `yaml:"users" json:"users"`
 
 	// Path is the file the config was read from ("" when built in memory).
 	Path string `yaml:"-" json:"-"`
@@ -87,6 +89,41 @@ type CostExport struct {
 }
 
 // WebSearch turns on the AgentCore Web Search gateway for every user.
+// Data retention modes in the file.
+const (
+	RetentionNone      = "none"
+	RetentionUnmanaged = "unmanaged"
+)
+
+// DataRetention sets the Bedrock data retention mode of the account, which AWS keeps per region and
+// applies to every model called there. Mode none (the default) means nothing is written to durable
+// storage, and models that need retention (Claude Fable) are refused in those regions.
+type DataRetention struct {
+	// Mode is "none" (the default when empty) or "unmanaged" (leave every region alone). An explicit
+	// "none" also replaces a mode someone set on purpose; left empty, such a region is a conflict.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	// Regions limits mode none to these regions; empty: every region the account has enabled.
+	Regions []string `yaml:"regions,omitempty" json:"regions,omitempty"`
+}
+
+// Managed reports whether apply keeps the mode at none.
+func (d DataRetention) Managed() bool { return d.Mode != RetentionUnmanaged }
+
+// Override reports whether the file asks for none even where someone set another mode.
+func (d DataRetention) Override() bool { return d.Mode == RetentionNone }
+
+// Summary describes the setting for the central report: "none in every region", "none in
+// us-east-1, us-west-2" or "unmanaged".
+func (d DataRetention) Summary() string {
+	switch {
+	case !d.Managed():
+		return RetentionUnmanaged
+	case len(d.Regions) == 0:
+		return "none in every region"
+	}
+	return "none in " + strings.Join(d.Regions, ", ")
+}
+
 type WebSearch struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
 	// ExcludeDomains are left out of every search result.
@@ -501,6 +538,25 @@ func (c *Config) Validate() error {
 		}
 	} else if c.Report.Region != "" || (c.Report.IncludeEmails != nil && *c.Report.IncludeEmails) {
 		add("report: bucket is required when region or include_emails is set")
+	}
+	switch c.DataRetention.Mode {
+	case "", RetentionNone:
+	case RetentionUnmanaged:
+		if len(c.DataRetention.Regions) > 0 {
+			add("data_retention.regions: not with mode unmanaged, which leaves every region alone")
+		}
+	default:
+		add("data_retention.mode: none or unmanaged (got %q)", c.DataRetention.Mode)
+	}
+	seenRegion := map[string]bool{}
+	for i, r := range c.DataRetention.Regions {
+		if !regionRe.MatchString(r) {
+			add("data_retention.regions[%d]: not an AWS region (got %q)", i, r)
+		}
+		if seenRegion[r] {
+			add("data_retention.regions[%d]: %s is listed twice", i, r)
+		}
+		seenRegion[r] = true
 	}
 	seenDomain := map[string]bool{}
 	for i, d := range c.WebSearch.ExcludeDomains {

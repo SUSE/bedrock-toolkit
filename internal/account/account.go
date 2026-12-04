@@ -27,6 +27,9 @@ type Env struct {
 	// bucketRegion caches the region of the shared cost export bucket a reader reads ("" until
 	// looked up, or when this setup owns its bucket).
 	bucketRegion string
+	// retentionTurning are the regions this plan sets to data retention none, where Step 1.5 then
+	// makes a test call to each model.
+	retentionTurning map[string]bool
 }
 
 func (e *Env) logf(format string, a ...any) {
@@ -71,7 +74,7 @@ func (e *Env) keptTags() map[string]string {
 func (e *Env) Plan(ctx context.Context) ([]*plan.Item, error) {
 	var out []*plan.Item
 	steps := []func(context.Context) ([]*plan.Item, error){
-		e.costExport, e.denyPolicy, e.budgetActionsRole, e.monthlyLambda, e.models, e.costTag,
+		e.costExport, e.denyPolicy, e.budgetActionsRole, e.monthlyLambda, e.dataRetention, e.models, e.costTag,
 		e.webSearch, e.iamUsersPolicy, e.product,
 	}
 	for _, s := range steps {

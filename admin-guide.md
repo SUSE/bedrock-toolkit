@@ -172,6 +172,7 @@ ok    Step 1.4 scheduler role bedrock-monthly-unpause-scheduler-acmeprod: ok
 ok    Step 1.4 Lambda bedrock-monthly-unpause-acmeprod: ok
 ok    Step 1.4 schedule bedrock-monthly-unpause-acmeprod: ok
 ok    Step 1.4 schedule bedrock-daily-acmeprod: ok
+ok    Step 1.5 data retention: none in 17 regions
 ok    Step 1.5 model us.anthropic.claude-opus-5-5: ok
 ok    Step 1.5 model us.anthropic.claude-sonnet-5-5: ok
 ok    Step 1.5 model us.anthropic.claude-haiku-5-5: ok
@@ -206,7 +207,8 @@ model calls from every other SSO role, and `apply` and `doctor` make model calls
 | Lambda | The monthly Lambda (Step 1.4) |
 | EventBridge Scheduler | The monthly schedule (Step 1.4) |
 | Cost Explorer | `ce:ListCostAllocationTags` and `ce:UpdateCostAllocationTagsStatus` for the owner tag (Step 1.6). Spend is not read from Cost Explorer. |
-| Bedrock | Model availability and the first and test calls to each model (Step 1.5, `doctor`) |
+| Bedrock | Model availability and the first and test calls to each model (Step 1.5, `doctor`); `bedrock:GetAccountDataRetention` and `bedrock:PutAccountDataRetention` in every managed region (Step 1.5, unless `data_retention.mode: unmanaged`) |
+| AWS Account (`account`) | `account:ListRegions`, for the regions the data retention mode is kept in (Step 1.5, only without `data_retention.regions`) |
 | Bedrock AgentCore | The web search gateway and its target (Step 1.8, only with `web_search.enabled`) |
 | STS | `sts:GetCallerIdentity` |
 
@@ -362,6 +364,8 @@ web_search:                     # optional, see step 10
   enabled: false
   exclude_domains: []           # domains never returned, e.g. [example.com]
 
+# data_retention: {regions: [us-east-1, us-west-2]}  # optional; default: none in every enabled region, see Data retention
+
 sso:                            # optional: your users' sign-in, for the commands apply prints
   start_url: https://example.awsapps.com/start
   region: us-east-1
@@ -410,6 +414,8 @@ users:                          # or: users: !include users.yaml
 | `report.bucket`, `report.region` | Optional. The central report bucket and its region, from your central admin; see [Central reporting](#central-reporting-optional). Both or neither. |
 | `report.include_emails` | Default true: the report lists each user's email, kind, product, set up and paused. False sends counts only. |
 | `web_search.enabled`, `web_search.exclude_domains` | See [step 10](#10-turn-on-web-search-optional). |
+| `data_retention.mode` | Optional. Unset: keep the Bedrock data retention mode at `none` in each region, but report a mode someone chose as a conflict. `none`: also replace such a mode. `unmanaged`: leave every region alone. See [Data retention](#data-retention). |
+| `data_retention.regions` | Optional. Only these regions; default every region the account has enabled. Not with `mode: unmanaged`. |
 | `sso.start_url`, `sso.region`, `sso.role` | Optional. Your users' SSO sign-in, for the commands `apply` prints; see [step 2](#2-create-bedrockyaml). |
 
 `!include` works anywhere in the file. Duplicate emails or names are rejected. Every problem in the
@@ -482,6 +488,37 @@ How the baseline's prefixes, regions and checks work:
 
 </details>
 
+### Data retention
+
+Bedrock keeps a per-account, per-region **data retention mode** for model calls: `none` (AWS keeps
+no prompts or completions), `default`, `aws_review` or `provider_data_share`. By default `apply`
+sets `none` in every region the account has enabled, before Step 1.5's first calls, so users' calls
+are never retained wherever they run.
+
+```yaml
+# data_retention:                 # unset: none in every enabled region (the usual choice)
+#   regions: [us-east-1, us-west-2]  # only these regions
+#   mode: none                    # also replace a mode someone chose on purpose
+#   mode: unmanaged               # leave every region alone
+```
+
+- **A mode someone chose is a conflict.** A region still at AWS's `inherit` is set to `none`. A
+  region set to `default`, `aws_review` or `provider_data_share` stops `apply` with a conflict that
+  names it. Set `mode: none` to replace it, list only the other regions under `regions:`, or set
+  `mode: unmanaged`.
+- **Each model is tested where the mode changes.** In a region `apply` turns to `none`, it makes a
+  test call to each listed and baseline model, so a model that refuses calls under `none` fails
+  there, not later for your users. Claude Fable requires `aws_review`, which is one reason users
+  can never call it.
+- **Regions without Bedrock are skipped**, unless you list them. A region whose mode can't be read
+  (an SCP, missing rights) is a warning, not a failure.
+- **The whole account shares the mode**, so every setup in the account manages the same setting;
+  give them the same `data_retention:`. A project can still override the account's mode.
+- `plan` shows `none in <n> regions` when nothing changes; `doctor` checks the same.
+- The central report records each setup's setting, shown by `bedrock-fleet show` and the fleet web
+  app. Your central admin can also enforce `none` with an SCP; see
+  [the central admin guide](central-admin-guide.md#enforce-data-retention-none).
+
 ### Capture an existing account
 
 ```bash
@@ -499,7 +536,8 @@ The file starts with `# Exported from account 111122223333 by bedrock-admin expo
   models; empty when it allows any Claude model).
 - `product:`: `--product`, else the file's, else the tag most roles have; a user whose role has
   another gets their own `product:`.
-- Deployed `report:`, `web_search:` and `cost_export.shared_with` settings are kept.
+- Deployed `report:`, `web_search:`, `data_retention:` and `cost_export.shared_with` settings are
+  kept (`data_retention:` only when the last `apply` was by a bedrock-admin that records it).
 
 It fails, listing the budgets, when:
 
@@ -556,6 +594,7 @@ Account setup
 + 1.4 Lambda bedrock-monthly-unpause-acmeprod              create (runs 06:00 UTC on the 1st)
 + 1.4 schedule bedrock-monthly-unpause-acmeprod            create (cron(0 6 1 * ? *) UTC)
 + 1.4 schedule bedrock-daily-acmeprod                      create (daily 07:00 UTC, users' usage files)
+~ 1.5 data retention                                       set none in us-east-1, us-east-2, us-west-2, ...
   1.5 model us.anthropic.claude-opus-5-5                   ok
   1.5 model us.anthropic.claude-sonnet-5-5                 ok
   1.5 model us.anthropic.claude-haiku-5-5                  ok
@@ -590,7 +629,7 @@ Plan: 14 to create.
 | 1.2 | `bedrock-deny-<id>`, the policy that pauses someone when attached to their role |
 | 1.3 | `bedrock-budget-actions-<id>`, the role AWS Budgets uses. It may only attach and detach `bedrock-deny-<id>` on the id's `/bedrock-users/<id>/` roles and on IAM users tagged `bedrock-admin:id=<id>`. |
 | 1.4 | The monthly Lambda `bedrock-monthly-unpause-<id>` (1024 MB), its role, and two EventBridge Scheduler schedules: `bedrock-monthly-unpause-<id>` at 06:00 UTC on the 1st, and `bedrock-daily-<id>` at 07:00 UTC every day, which writes each user's daily usage file (and the central report, with `report:`). The Lambda code is built into `bedrock-admin`; after an upgrade, `plan` shows an update and `apply` deploys the new code. The Lambda also records the bedrock-admin version of the last `apply`, so the first `apply` after an upgrade shows `record bedrock-admin <version>`. |
-| 1.5 | Each model in `models:` and every baseline model (only those when `models:` is empty) is available, checked (`us.` profiles from us-east-1 and `eu.` ones from eu-central-1 when they aren't your region's). If not, `apply` makes the first call, which enables it and accepts its agreement. AWS updates the status a few minutes later, so a `plan` right after `apply` can still show `first call`; it clears by itself. |
+| 1.5 | `data retention`: the Bedrock data retention mode is `none` in every region the account has enabled (or in `data_retention.regions`); see [Data retention](#data-retention). Then each model in `models:` and every baseline model (only those when `models:` is empty) is available, checked (`us.` profiles from us-east-1 and `eu.` ones from eu-central-1 when they aren't your region's). If not, `apply` makes the first call, which enables it and accepts its agreement. AWS updates the status a few minutes later, so a `plan` right after `apply` can still show `first call`; it clears by itself. |
 | 1.6 | The cost allocation tag `iamPrincipal/owner` is active. It appears only after the first call through a personal role, up to 24 hours later. Only the management account can read and activate it; elsewhere Step 1.6 is `ok` when a budget on the tag has spend or the cost export carries the tag, else a warning to ask your org admin (not a change, so the exit code stays 0). |
 | 1.8 | Only with `web_search.enabled`: the role `bedrock-web-search-gateway-<id>`, the AgentCore gateway `bedrock-web-search-<id>` and its Web Search target; see [step 10](#10-turn-on-web-search-optional). |
 | 1.9 | Only when a user has `iam_user:`: the managed policy `bedrock-iam-users-<id>` attached to those IAM users; see [IAM users](#users-without-sso-iam-users). It warns about IAM users that don't exist. |

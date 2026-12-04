@@ -121,6 +121,7 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 		{"  Products", strings.Join(fleet.ProductNames(r), ", ")},
 		{"  Models", models},
 		{"  Web search", yesNo(r.WebSearch)},
+		{"  Data retention", cmpOr(r.DataRetention, "unknown (bedrock-admin before data_retention)")},
 		{"  Default limit", limit},
 		{"  Users", r.Users.Text()},
 		{"  Budget spend", fmt.Sprintf("$%.2f in %s", r.SpendUSD, cmpOr(r.Month, "-"))},

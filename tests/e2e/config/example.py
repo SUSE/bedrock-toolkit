@@ -33,6 +33,11 @@ KEEP_SETUP = False
 # the cost export of a setup in REGION. Empty: that test is skipped.
 OTHER_REGION = ""
 
+# A region for the account suite's data retention test, which changes the account-wide Bedrock data
+# retention mode there (to default, then none) and puts the old mode back at the end. Other setups
+# use data_retention: {mode: unmanaged}. Empty: that test is skipped.
+DATA_RETENTION_REGION = ""
+
 # SSO: the runner's own IAM Identity Center profile in the test account, used by user-access (it
 # onboards the runner as a user of the run's setup). Sign in before the run:
 # bedrock login --profile <SSO_PROFILE>

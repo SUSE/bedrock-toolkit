@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/account"
 	"github.com/aws/aws-sdk-go-v2/service/bcmdataexports"
 	"github.com/aws/aws-sdk-go-v2/service/bedrock"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockagentcorecontrol"
@@ -47,6 +48,8 @@ type Clients struct {
 	Runtime   *bedrockruntime.Client
 	CE        *costexplorer.Client
 	AgentCore *bedrockagentcorecontrol.Client
+	// AccountAPI is the AWS Account API (the account's regions), called in us-east-1.
+	AccountAPI *account.Client
 }
 
 // RetryMaxAttempts is the SDK's attempts per call. The default 3 isn't enough for AWS Budgets,
@@ -60,6 +63,19 @@ func newRetryer() aws.Retryer {
 	return retry.NewStandard(func(o *retry.StandardOptions) {
 		o.MaxAttempts = RetryMaxAttempts
 		o.Retryables = append([]retry.IsErrorRetryable{retry.IsErrorRetryableFunc(dnsNotFound)}, o.Retryables...)
+	})
+}
+
+// IsDNSNotFound reports whether err is a failed DNS lookup, such as for a service endpoint a region
+// doesn't have.
+func IsDNSNotFound(err error) bool { return dnsNotFound(err) == aws.TrueTernary }
+
+// BedrockIn returns a Bedrock control plane client for region that doesn't retry failed DNS
+// lookups, to probe regions that may not offer Bedrock.
+func (c *Clients) BedrockIn(region string) *bedrock.Client {
+	return bedrock.NewFromConfig(c.Cfg, func(o *bedrock.Options) {
+		o.Region = region
+		o.Retryer = retry.NewStandard()
 	})
 }
 
@@ -126,19 +142,20 @@ func FromConfig(cfg aws.Config) *Clients {
 	east := cfg.Copy()
 	east.Region = "us-east-1"
 	return &Clients{
-		Cfg:       cfg,
-		Region:    cfg.Region,
-		IAM:       iam.NewFromConfig(cfg),
-		STS:       sts.NewFromConfig(cfg),
-		S3:        s3.NewFromConfig(cfg, QuietS3),
-		Budgets:   budgets.NewFromConfig(cfg),
-		Exports:   bcmdataexports.NewFromConfig(east),
-		Lambda:    lambda.NewFromConfig(cfg),
-		Scheduler: scheduler.NewFromConfig(cfg),
-		Bedrock:   bedrock.NewFromConfig(cfg),
-		Runtime:   bedrockruntime.NewFromConfig(cfg),
-		CE:        costexplorer.NewFromConfig(east),
-		AgentCore: bedrockagentcorecontrol.NewFromConfig(cfg),
+		Cfg:        cfg,
+		Region:     cfg.Region,
+		IAM:        iam.NewFromConfig(cfg),
+		STS:        sts.NewFromConfig(cfg),
+		S3:         s3.NewFromConfig(cfg, QuietS3),
+		Budgets:    budgets.NewFromConfig(cfg),
+		Exports:    bcmdataexports.NewFromConfig(east),
+		Lambda:     lambda.NewFromConfig(cfg),
+		Scheduler:  scheduler.NewFromConfig(cfg),
+		Bedrock:    bedrock.NewFromConfig(cfg),
+		Runtime:    bedrockruntime.NewFromConfig(cfg),
+		CE:         costexplorer.NewFromConfig(east),
+		AgentCore:  bedrockagentcorecontrol.NewFromConfig(cfg),
+		AccountAPI: account.NewFromConfig(east),
 	}
 }
 

@@ -16,6 +16,7 @@ team of setups (a group) read [For a group's admin](#for-a-groups-admin).
 - [For a group's admin](#for-a-groups-admin)
 - [What a report holds](#what-a-report-holds)
 - [Who can do what](#who-can-do-what)
+- [Enforce data retention none](#enforce-data-retention-none)
 - [Add or remove accounts](#add-or-remove-accounts)
 - [Send the bucket's events to the web app](#send-the-buckets-events-to-the-web-app)
 - [Stop collecting](#stop-collecting)
@@ -212,7 +213,7 @@ its daily run still rewrites the file each day.
 ### One setup
 
 `fleet show <account>/<id>` prints one setup in full: its reported configuration (region, version,
-products, models, web search, default limit); the month's tracked spend, forecast and the month
+products, models, web search, data retention, default limit); the month's tracked spend, forecast and the month
 before through the same day; spend per day (with running totals), product, region called from and
 model; then its users with their regions, budget spend, limit and forecast:
 
@@ -529,6 +530,7 @@ changes the default. You can't change a group: ask the central admin.
 | `include_emails` | The setup's `include_emails` (missing from older versions' reports) |
 | `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
 | `shared_with` | Optional: `cost_export.shared_with` when this setup reads another setup's cost export |
+| `data_retention` | The setup's `data_retention:` at its last `apply`: `none in every region`, `none in <regions>` or `unmanaged` (missing from older versions' reports, shown as `unknown`). A successful `apply` means those regions were at `none` then. |
 | `export_readers` | Optional: other live setups in the account reading this setup's cost export (filled by `apply`; the fleet web app also merges active `shared_with` reports in the same account) |
 
 The daily usage, `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`, rewritten each day: `month`,
@@ -553,6 +555,34 @@ with up to about 4 hours of delay. It's the same figure the team sees in `bedroc
 
 A report never holds credentials, prompts or model output. A failed report is only a warning for
 the team: it never stops their `apply`, `uninstall` or monthly Lambda.
+
+## Enforce data retention none
+
+Each setup keeps the Bedrock data retention mode at `none` in its account's regions unless its
+admin sets `data_retention.mode: unmanaged` (see the
+[admin guide](admin-guide.md#data-retention)); the `data_retention` field of each report shows the
+setting. To make sure no one in an account sets another mode, from the console or with any tool,
+attach a service control policy from the organization's management account:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "DataRetentionNoneOnly",
+    "Effect": "Deny",
+    "Action": "bedrock:PutAccountDataRetention",
+    "Resource": "*",
+    "Condition": {"StringNotEquals": {"bedrock:DataRetentionMode": "none"}}
+  }]
+}
+```
+
+- It allows `none` only, so `apply` still sets regions to `none`, and it can't be undone from the
+  member account.
+- Models that require another mode, such as Claude Fable (`aws_review`), then can't be used in
+  those accounts.
+- `bedrock-admin` can't read SCPs; a region whose mode can't be read or set shows as a warning in
+  the team's `plan`.
 
 ## Add or remove accounts
 

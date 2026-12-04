@@ -77,6 +77,17 @@ func (e *Env) models(ctx context.Context) ([]*plan.Item, error) {
 				}
 				return nil
 			}
+		case e.retentionTurning[region]:
+			// The region turns to data retention none just before: check the model still answers,
+			// as a model that needs retention is refused there from now on.
+			it.Op, it.Details = plan.Update, []string{"test call under data retention none"}
+			model := m
+			it.Apply = func(ctx context.Context) error {
+				if err := TestCall(ctx, rc, model); err != nil {
+					return fmt.Errorf("test call to %s under data retention none in %s: %w", model, region, err)
+				}
+				return nil
+			}
 		}
 		out = append(out, it)
 	}

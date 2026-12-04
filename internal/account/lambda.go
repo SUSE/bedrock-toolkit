@@ -41,6 +41,9 @@ const (
 	// know it drops it, since apply replaces the whole environment, so readers of a shared cost
 	// export can tell an owner last applied by an old version.
 	EnvVersion = "BEDROCK_ADMIN_VERSION"
+	// EnvDataRetention is the JSON data_retention setting, set only when the file sets one, so
+	// export can write it back.
+	EnvDataRetention = "DATA_RETENTION"
 )
 
 const scheduleIDPrefix = "bedrock-admin:id="
@@ -81,11 +84,39 @@ func (e *Env) lambdaEnv() map[string]string {
 		b, _ := json.Marshal(fleet.SetupFrom(e.Cfg, e.Version))
 		env[EnvReportSetup] = string(b)
 	}
+	if d := e.Cfg.DataRetention; d.Mode != "" || len(d.Regions) > 0 {
+		b, _ := json.Marshal(d)
+		env[EnvDataRetention] = string(b)
+	}
 	return env
+}
+
+// parseRetention reads EnvDataRetention; "" or bad JSON is the default.
+func parseRetention(v string) config.DataRetention {
+	var d config.DataRetention
+	if v != "" {
+		_ = json.Unmarshal([]byte(v), &d)
+	}
+	return d
 }
 
 // envChange describes how the Lambda's environment differs from want.
 func envChange(have, want map[string]string) string {
+	if have[EnvDataRetention] == want[EnvDataRetention] {
+		return otherEnvChange(have, want)
+	}
+	rec := "record data_retention: " + parseRetention(want[EnvDataRetention]).Summary()
+	h, w := maps.Clone(have), maps.Clone(want)
+	delete(h, EnvDataRetention)
+	delete(w, EnvDataRetention)
+	if msg := otherEnvChange(h, w); msg != "" {
+		return msg + "; " + rec
+	}
+	return rec
+}
+
+// otherEnvChange is envChange for everything but EnvDataRetention.
+func otherEnvChange(have, want map[string]string) string {
 	if maps.Equal(have, want) {
 		return ""
 	}
@@ -477,4 +508,22 @@ func DeployedWebSearchFlag(ctx context.Context, l interface {
 		return false
 	}
 	return s.WebSearch
+}
+
+// DeployedDataRetention reads the data_retention setting recorded in the id's Lambda; the default
+// when there is no Lambda or no setting.
+func DeployedDataRetention(ctx context.Context, l interface {
+	GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
+}, id string) (config.DataRetention, error) {
+	f, err := l.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(policy.LambdaName(id))})
+	if awsx.IsNotFound(err) {
+		return config.DataRetention{}, nil
+	}
+	if err != nil {
+		return config.DataRetention{}, fmt.Errorf("reading Lambda %s: %w", policy.LambdaName(id), err)
+	}
+	if f.Environment == nil {
+		return config.DataRetention{}, nil
+	}
+	return parseRetention(f.Environment.Variables[EnvDataRetention]), nil
 }
