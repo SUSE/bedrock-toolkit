@@ -96,7 +96,7 @@ Marketplace charges too.
 | Identity | SSO | IAM users: long-lived keys, separate lifecycle, not covered by SSO offboarding |
 | Per-person cost attribution | IAM principal tag on a personal role | Application inference profiles per user: one per user per model, too many. SSO session tags: need IT changes, and billing support is unconfirmed. |
 | Per-person enforcement | A budget action attaches a shared deny policy to the personal role | A deny on the shared SSO role: pauses everyone, or needs one conditional policy per user, and Identity Center may overwrite it |
-| Model access | Anthropic Claude models, or only those in `models:` plus the built-in baseline models when listed; the Claude Fable family is always denied (not approved) | All models: less predictable spend, and most use is Claude. Per-model budgets: Budgets can't pause per model. |
+| Model access | Anthropic Claude models, or only those in `models:`, plus the built-in baseline models (which include four model versions from other providers); the Claude Fable family is always denied (not approved) | All models: less predictable spend, and most use is Claude. Per-model budgets: Budgets can't pause per model. |
 | Getting into the personal role | SSO (or an IAM user's access key), then `sts:AssumeRole` (role chaining) | IAM account access manager: no chaining, but IT must enable it in the management account. See [Later](#15-later-and-open-items). |
 | Configuration | A desired-state file and `plan`/`apply` | Copy-paste commands and per-user scripts: easy to drift, no review |
 | Reading spend | The cost export's Parquet files, read directly | Cost Explorer: can't group by caller. A query engine (DuckDB): an extra install for four columns. |
@@ -178,20 +178,35 @@ users:
   - When listed, personal roles may call only those models and the baseline models
     (`Config.AllowedModels`): each inference profile and its foundation model in every region
     (cross-region profiles route to several).
-  - When empty, they may call any Claude model except Fable. `apply` still enables every baseline
-    model (personal roles can't enable a model themselves), and `doctor` tests the region's.
+  - When empty, they may call any Claude model except Fable, and the baseline. `apply` still
+    enables the baseline (personal roles can't enable a model themselves).
   - The baseline is `models.toml` in the repository, built into `bedrock-admin` and `bedrock` with
-    `go:embed` (each release pins its copy), so the Claude models the user CLI and Claude Code use
-    always stay allowed. It lists each model with every prefix (`us.`, `eu.`, `global.`; an ID
-    without a prefix gets all three), and the policy allows them all, since the user CLI picks the
-    prefix from each user's region, which can differ from the setup's.
-  - Step 1.5 enables every baseline model, calling another geography's `us.`/`eu.` profiles from
-    us-east-1 or eu-central-1 (`config.ModelRegion`), so users in any region find them enabled.
-  - `doctor`, `configure`, `bedrock doctor` and `bedrock models` use only the region's baseline
-    models (`config.BaselineModels`: its `us.`/`eu.` prefix, or `global.` in other regions; a US or
-    EU region can call the `global.` ones too, but they're the same models). `export` drops the
-    other baseline entries, and `configure` fills `models:` in a new file with the region's.
-  - Listing a non-Claude or Fable model is a config error. `policy.AllowedModel` is the only rule on
+    `go:embed` (each release pins its copy), so the models the user CLI and Claude Code use always
+    stay allowed: Claude Opus, Sonnet and Haiku 5.5 as `us.` and `eu.` profiles (an ID without a
+    prefix gets both), and other providers' `us.` profiles. There is no `global.` baseline (it was
+    there before v2.1.0), so outside the US and EU (`!config.Supported`), `configure` requires
+    explicit models on a new file, `bedrock setup` prints a note, and `bedrock claude` falls back to
+    the role's listed Claude models for that region (or `--model`). The policy allows the whole
+    baseline, since the user CLI picks the prefix from each user's region, which can differ from the
+    setup's.
+  - Step 1.5 enables the baseline Claude models in both geographies, calling another geography's
+    profiles from us-east-1 or eu-central-1 (`config.ModelRegion`), so users in either find them
+    enabled; the other providers' `us.` models too (`Config.EnableModels`: the whole baseline).
+    `bedrock-admin doctor` test-calls the same list, each from its region.
+  - `configure`, `bedrock doctor` and `bedrock models` use what the user's region can call
+    (`config.RegionModels`: the role's listed models of that geography, then
+    `config.BaselineModels`, the region's `us.` or `eu.` entries). `export` drops the other
+    geography's baseline entries, and `configure` fills `models:` in a new file with the region's.
+    `bedrock claude` uses only the Claude ones (`config.ClaudeModels`) and refuses a non-Claude
+    `--model`.
+  - `policy.PartnerModels` (the non-Claude entries of `models.toml`) follow the Claude rules:
+    `policy.AllowedModel` accepts their foundation model IDs with any prefix or none; listed ones
+    go into `InvokeListedModelsOnly`, and an empty `models:` adds `InvokePartnerModels` allowing
+    `foundation-model/<fm>` and `inference-profile/*<fm>` in any region.
+  - A setup last applied by a bedrock-admin before v2.1.0, with `models:` listed and no `global.`
+    IDs in it, gets a Step 1.5 warning that the `global.` Claude models leave its personal roles,
+    with what users do (`account.NoGlobalBaselineVersion`, read from the Lambda's recorded version).
+  - Listing another non-Claude model, another version of a partner model, or Fable is a config error. `policy.AllowedModel` is the only rule on
     what may be listed (its wording is `policy.AllowedModelsText`). The policy statements, budgets,
     usage and `Converse` test calls don't depend on the provider, so allowing other providers later
     means changing that rule.
@@ -1337,7 +1352,7 @@ and a real AWS account (except `cli` and `web`):
 | `cli` | A smoke test of the built binaries, with no AWS: they run, `configure` then `plan` stops at the AWS call, and setup IDs with `-`/`_` separators are accepted |
 | `account` | The account steps: `plan`, `apply`, re-runs, `doctor`, `models`, drift fixed by `apply`, `export`, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled; with `OTHER_REGION`, a sharer in another region), with `DATA_RETENTION_REGION` the data retention conflict and `mode: none` replacing it (the old mode put back), `uninstall`. Central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product`, `--by month` and `--by group`, `fleet show`, fleet groups (`group add` creates the access point, a reader reads only the group, `group remove` deletes it). The web app against the real bucket: `fleet init --events` makes the queue, `bedrock-fleet-web` finds it and takes a new report from its event, and falls back to pull when `--events=false` removes it. `setups` with and without a file; `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
-| `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role (baseline models without listing them, only listed models otherwise), `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
+| `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role (baseline models without listing them, only listed models otherwise, the other providers' `us.` profiles in a US region), `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |
 | `usage` | The report, against Parquet fixtures uploaded to the bucket; the Lambda's daily usage files, read only by their own role (a missing one is "not found" to it), deleted at offboarding |
 | `web-search` | Opt-in: turning `web_search` on creates the setup's gateway and gives a personal role the rights, the role can search, the pause denies it, the user CLI finds the gateway (also from another region) and its printed MCP server runs through the proxy, and turning it off removes the rights, the gateway and its role |

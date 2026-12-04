@@ -105,7 +105,7 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 	if d.Stats.Stale {
 		status = "stale"
 	}
-	models := "any Claude model"
+	models := "any allowed model"
 	if len(r.Models) > 0 {
 		models = strings.Join(r.Models, ", ")
 	}

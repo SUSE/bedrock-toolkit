@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/awsconf"
 	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
+	"github.com/SUSE/bedrock-toolkit/internal/policy"
 	"github.com/SUSE/bedrock-toolkit/internal/websearch"
 )
 
@@ -65,7 +67,7 @@ than $0.01; skip it with --no-search-test) and prints the MCP server to add to C
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&f.profile, "profile-name", DefaultProfile, "profile Claude Code should use")
-	fl.StringVar(&f.model, "model", "", "model for the test call (default: the region's Sonnet 5.5)")
+	fl.StringVar(&f.model, "model", "", "Claude model for the test call (default: the region's Sonnet 5.5)")
 	fl.BoolVar(&f.noTest, "no-test", false, "only print the settings")
 	fl.BoolVar(&f.noSearchTest, "no-search-test", false, "skip the web search test")
 	return cmd
@@ -85,13 +87,35 @@ func (a *App) claude(ctx context.Context, f claudeFlags) error {
 		return fmt.Errorf("no profile %s with a region in %s: run bedrock setup first", f.profile, path)
 	}
 	region := s.Keys["region"]
+	if f.model != "" && !policy.IsClaude(f.model) {
+		return fmt.Errorf("--model %s: bedrock claude tests Claude models only; test other models with bedrock doctor --model %s", f.model, f.model)
+	}
 	opus, sonnet, haiku := config.ClaudeModels(region)
+	if opus == "" && sonnet == "" && haiku == "" {
+		models := a.roleModels(ctx, f.profile, region)
+		if f.model != "" && !slices.Contains(models, f.model) {
+			models = append(models, f.model)
+		}
+		opus, sonnet, haiku = config.ClaudeModelsFrom(models)
+	}
+	def := firstNonEmpty(sonnet, opus, haiku, f.model)
+	if def == "" {
+		return fmt.Errorf("profile %s is in %s, which has no built-in models and your role lists no Claude models for it: use a US or EU region (bedrock setup --region us-east-1 --yes), ask your admin to list global. Claude models, or pass --model", f.profile, region)
+	}
 	if f.model == "" {
-		f.model = sonnet
+		f.model = def
 	}
 	env := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_PROFILE": f.profile, "AWS_REGION": region,
-		"ANTHROPIC_MODEL": sonnet, "ANTHROPIC_DEFAULT_OPUS_MODEL": opus,
-		"ANTHROPIC_DEFAULT_SONNET_MODEL": sonnet, "ANTHROPIC_DEFAULT_HAIKU_MODEL": haiku}
+		"ANTHROPIC_MODEL": def}
+	if opus != "" {
+		env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = opus
+	}
+	if sonnet != "" {
+		env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = sonnet
+	}
+	if haiku != "" {
+		env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = haiku
+	}
 
 	failed := false
 	if !f.noTest {
@@ -131,6 +155,10 @@ func (a *App) claude(ctx context.Context, f claudeFlags) error {
 		}
 	}
 	js, _ := json.MarshalIndent(settings, "  ", "  ")
+	opusNote := ""
+	if opus != "" {
+		opusNote = opus + " costs much more than Sonnet: switch to it with /model only when you need it.\n\n"
+	}
 	a.printf(`Claude Code settings for the %[1]s profile. bedrock doesn't write them; add them yourself:
 
   %[2]s
@@ -145,15 +173,10 @@ Or run claude, type /setup-bedrock (or /login, then 3rd-party platform, Amazon B
 AWS profile %[1]s and region %[3]s: the wizard writes the same env block.
 
 Check in Claude Code with /status: it shows Amazon Bedrock and the %[1]s profile.
-%[4]s costs much more than Sonnet: switch to it with /model only when you need it.
-
-Claude desktop app (Settings, Amazon Bedrock):
+%[4]sClaude desktop app (Settings, Amazon Bedrock):
   AWS region:        %[3]s
   AWS profile name:  %[1]s
-%[5]s  Model list:        %[6]s  (the first is the default)
-                     %[4]s
-                     %[7]s
-`, f.profile, js, region, opus, awsPathLine(), sonnet, haiku)
+%[5]s%[6]s`, f.profile, js, region, opusNote, awsPathLine(), desktopModelList(def, opus, sonnet, haiku))
 	if url != "" {
 		a.printWebSearch(f.profile, searchRegion, url, refresh)
 	}
@@ -161,6 +184,33 @@ Claude desktop app (Settings, Amazon Bedrock):
 		return cli.Exit(cli.Problem)
 	}
 	return nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func desktopModelList(models ...string) string {
+	var list []string
+	for _, m := range models {
+		if m != "" && !slices.Contains(list, m) {
+			list = append(list, m)
+		}
+	}
+	var b strings.Builder
+	for i, m := range list {
+		if i == 0 {
+			fmt.Fprintf(&b, "  Model list:        %s  (the first is the default)\n", m)
+		} else {
+			fmt.Fprintf(&b, "                     %s\n", m)
+		}
+	}
+	return b.String()
 }
 
 // claudeTest runs one claude -p call in a temporary config folder and working directory. It returns

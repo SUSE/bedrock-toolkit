@@ -58,8 +58,9 @@ bedrock-admin usage                               # spend per user, and spend ou
 
 ## How it works, in short
 
-- Each user gets a personal IAM role, `bedrock-user-<id>-<name>`, that can only call Claude models: the
-  ones in `models:` plus the baseline models, or any Claude model except Fable when `models:` is empty.
+- Each user gets a personal IAM role, `bedrock-user-<id>-<name>`, that can only call allowed models: the
+  ones in `models:` plus the baseline models, or, when `models:` is empty, any Claude model except
+  Fable and the baseline models.
   They reach it from their SSO login.
 - The role is tagged with their SSO email. AWS bills each Bedrock call with that tag.
 - Each user has a monthly budget on that tag. At `alert_at_percent` they get an email. At
@@ -146,7 +147,7 @@ bedrock-admin doctor
 | `Step 1.1` to `Step 1.9` | Each account setup item is in place (one line per item, as in `plan`) |
 | `cost export data` | The export has delivered files, and the newest is less than 48 hours old |
 | `direct model calls` | Every permission set but the admin one carries the deny ([step 9](#9-block-direct-model-calls)). A warning otherwise |
-| `model <id>` | A test call to each model in `models:` and the baseline works (only the baseline when `models:` is empty) |
+| `model <id>` | A test call to every model of the setup works: each in `models:` and each baseline model Step 1.5 enables (only the baseline when `models:` is empty), each from a region that offers it (`(in us-east-1)` for another geography's profile) |
 
 Outside the management account, Step 1.6 can only be inferred (see the
 [step table](#3-set-up-the-account-plan-then-apply)). Its `WARN` doesn't change the exit code, but
@@ -321,7 +322,7 @@ bedrock-admin configure --profile bedrock-admin --yes --id acmeprod --product ge
 | `--region` | The profile's region |
 | `--product` | None: required |
 | `--limit` | 100 |
-| `--model` (repeatable) | Claude Opus, Sonnet and Haiku 5.5 through the region's `us.` or `eu.` inference profiles, or `global.` in other regions |
+| `--model` (repeatable) | The region's baseline models (`us.`/`eu.` Claude 5.5 and, in the US, the other providers' `us.` profiles). Required for a new file outside the US and EU. |
 | `--bucket` | `bedrock-cur-<account>-<id>` |
 | `--prefix` | `cur` |
 | `--sso-start-url`, `--sso-region`, `--sso-role` | Your own SSO profile's start URL and region; no role |
@@ -398,7 +399,7 @@ users:                          # or: users: !include users.yaml
 | `region` | The Bedrock region of the setup. An opt-in region must be enabled in the account first. |
 | `profile` | Optional AWS profile; `--profile` and `$AWS_PROFILE` win over it. |
 | `product` | Required. The `product` tag on every personal role, to charge spend to a team or product, like `owner` charges it to a person. Billing only shows it once your org admin activates it as a cost allocation tag, as in Step 1.6. Letters, digits, spaces and `_.:/=+@-`, up to 128. A user's own `product:` overrides it for that user. `plan` warns about `bedrock`, the old default, which names no team. |
-| `models` | Optional. Inference profile (or foundation model) IDs users may call, besides the baseline models; Claude models other than Fable only. Empty: any Claude model except Fable. See [Choosing models](#choosing-models). |
+| `models` | Optional. Inference profile (or foundation model) IDs users may call, besides the baseline models; Claude models other than Fable, or another provider's model only as its `us.` profile in the baseline. Empty: any Claude model except Fable, and the baseline. See [Choosing models](#choosing-models). |
 | `limit_usd` | More than 0, at most 1,000,000, at most 2 decimals. Each user needs one, or `defaults.limit_usd`. |
 | `pause_at_percent` | 1–200. The pause fires when spend reaches `limit_usd × pause_at_percent / 100` (the trigger). Default 100. |
 | `alert_at_percent` | Up to 4 values, each 1–200. Default `[80]`. |
@@ -429,17 +430,24 @@ Which file is used: `-f`, then `$BEDROCK_ADMIN_CONFIG`, then `./bedrock.yaml`, t
 ### Choosing models
 
 Leave `models:` empty to let users call any Claude model except Fable, or list the ones they may
-call. Users may always call the **baseline models** too: Claude Opus, Sonnet and Haiku 5.5 (the
-list in [`models.toml`](models.toml), built into both CLIs), so the `bedrock` user CLI and Claude
-Code always work. A new file from `configure` starts with them. To see what your region offers:
+call. Users may always call the **baseline models** too (the list in [`models.toml`](models.toml),
+built into both CLIs), so the `bedrock` user CLI and Claude Code always work:
+
+- Claude Opus, Sonnet and Haiku 5.5 through their `us.` and `eu.` inference profiles;
+- in the US, `us.amazon.ergo-1.0`, `us.moonshotai.kimi-k3.1`, `us.xai.grok-4.7` and `us.zai.glm-5.3`
+  (see [Models from other providers](#models-from-other-providers)).
+
+There are no `global.` baseline models: outside the US and EU, list explicit models (pass
+`--model` or enter them in `configure`). In the US and EU, a new file from `configure` starts
+with the region's baseline. To see what your region offers:
 
 ```bash
 bedrock-admin models                    # every provider's inference profiles
 bedrock-admin models --filter claude    # only those whose ID or name contains "claude" (any case)
 ```
 
-- **USERS**: `allowed`, `not listed` (your `models:` lists others) or `never` (not Claude, or Claude
-  Fable).
+- **USERS**: `allowed`, `not listed` (your `models:` lists others) or `never` (Claude Fable, or
+  another provider's model that isn't one of those four versions).
 - **REGIONS**: where AWS processes calls to each allowed model, which is what matters for data
   residency (`any region (global)` for a `global.` profile). It is what AWS reports today; AWS can
   add regions later.
@@ -463,30 +471,45 @@ us.anthropic.claude-sonnet-5-5           US Anthropic Claude Sonnet 5.5      ACT
 
 - **The prefix picks where requests run.** `us.`/`eu.`/`apac.` keep them in that geography;
   `global.` may use any commercial region, for better availability and a slightly lower price. The
-  `bedrock` CLI picks each user's prefix from their own region (`us.`/`eu.`, else `global.`), so
-  list both a `us.` or `eu.` and a `global.` ID when users work outside your geography, or leave out
-  `global.` if requests must stay in it.
+  `bedrock` CLI picks each user's prefix from their own region (`us.` or `eu.`). List a `global.`
+  ID only if users should call it; leave it out if requests must stay in the geography.
 - **A listed profile** allows the profile and its foundation model in every region it routes to.
   Changing `models:` updates every personal role's policy on the next `apply`.
 - **Check new IDs with `plan`**: Step 1.5 shows `unknown model in <region>` for a wrong ID, and
   `first call` for a model the account hasn't enabled yet.
 - **Users can't enable a model.** Their first call to a model the account hasn't enabled fails with
-  AccessDenied. `apply` enables every listed and baseline model, in every geography's prefix. With
+  AccessDenied. `apply` enables every listed and baseline model, each from a region of its
+  geography. With
   an empty `models:`, any other Claude model works only once the account has enabled it (for
   example by an admin's first call); list it to have `apply` enable it.
 - **The baseline comes with each release**, so a new baseline arrives with a new `bedrock-admin`
   (`plan` then shows the personal role policies changing). You can't remove a baseline model;
   leave `models:` empty instead. `--model` or your answer to `configure` replaces the suggested list
   in a new file (the baseline stays allowed); an existing file keeps its `models:`.
-- **What users see.** `bedrock doctor` tests the baseline models for the user's region, `bedrock
-  claude` prints Opus, Sonnet and Haiku, and `bedrock models` lists what their role allows. If you
-  list other models, announce them: users add the IDs to their Claude Code settings and Claude
-  desktop app model list, and can test one with `bedrock doctor --model <id>`.
+- **What users see.** `bedrock doctor` tests every model their role allows that their region can
+  call (what `bedrock models` lists), and `bedrock claude` tests and prints Claude Opus, Sonnet and
+  Haiku only. If you list other models, announce them: users add the IDs to their Claude Code
+  settings and Claude desktop app model list, and can test one with `bedrock doctor --model <id>`.
 
 How the baseline's prefixes, regions and checks work:
 [design](design.md#3-desired-state-bedrockyaml).
 
 </details>
+
+#### Models from other providers
+
+The baseline also includes `us.amazon.ergo-1.0`, `us.moonshotai.kimi-k3.1`, `us.xai.grok-4.7`
+and `us.zai.glm-5.3`. IAM treats these four versions like Claude models: `models:` may list them
+with any prefix (e.g. `global.xai.grok-4.7`) or none, and a listed profile allows its foundation
+model in every region it routes to. Other versions and other providers' models are config errors.
+
+- Every personal role may call them; every setup enables and test-calls them from us-east-1.
+- `bedrock models` and `bedrock doctor` show the baseline `us.` profiles only in US regions.
+- `bedrock claude` works only with Claude models: it tests Claude Code and prints its settings for
+  them. Users call these models with the Bedrock API (for example `Converse`) or an SDK, and
+  `bedrock doctor --model us.xai.grok-4.7` tests one.
+- With [data retention](#data-retention) `none`, the test call in Step 1.5 shows whether each
+  answers under it.
 
 ### Data retention
 
@@ -1427,6 +1450,36 @@ No email is sent for a pause or unpause by hand, an unpause by `apply`, or a mon
   the key is deactivated. Raising the role's 1-hour limit
   wouldn't help: SSO users reach the role by role chaining, which AWS caps at 1 hour.
 - `--json` works on every command, for scripts.
+
+### Upgrading to v2.1.0: no more global. baseline models
+
+From v2.1.0 the baseline has no `global.` Claude models (they were in it before). When `models:`
+lists models and doesn't list the `global.` ones, the first `plan` after the upgrade warns:
+
+```text
+  1.5 global. Claude models                    no longer baseline models
+    warning: the global. Claude models are no longer baseline models (this setup was last applied with bedrock-admin v2.0.0): after this apply personal roles may call only models: and the us. and eu. baseline models. ...
+```
+
+and `apply` removes them from every personal role. Users who call a `global.anthropic.claude-*` ID
+then get AccessDenied. Before you apply, choose one:
+
+- **Keep them**: list the `global.` IDs under `models:` (for example
+  `global.anthropic.claude-sonnet-5-5`). Nothing changes for users.
+- **Move users to `us.`/`eu.`**: tell them to run, after your `apply`:
+
+  ```bash
+  bedrock setup --id acmeprod --region us-east-1 --yes   # only if their profile region is outside the US and EU (or an EU region)
+  bedrock claude                             # prints the new settings: copy them into Claude Code
+  bedrock doctor                             # tests every model they may use
+  ```
+
+  `bedrock claude` prints the region's `us.` or `eu.` model IDs; users replace the `global.` IDs
+  in their Claude Code settings (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL`) and Claude desktop
+  app model list with them.
+
+With an empty `models:` nothing changes: personal roles may still call any Claude model, `global.`
+ones included. The warning shows until the setup is applied by v2.1.0 or later.
 
 ### A daily run that fails
 

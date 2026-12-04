@@ -44,7 +44,7 @@ func TestCall(ctx context.Context, c *bedrockruntime.Client, model string) error
 	_, err := c.Converse(ctx, &bedrockruntime.ConverseInput{ModelId: aws.String(model),
 		Messages: []rtypes.Message{{Role: rtypes.ConversationRoleUser,
 			Content: []rtypes.ContentBlock{&rtypes.ContentBlockMemberText{Value: "Reply with OK."}}}},
-		InferenceConfig: &rtypes.InferenceConfiguration{MaxTokens: aws.Int32(1)}})
+		InferenceConfig: &rtypes.InferenceConfiguration{MaxTokens: aws.Int32(policy.TestCallTokens(model))}})
 	return err
 }
 

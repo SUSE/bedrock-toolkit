@@ -31,12 +31,12 @@ func (a *App) doctorCmd() *cobra.Command {
 	var models []string
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check your SSO sign-in, the bedrock profile, your personal role and test calls to the built-in models",
+		Short: "Check your SSO sign-in, the bedrock profile, your personal role and test calls to your models",
 		Long: `doctor checks, in order: the bedrock profile in ~/.aws/config, your SSO sign-in, that your
 SSO login may use your personal role, the personal role itself and a test call to each model
-(by default the built-in models your admin always allows and enables, through the profile's
-region's inference profiles: us. or eu. in the US and EU, global. elsewhere; run bedrock models to
-see every model you may use).
+(by default every model your personal role allows that the profile's region can call, as bedrock
+models lists them: the models your admin listed and the built-in models, us. in the US and eu. in
+the EU; with --model, only those).
 It prints the fix for each failed check and exits 2 when one failed.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return a.runDoctor(cmd.Context(), profile, models) },
@@ -150,7 +150,7 @@ func (a *App) doctor(ctx context.Context, profile string, models []string) []cli
 	out = append(out, cli.Check{Name: "personal role", OK: true, Detail: arn})
 
 	if len(models) == 0 {
-		models = config.BaselineModels(region)
+		models = a.roleModels(ctx, profile, region)
 	}
 	var p *pauseInfo
 	for _, m := range models {
@@ -169,6 +169,19 @@ func (a *App) doctor(ctx context.Context, profile string, models []string) []cli
 		out = append(out, c)
 	}
 	return append(out, a.webSearchChecks(ctx, profile, region)...)
+}
+
+// roleModels is every model the personal role allows that the region can call (as bedrock models
+// lists them): the models the admin listed and the region's baseline models, or only the baseline
+// models when the admin allows any Claude model or the role can't read its policy.
+func (a *App) roleModels(ctx context.Context, profile, region string) []string {
+	var listed []string
+	if _, _, role, err := profileRole(profile); err == nil {
+		if doc, err := a.AWS.RolePolicy(ctx, profile, role); err == nil {
+			listed, _ = policy.ListedModels(doc)
+		}
+	}
+	return config.RegionModels(region, listed)
 }
 
 // webSearchChecks checks the web search gateway, when the admin enabled it: uvx for the MCP proxy
@@ -256,7 +269,7 @@ func modelFix(err error, region, model string, p pauseInfo) string {
 	case strings.Contains(msg, "service control policy") || strings.Contains(msg, "resource control policy"):
 		return "your organization blocks this call: ask your admin"
 	case !policy.AllowedModel(model):
-		return "your role may only call " + policy.AllowedModelsText + ": ask your admin if you need this one"
+		return "your role may only call " + policy.AllowedModelsText() + ": ask your admin if you need this one"
 	case p.paused:
 		return p.detail
 	case strings.Contains(msg, "no identity-based policy allows"):
@@ -274,14 +287,14 @@ func modelFix(err error, region, model string, p pauseInfo) string {
 
 const paused = "your Bedrock access is paused (monthly budget used up, or paused by your admin): ask your admin, or wait for the 1st"
 
-// regionHint points out the region when it makes the default models global. ones, which an
-// allow-list of us. or eu. models doesn't cover.
+// regionHint points out a region outside the US and EU, which has no built-in models: its global.
+// models are allowed only when the admin lists them.
 func regionHint(region string) string {
-	if config.Geo(region) != "global." {
+	if config.Supported(region) {
 		return ""
 	}
-	return ". Your profile's region " + region + " uses global. models; if your admin allows us. or eu. ones, " +
-		"use a US or EU region: bedrock setup --region us-east-1 --yes"
+	return ". Your profile's region " + region + " is outside the US and EU; use a US or EU region: " +
+		"bedrock setup --region us-east-1 --yes"
 }
 
 func short(err error) error {
@@ -355,7 +368,7 @@ func (sdkAWS) Invoke(ctx context.Context, profile, region, model string) error {
 	_, err = bedrockruntime.NewFromConfig(cfg).Converse(ctx, &bedrockruntime.ConverseInput{ModelId: aws.String(model),
 		Messages: []rtypes.Message{{Role: rtypes.ConversationRoleUser,
 			Content: []rtypes.ContentBlock{&rtypes.ContentBlockMemberText{Value: "Reply with OK."}}}},
-		InferenceConfig: &rtypes.InferenceConfiguration{MaxTokens: aws.Int32(1)}})
+		InferenceConfig: &rtypes.InferenceConfiguration{MaxTokens: aws.Int32(policy.TestCallTokens(model))}})
 	return err
 }
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/pause"
+	"github.com/SUSE/bedrock-toolkit/internal/policy"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 	"github.com/SUSE/bedrock-toolkit/internal/websearch"
 )
@@ -154,7 +155,8 @@ func TestSetupWritesProfile(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if len(f.invoked) != 3 || !strings.HasPrefix(f.invoked[0], "us-west-2 us.") || !strings.HasPrefix(f.invoked[2], "us-west-2 us.") {
+	// doctor tests every model the role allows in the region: the US baseline, Claude and the others.
+	if len(f.invoked) != 7 || !strings.HasPrefix(f.invoked[0], "us-west-2 us.anthropic.") || f.invoked[6] != "us-west-2 us.zai.glm-5.3" {
 		t.Fatalf("invoked %v", f.invoked)
 	}
 
@@ -642,5 +644,52 @@ func TestWhoami(t *testing.T) {
 	code, out, _ = run(t, newFake(), wantBlock, "", "whoami", "--profile", "sso")
 	if code != cli.OK || !strings.Contains(out, "Identity: SSO user "+email+", permission set Dev\n") {
 		t.Fatalf("--profile sso: exit %d\n%s", code, out)
+	}
+}
+
+func TestOutsideUSAndEU(t *testing.T) {
+	code, out, path := run(t, newFake(), ssoConfig, "", "setup", "--id", "bedrock", "--region", "ap-northeast-1")
+	if code != cli.OK || !strings.Contains(out, "no built-in models") || !strings.Contains(read(t, path), "region = ap-northeast-1") {
+		t.Fatalf("setup outside the US and EU: exit %d\n%s", code, out)
+	}
+	never := func(context.Context, string, []string, []string) (string, error) {
+		t.Fatal("Claude Code ran")
+		return "", nil
+	}
+	cfg := ssoConfig + "\n" + strings.ReplaceAll(wantBlock, "us-west-2", "ap-northeast-1")
+	if code, out := runClaudeCmd(t, cfg, never); code == cli.OK || !strings.Contains(out, "no built-in models") {
+		t.Fatalf("claude outside the US and EU without listed models: exit %d\n%s", code, out)
+	}
+	f := newFake()
+	f.rolePolicy = policy.UserInvoke("111122223333", "bedrock", "r", "b", "", "", []string{"global.anthropic.claude-sonnet-5-5"})
+	if code, out := runClaudeWith(t, f, cfg, never, "--no-test"); code != cli.OK ||
+		!strings.Contains(out, `"ANTHROPIC_MODEL": "global.anthropic.claude-sonnet-5-5"`) ||
+		strings.Contains(out, `"ANTHROPIC_DEFAULT_OPUS_MODEL"`) {
+		t.Fatalf("claude outside the US and EU with listed global model: exit %d\n%s", code, out)
+	}
+	if code, out := runClaudeCmd(t, cfg, never, "--no-test", "--model", "global.anthropic.claude-opus-5-5"); code != cli.OK ||
+		!strings.Contains(out, `"ANTHROPIC_MODEL": "global.anthropic.claude-opus-5-5"`) {
+		t.Fatalf("claude outside the US and EU with --model: exit %d\n%s", code, out)
+	}
+}
+
+func TestClaudeOnlyClaudeModels(t *testing.T) {
+	never := func(context.Context, string, []string, []string) (string, error) {
+		t.Fatal("Claude Code ran")
+		return "", nil
+	}
+	code, out := runClaudeCmd(t, ssoConfig+"\n"+wantBlock, never, "--model", "us.xai.grok-4.7")
+	if code == cli.OK || !strings.Contains(out, "Claude models only") || !strings.Contains(out, "bedrock doctor --model us.xai.grok-4.7") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+func TestDoctorListedModels(t *testing.T) {
+	f := newFake()
+	f.rolePolicy = policy.UserInvoke("111122223333", "bedrock", "r", "b", "", "", []string{"eu.anthropic.claude-opus-4-8", "us.anthropic.claude-opus-4-8"})
+	run(t, f, ssoConfig+"\n"+wantBlock, "", "doctor")
+	// The listed model the region can call, then the region's baseline; not the eu. one.
+	if len(f.invoked) != 8 || f.invoked[0] != "us-west-2 us.anthropic.claude-opus-4-8" || slices.Contains(f.invoked, "us-west-2 eu.anthropic.claude-opus-4-8") {
+		t.Fatalf("invoked %v", f.invoked)
 	}
 }

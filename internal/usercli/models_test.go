@@ -24,7 +24,7 @@ func TestModels(t *testing.T) {
 				"  global.anthropic.claude-sonnet-4-5\n", "  us.anthropic.claude-haiku-5-5\n"},
 			[]string{"eu.", "global.anthropic.claude-haiku", "Other Claude models"}},
 		{"any claude", func(f *fakeAWS) { f.rolePolicy = policy.UserInvoke("111122223333", "bedrock", "r", "b", "", "", nil) },
-			[]string{"any Anthropic Claude models except Fable", "  us.anthropic.claude-haiku-5-5\n", "Other Claude models work"},
+			[]string{"allows Anthropic Claude models except Fable, and amazon.ergo-1.0", "  us.anthropic.claude-haiku-5-5\n", "Other Claude models work once"},
 			[]string{"eu.", "global."}},
 		{"old role", func(f *fakeAWS) {
 			f.policyErr = &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}
@@ -59,7 +59,7 @@ func TestModelsJSONAndErrors(t *testing.T) {
 	code, out, _ := run(t, f, ssoConfig+"\n"+wantBlock, "", "models", "--json")
 	var got modelsJSON
 	if err := json.Unmarshal([]byte(out), &got); code != cli.OK || err != nil || !got.AnyClaude || got.Source != "role" ||
-		got.Region != "us-west-2" || len(got.Models) != 3 {
+		got.Region != "us-west-2" || len(got.Models) != 3+len(policy.PartnerModels()) {
 		t.Fatalf("exit %d %v %+v\n%s", code, err, got, out)
 	}
 	if code, out, _ := run(t, newFake(), ssoConfig, "", "models"); code == cli.OK || !strings.Contains(out, "run bedrock setup") {
@@ -69,5 +69,24 @@ func TestModelsJSONAndErrors(t *testing.T) {
 	f.policyErr = &smithy.GenericAPIError{Code: "ExpiredToken", Message: "expired"}
 	if code, out, _ := run(t, f, ssoConfig+"\n"+wantBlock, "", "models"); code == cli.OK || !strings.Contains(out, "expired") {
 		t.Fatalf("error: exit %d\n%s", code, out)
+	}
+}
+
+func TestModelsNonUSEU(t *testing.T) {
+	apBlock := strings.Replace(wantBlock, "region = us-west-2", "region = ap-northeast-1", 1)
+
+	f := newFake()
+	f.rolePolicy = policy.UserInvoke("111122223333", "bedrock", "r", "b", "", "", []string{"us.anthropic.claude-sonnet-5-5"})
+	code, out, _ := run(t, f, ssoConfig+"\n"+apBlock, "", "models")
+	if code != cli.OK || !strings.Contains(out, "No models are allowed in ap-northeast-1") ||
+		!strings.Contains(out, "bedrock setup --region us-east-1 --yes") || !strings.Contains(out, "global. models") {
+		t.Fatalf("empty non-US/EU: exit %d\n%s", code, out)
+	}
+
+	f = newFake()
+	f.rolePolicy = policy.UserInvoke("111122223333", "bedrock", "r", "b", "", "", []string{"global.anthropic.claude-sonnet-5-5"})
+	code, out, _ = run(t, f, ssoConfig+"\n"+apBlock, "", "models")
+	if code != cli.OK || !strings.Contains(out, "  global.anthropic.claude-sonnet-5-5\n") {
+		t.Fatalf("listed global in non-US/EU: exit %d\n%s", code, out)
 	}
 }

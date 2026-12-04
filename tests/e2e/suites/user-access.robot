@@ -59,6 +59,17 @@ Baseline Models Need Not Be Listed
     Skip If    not $m    MODELS lists every baseline model
     Model Call Should Work    ${PROFILE}    ${m}
 
+Other Providers' Models Work
+    [Documentation]    The baseline's other providers' models work through their us. profiles. IAM allows
+    ...    them like Claude models (any prefix, any region); unlisted versions and other providers'
+    ...    models are denied by IAM.
+    ${us}=    Us Models
+    Skip If    not $us    REGION is not a US region
+    FOR    ${model}    IN    @{us}
+        Model Call Should Work    ${PROFILE}    ${model}
+    END
+    Model Call Should Be Denied    ${PROFILE}    us.amazon.nova-micro-v1:0    explicit=False
+
 Only Listed Models Can Be Called
     [Documentation]    models: is an allow-list: a Claude model neither the file nor the baseline lists is
     ...    denied by IAM (no Allow, so not an explicit deny). A denied call costs nothing.

@@ -1,21 +1,24 @@
-# The baseline models, built into bedrock-admin (each release carries its own copy).
+# The baseline models, built into bedrock-admin and bedrock (each release carries its own copy).
 #
-# - When models: lists any model, personal roles may always call all of these too: plan and apply add
-#   them to the personal role policy, whatever the setup's region, as each user's CLI picks the
-#   prefix from the user's own region (an empty models: still means any Claude model except Fable).
+# - Personal roles may always call all of these: plan and apply add them to the personal role
+#   policy, whatever the setup's region, as each user's CLI picks the prefix from the user's own
+#   region. An empty models: allows them too, with any Claude model except Fable.
 # - Step 1.5 enables all of them, calling us. and eu. ones from a region of that geography.
-# - configure and doctor use only those the setup's region can call: its us. or eu. entries plus
-#   the global. ones (only global. elsewhere).
-#
-# List each model with every prefix users need: us., eu. and global.
+# - configure, doctor, bedrock doctor and bedrock models use those the region can call: its us. or
+#   eu. entries. Other regions have no baseline models.
+# - Claude models (anthropic.claude-*, never Fable) may have any prefix. A model from another
+#   provider is allowed like a Claude model, but only the version listed here: through any
+#   inference profile prefix or its foundation model, in any region.
+# - bedrock claude uses only the Claude ones.
 models = [
   "us.anthropic.claude-opus-5-5",
   "us.anthropic.claude-sonnet-5-5",
   "us.anthropic.claude-haiku-5-5",
-  "global.anthropic.claude-opus-5-5",
-  "global.anthropic.claude-sonnet-5-5",
-  "global.anthropic.claude-haiku-5-5",
   "eu.anthropic.claude-opus-5-5",
   "eu.anthropic.claude-sonnet-5-5",
   "eu.anthropic.claude-haiku-5-5",
+  "us.amazon.ergo-1.0",
+  "us.moonshotai.kimi-k3.1",
+  "us.xai.grok-4.7",
+  "us.zai.glm-5.3",
 ]

@@ -21,6 +21,10 @@ func Geo(region string) string {
 	return geo + "."
 }
 
+// Supported reports whether a region is in the US or the EU: the baseline models have only us. and
+// eu. inference profiles, so other regions have none.
+func Supported(region string) bool { return Geo(region) != "global." }
+
 // WithGeo adds the region's prefix to model IDs that have none.
 func WithGeo(region string, models []string) []string {
 	out := []string{}
@@ -36,8 +40,13 @@ func WithGeo(region string, models []string) []string {
 // ClaudeModels returns the Opus, Sonnet and Haiku models bedrock claude uses in a region: the first
 // of each family among the region's baseline models (BaselineModels), or "" when models.toml has none.
 func ClaudeModels(region string) (opus, sonnet, haiku string) {
+	return ClaudeModelsFrom(BaselineModels(region))
+}
+
+// ClaudeModelsFrom returns the first Opus, Sonnet and Haiku Claude model in models.
+func ClaudeModelsFrom(models []string) (opus, sonnet, haiku string) {
 	pick := func(family string) string {
-		for _, m := range BaselineModels(region) {
+		for _, m := range models {
 			if strings.Contains(m, "anthropic.claude-"+family) {
 				return m
 			}
@@ -59,16 +68,8 @@ func CallableModels(region string, models []string) []string {
 	return out
 }
 
-// TestModels returns the models doctor calls (RegionModels): the non-baseline models in models: the
-// region can call, followed by the region's baseline models (only those when models: is empty).
-// Baseline models with another prefix aren't tested.
-func (c *Config) TestModels() []string {
-	return RegionModels(c.Region, c.Models)
-}
-
-// EnableModels returns the models Step 1.5 enables: models: followed by every baseline model, with
-// every prefix (also when models: is empty, though personal roles may then call any Claude model
-// except Fable). Each is enabled from ModelRegion, as users in other regions call them too.
+// EnableModels returns the models Step 1.5 enables and doctor test-calls: models: followed by every
+// baseline model. Each is called from ModelRegion, as users in other regions call them too.
 func (c *Config) EnableModels() []string {
 	return appendMissing(c.Models, BaselineAllGeos())
 }
@@ -111,8 +112,7 @@ func appendMissing(list, more []string) []string {
 var baseline = sync.OnceValues(func() ([]string, error) { return ParseModelsTOML(bedrocktoolkit.ModelsTOML) })
 
 // BaselineModels returns the built-in models.toml entries for a region: those with the region's
-// prefix (Geo: us. or eu., else global.). The region can call the global. ones too, but they're the
-// same models: doctor, configure and bedrock models stick to the region's own prefix.
+// prefix (Geo: us. or eu.); none outside the US and EU (see Supported).
 func BaselineModels(region string) []string {
 	out := []string{}
 	for _, m := range BaselineAllGeos() {
@@ -138,7 +138,7 @@ func RegionModels(region string, allowed []string) []string {
 
 // BaselineAllGeos returns every model in the built-in models.toml, whatever its prefix: personal
 // roles may call them all, as each user's CLI picks the prefix from the user's own region. An ID
-// without a prefix gets us., eu. and global.
+// without a prefix gets us. and eu.
 func BaselineAllGeos() []string {
 	m, err := baseline()
 	if err != nil {
@@ -148,7 +148,7 @@ func BaselineAllGeos() []string {
 	for _, id := range m {
 		ids := []string{id}
 		if policy.FoundationModelID(id) == id {
-			ids = []string{"us." + id, "eu." + id, "global." + id}
+			ids = []string{"us." + id, "eu." + id}
 		}
 		for _, id := range ids {
 			if !slices.Contains(out, id) {

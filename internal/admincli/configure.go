@@ -132,6 +132,9 @@ func (a *App) configure(cmd *cobra.Command, f configureFlags) error {
 	if cur.Region == "" {
 		return errors.New("no region: the profile has none; pass --region")
 	}
+	if newFile && len(cur.Models) == 0 && !config.Supported(cur.Region) {
+		return fmt.Errorf("region %s: pass --region with a US or EU region, e.g. us-east-1 or eu-central-1, or pass --model with the models to allow (the baseline models have only us. and eu. inference profiles)", cur.Region)
+	}
 	if cur.ID == "" {
 		return errors.New("no id: pass --id, 1-20 lowercase letters and digits (single '-' or '_' separators allowed, e.g. rancher-qa); it names and tags everything bedrock-admin creates and users pass it to bedrock setup")
 	}
@@ -284,7 +287,7 @@ func (a *App) ask(c *config.Config, changed func(string) bool, newFile bool) err
 		if len(def) == 0 && newFile {
 			def = config.BaselineModels(c.Region)
 		}
-		v, err := p.Ask("models users may call (comma-separated inference profile IDs; the baseline models are always added; empty: any Claude model except Fable)",
+		v, err := p.Ask("models users may call (comma-separated inference profile IDs; the baseline models are always added; empty: any Claude model except Fable, and the baseline models)",
 			strings.Join(def, ","))
 		if err != nil {
 			return err
