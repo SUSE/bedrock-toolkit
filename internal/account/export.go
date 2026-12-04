@@ -338,7 +338,19 @@ func (e *Env) export(ctx context.Context, liveIDs func() ([]string, error)) (*pl
 				return nil, err
 			}
 		}
-		return it, e.sharedExport(ctx, e.C.Exports, it, arn, id, want, ids)
+		if err := e.sharedExport(ctx, e.C.Exports, it, arn, id, want, ids); err != nil {
+			return nil, err
+		}
+		if it.Op == plan.Info && id != "" {
+			w, err := ownerWarning(ctx, e.C.Lambda, id)
+			if err != nil {
+				return nil, err
+			}
+			if w != "" {
+				it.Warnings = append(it.Warnings, w)
+			}
+		}
+		return it, nil
 	}
 	if !e.owned(it, id) {
 		return it, nil

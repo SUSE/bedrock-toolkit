@@ -1220,6 +1220,12 @@ for teams with their own admins, models or settings.
     deletes only its snapshot and usage prefixes.
   - Usage files are already per id (`bedrock-admin/usage/<id>/`), and the Lambda's permissions are
     scoped to the id's prefixes, so sharers can't read or overwrite each other's files.
+  - Each Lambda's `BEDROCK_ADMIN_VERSION` holds the bedrock-admin version of the last `apply`
+    (falling back to `REPORT_SETUP`'s `version`). Releases before it rewrite the whole environment
+    and drop it. A reader's `plan` reads the owner's Lambda and warns on its cost export item when
+    that version is before v2.0.0, which deletes a shared export on `uninstall` or `move`, or when
+    it can't tell. Recording the version updates every Lambda on the first `apply` after an upgrade
+    (`record bedrock-admin <version>`), as `REPORT_SETUP` already did for setups with a report.
 - Shared by every setup in the account (org level): the `iamPrincipal/owner` cost allocation tag
   (Step 1.6) and the block on direct model calls, and Identity Center itself.
 

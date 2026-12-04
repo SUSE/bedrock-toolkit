@@ -44,6 +44,11 @@ func TestEnvChange(t *testing.T) {
 		{with(EnvReportSetup, `{"include_emails":true}`), with(EnvReportSetup, `{"include_emails":false}`),
 			"update the central report settings"},
 		{with(EnvID, "y"), with(EnvReportSetup, "{}"), "settings changed outside the file"},
+		{base, with(EnvVersion, "v2.1.0"), "record bedrock-admin v2.1.0"},
+		{with(EnvVersion, "v2.0.0"), with(EnvVersion, "v2.1.0"), "record bedrock-admin v2.1.0"},
+		{with(EnvVersion, "v2.0.0"), base, "settings changed outside the file"},
+		{with(EnvVersion, "v2.0.0", EnvReportSetup, `{"version":"v2.0.0"}`), with(EnvVersion, "v2.1.0", EnvReportSetup, `{"version":"v2.1.0"}`),
+			"update the central report settings"},
 	} {
 		if got := envChange(c.have, c.want); got != c.out {
 			t.Errorf("envChange(%v, %v) = %q, want %q", c.have, c.want, got, c.out)

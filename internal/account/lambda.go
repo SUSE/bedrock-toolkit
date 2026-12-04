@@ -34,6 +34,10 @@ const (
 	EnvExportPrefix = "EXPORT_PREFIX"
 	// EnvReportSetup is the JSON fleet.Setup; set only when central reporting is on.
 	EnvReportSetup = "REPORT_SETUP"
+	// EnvVersion is the bedrock-admin version that last applied the setup. A version that doesn't
+	// know it drops it, since apply replaces the whole environment, so readers of a shared cost
+	// export can tell an owner last applied by an old version.
+	EnvVersion = "BEDROCK_ADMIN_VERSION"
 )
 
 const scheduleIDPrefix = "bedrock-admin:id="
@@ -64,6 +68,9 @@ func (e *Env) lambdaEnv() map[string]string {
 		EnvID:             e.Cfg.ID,
 		EnvExportPrefix:   e.Cfg.ExportPrefix(),
 	}
+	if e.Version != "" {
+		env[EnvVersion] = e.Version
+	}
 	if e.Cfg.Report.Enabled() {
 		b, _ := json.Marshal(fleet.SetupFrom(e.Cfg, e.Version))
 		env[EnvReportSetup] = string(b)
@@ -77,9 +84,15 @@ func envChange(have, want map[string]string) string {
 		return ""
 	}
 	for k := range mergeKeys(have, want) {
-		if k != EnvReportSetup && have[k] != want[k] {
+		if k != EnvReportSetup && k != EnvVersion && have[k] != want[k] {
 			return "settings changed outside the file"
 		}
+	}
+	if have[EnvReportSetup] == want[EnvReportSetup] {
+		if v := want[EnvVersion]; v != "" {
+			return "record bedrock-admin " + v
+		}
+		return "settings changed outside the file"
 	}
 	switch {
 	case have[EnvReportSetup] == "":

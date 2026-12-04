@@ -1261,8 +1261,10 @@ cost_export:
 - **New setups only.** `plan` refuses `shared_with` for an id that already has its own export. To
   free an export, set up a new id with `shared_with` and `move` the old one to it
   ([List, change or remove a setup](#list-change-or-remove-a-setup)).
-- **Every admin of the owner and its readers needs this version** of `bedrock-admin`: an older one
-  doesn't know `shared_with` and would delete the owner's export on `uninstall`.
+- **Every admin of the owner and its readers needs v2.0.0 or later** of `bedrock-admin`: an older
+  one doesn't know `shared_with` and would delete the owner's export on `uninstall` or `move`. A
+  reader's `plan` warns when the owner was last applied with an older version, or when it can't
+  tell (the owner's next `apply` records its version).
 
 How readers are detected and handed over:
 [design](design.md#10-the-id-several-setups-in-one-account).
