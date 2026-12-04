@@ -112,7 +112,7 @@ func TestConfigureNewFileDefaults(t *testing.T) {
 	f := filepath.Join(dir, "bedrock.yaml")
 	t.Setenv("AWS_PROFILE", "bedrock-admin-test-none")
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "none"))
-	code, out, errs := run(t, "configure", "--yes", "--dry-run", "-f", f, "--id", "rancher", "--account", "123456789012", "--region", "ap-northeast-1", "--product", "rancher")
+	code, out, errs := run(t, "configure", "--yes", "--dry-run", "-f", f, "--id", "rancher", "--account", "123456789012", "--region", "us-east-1", "--product", "rancher")
 	if code != 0 {
 		t.Fatalf("code %d\n%s", code, errs)
 	}
@@ -121,11 +121,21 @@ func TestConfigureNewFileDefaults(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
 	}
-	if !strings.Contains(out, "models:\n  - global.anthropic.claude-opus-5-5\n") {
-		t.Errorf("a new file starts with the baseline models:\n%s", out)
+	if !strings.Contains(out, "models:\n  - us.anthropic.claude-opus-5-5\n") || !strings.Contains(out, "  - us.zai.glm-5.3\n") {
+		t.Errorf("a new file starts with the region's baseline models:\n%s", out)
 	}
 	if _, err := os.Stat(f); err == nil {
 		t.Error("--dry-run wrote the file")
+	}
+}
+
+func TestConfigureNeedsUSOrEURegion(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AWS_PROFILE", "bedrock-admin-test-none")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "none"))
+	code, _, errs := run(t, "configure", "--yes", "--dry-run", "-f", filepath.Join(dir, "bedrock.yaml"), "--id", "rancher", "--account", "123456789012", "--region", "ap-northeast-1", "--product", "rancher")
+	if code == 0 || !strings.Contains(errs, "US or EU region") {
+		t.Fatalf("ap-northeast-1: %d\n%s", code, errs)
 	}
 }
 
@@ -147,7 +157,7 @@ func TestClaudeModels(t *testing.T) {
 	for region, want := range map[string]string{
 		"us-west-2":      "us.anthropic.claude-opus-5-5,us.anthropic.claude-sonnet-5-5,us.anthropic.claude-haiku-5-5",
 		"eu-central-1":   "eu.anthropic.claude-opus-5-5,eu.anthropic.claude-sonnet-5-5,eu.anthropic.claude-haiku-5-5",
-		"ap-northeast-1": "global.anthropic.claude-opus-5-5,global.anthropic.claude-sonnet-5-5,global.anthropic.claude-haiku-5-5",
+		"ap-northeast-1": ",,", // no baseline outside the US and EU
 	} {
 		opus, sonnet, haiku := config.ClaudeModels(region)
 		m := []string{opus, sonnet, haiku}
@@ -155,7 +165,7 @@ func TestClaudeModels(t *testing.T) {
 			t.Errorf("%s: %s", region, got)
 		}
 		for _, id := range m {
-			if !policy.AllowedModel(id) {
+			if id != "" && !policy.AllowedModel(id) {
 				t.Errorf("%s: personal roles can't call %s", region, id)
 			}
 		}
@@ -228,14 +238,23 @@ func TestShortAWSError(t *testing.T) {
 	}
 }
 
-func TestTestModels(t *testing.T) {
+func TestEnableModels(t *testing.T) {
+	euBaseline := []string{"eu.anthropic.claude-opus-5-5", "eu.anthropic.claude-sonnet-5-5", "eu.anthropic.claude-haiku-5-5"}
+	usClaude := []string{"us.anthropic.claude-opus-5-5", "us.anthropic.claude-sonnet-5-5", "us.anthropic.claude-haiku-5-5"}
+	// An EU setup enables and doctor test-calls the Claude baseline in both geographies, not the
+	// other providers' US models.
 	c := &config.Config{Region: "eu-west-1"}
-	if got := c.TestModels(); !slices.Equal(got, config.BaselineModels("eu-west-1")) {
-		t.Fatalf("no models: %v", got)
+	if got := c.EnableModels(); !slices.Equal(got, append(slices.Clone(usClaude), euBaseline...)) {
+		t.Fatalf("EU, no models: %v", got)
+	}
+	// A US setup also has the US models.
+	us := (&config.Config{Region: "us-east-1"}).EnableModels()
+	if want := append(append(slices.Clone(usClaude), euBaseline...), policy.USModels()...); !slices.Equal(us, want) {
+		t.Fatalf("US, no models: %v", us)
 	}
 	c.Models = []string{"eu.anthropic.claude-3-7-sonnet-20250219-v1:0", "global.anthropic.claude-opus-5-5"}
-	if got := c.EnableModels(); len(got) != 2+len(config.BaselineAllGeos())-1 || !slices.Contains(got, "us.anthropic.claude-haiku-5-5") {
-		t.Fatalf("enable: %v", got)
+	if got := c.EnableModels(); !slices.Equal(got[:2], c.Models) || len(got) != 8 {
+		t.Fatalf("listed first, then the baseline: %v", got)
 	}
 	for m, want := range map[string]string{"us.anthropic.claude-haiku-5-5": "us-east-1", "eu.x": "eu-west-1", "global.x": "eu-west-1", "anthropic.x": "eu-west-1"} {
 		if got := config.ModelRegion("eu-west-1", m); got != want {
@@ -245,23 +264,19 @@ func TestTestModels(t *testing.T) {
 	if got := config.ModelRegion("ap-northeast-1", "eu.x"); got != "eu-central-1" {
 		t.Fatalf("eu. from apac: %s", got)
 	}
-	if got := (&config.Config{Region: "us-east-1", Models: c.Models}).TestModels(); slices.Contains(got, c.Models[0]) {
-		t.Fatalf("doctor tests another geography's profile: %v", got)
-	}
-	euBaseline := []string{"eu.anthropic.claude-opus-5-5", "eu.anthropic.claude-sonnet-5-5", "eu.anthropic.claude-haiku-5-5"}
-	// A listed baseline model with another prefix (global. in the EU) is allowed but not tested.
-	if got := c.TestModels(); !slices.Equal(got, append([]string{c.Models[0]}, euBaseline...)) {
-		t.Fatalf("listed plus baseline: %v", got)
-	}
-	// The policy allows the baseline with every prefix, as users may pick another region.
+	// The policy allows the whole baseline with every prefix (users may pick another region), and no
+	// longer the global. Claude models unless listed.
 	allowed := c.AllowedModels()
-	for _, m := range []string{"us.anthropic.claude-haiku-5-5", "eu.anthropic.claude-haiku-5-5", "global.anthropic.claude-haiku-5-5", c.Models[0]} {
+	for _, m := range append([]string{"us.anthropic.claude-haiku-5-5", "eu.anthropic.claude-haiku-5-5", "us.xai.grok-4.7"}, c.Models...) {
 		if !slices.Contains(allowed, m) {
 			t.Fatalf("allowed lacks %s: %v", m, allowed)
 		}
 	}
-	// export keeps only the region's baseline: a listed global. baseline model is allowed anyway.
-	want := append([]string{c.Models[0]}, euBaseline...)
+	if slices.Contains(allowed, "global.anthropic.claude-haiku-5-5") {
+		t.Fatalf("global. haiku allowed without listing it: %v", allowed)
+	}
+	// export keeps the region's baseline and what's listed; the other geography's baseline is allowed anyway.
+	want := append(slices.Clone(c.Models), euBaseline...)
 	if got := withoutOtherGeoBaseline("eu-west-1", allowed); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
 		t.Fatalf("export: %v", got)
 	}
@@ -325,7 +340,7 @@ func TestBaselineModels(t *testing.T) {
 	if got := config.BaselineAllGeos(); !slices.Equal(got, m) {
 		t.Fatalf("all geos: %v", got)
 	}
-	for region, want := range map[string]int{"us-east-1": len(m) / 3, "eu-west-1": len(m) / 3, "ap-northeast-1": len(m) / 3} {
+	for region, want := range map[string]int{"us-east-1": 3 + len(policy.USModels()), "eu-west-1": 3, "ap-northeast-1": 0} {
 		got := config.BaselineModels(region)
 		if len(got) != want {
 			t.Fatalf("%s: %v", region, got)

@@ -70,6 +70,13 @@ func newRetryer() aws.Retryer {
 // doesn't have.
 func IsDNSNotFound(err error) bool { return dnsNotFound(err) == aws.TrueTernary }
 
+// RuntimeIn is a Bedrock runtime client in another region.
+func (c *Clients) RuntimeIn(region string) *bedrockruntime.Client {
+	cfg := c.Cfg.Copy()
+	cfg.Region = region
+	return bedrockruntime.NewFromConfig(cfg)
+}
+
 // BedrockIn returns a Bedrock control plane client for region that doesn't retry failed DNS
 // lookups, to probe regions that may not offer Bedrock.
 func (c *Clients) BedrockIn(region string) *bedrock.Client {

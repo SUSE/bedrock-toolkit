@@ -59,6 +59,18 @@ Baseline Models Need Not Be Listed
     Skip If    not $m    MODELS lists every baseline model
     Model Call Should Work    ${PROFILE}    ${m}
 
+Other Providers' Models Only Through US Profiles
+    [Documentation]    The baseline's other providers' models work through their us. profiles; the
+    ...    same model called directly or through its global. profile is denied (no Allow).
+    ${us}=    Us Models
+    Skip If    not $us    REGION is not a US region
+    FOR    ${model}    IN    @{us}
+        Model Call Should Work    ${PROFILE}    ${model}
+    END
+    ${direct}=    Evaluate    $us[0].removeprefix("us.")
+    Model Call Should Be Denied    ${PROFILE}    ${direct}    explicit=False
+    Model Call Should Be Denied    ${PROFILE}    global.${direct}    explicit=False
+
 Only Listed Models Can Be Called
     [Documentation]    models: is an allow-list: a Claude model neither the file nor the baseline lists is
     ...    denied by IAM (no Allow, so not an explicit deny). A denied call costs nothing.

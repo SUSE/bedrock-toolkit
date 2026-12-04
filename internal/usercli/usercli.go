@@ -216,9 +216,9 @@ func (a *App) setup(ctx context.Context, f setupFlags) error {
 		}
 	}
 
-	if config.Geo(region) == "global." {
-		a.printf("Note: region %s uses the global. Claude models. If your admin allows only us. or eu. models,\n"+
-			"run again with a US or EU region, e.g. --region us-east-1.\n\n", region)
+	if !config.Supported(region) {
+		return fmt.Errorf("region %s: use a US or EU region, e.g. --region us-east-1 or --region eu-central-1 "+
+			"(the built-in models have only us. and eu. inference profiles)", region)
 	}
 
 	arn, err := a.AWS.Identity(ctx, src)

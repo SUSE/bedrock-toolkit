@@ -110,6 +110,48 @@ func TestUserInvokeModels(t *testing.T) {
 	}
 }
 
+func TestAllowedModel(t *testing.T) {
+	for m, want := range map[string]bool{
+		"us.anthropic.claude-opus-5-5": true, "anthropic.claude-haiku-5-5": true, "global.anthropic.claude-fable-5": false,
+		"us.amazon.ergo-1.0": true, "us.moonshotai.kimi-k3.1": true, "us.xai.grok-4.7": true, "us.zai.glm-5.3": true,
+		// Only their US inference profiles.
+		"xai.grok-4.7": false, "global.xai.grok-4.7": false, "eu.zai.glm-5.3": false, "us.xai.grok-4.6": false,
+		"us.amazon.nova-pro-v1:0": false,
+	} {
+		if AllowedModel(m) != want {
+			t.Errorf("AllowedModel(%s) = %v, want %v", m, !want, want)
+		}
+	}
+}
+
+func TestUserInvokeUSModels(t *testing.T) {
+	const fm = `"arn:aws:bedrock:us-*::foundation-model/xai.grok-4.7"`
+	const profile = `"arn:aws:bedrock:us-*:123456789012:inference-profile/us.xai.grok-4.7"`
+	any := UserInvoke("123456789012", "t", "r", "b", "", "", nil)
+	for _, m := range USModels() {
+		if !strings.Contains(any, "inference-profile/"+m+`"`) || !strings.Contains(any, "foundation-model/"+FoundationModelID(m)+`"`) {
+			t.Fatalf("no models must allow %s: %s", m, any)
+		}
+	}
+	if !strings.Contains(any, `"bedrock:InferenceProfileArn"`) || !strings.Contains(any, fm) || !strings.Contains(any, profile) {
+		t.Fatalf("US models' foundation models only through US profiles: %s", any)
+	}
+	if strings.Contains(any, `"arn:aws:bedrock:*::foundation-model/xai`) {
+		t.Fatalf("US model foundation model allowed outside the US: %s", any)
+	}
+	models := []string{"us.anthropic.claude-haiku-5-5", "us.xai.grok-4.7"}
+	listed := UserInvoke("123456789012", "t", "r", "b", "", "", models)
+	if !strings.Contains(listed, fm) || !strings.Contains(listed, profile) || !strings.Contains(listed, USModelsSid) {
+		t.Fatalf("listed US model missing: %s", listed)
+	}
+	if strings.Contains(listed, "zai.glm") || strings.Contains(listed, `"arn:aws:bedrock:*::foundation-model/xai`) {
+		t.Fatalf("listed models must allow only the listed US model, through its profile: %s", listed)
+	}
+	if got, err := ListedModels(listed); err != nil || !slices.Equal(got, models) {
+		t.Fatalf("ListedModels = %v, %v", got, err)
+	}
+}
+
 func TestNames(t *testing.T) {
 	id := strings.Repeat("x", 20)
 	for _, n := range []string{DenyPolicyName(id), BudgetActionsRole(id), LambdaRole(id), SchedulerRole(id), WebSearchRole(id),
@@ -242,6 +284,25 @@ func TestGroupAccessPointPolicy(t *testing.T) {
 		`"Condition":{"StringNotLike":{"s3:prefix":["111122223333/*"]}},"Effect":"Deny"`} {
 		if !strings.Contains(p, want) {
 			t.Errorf("policy lacks %s:\n%s", want, p)
+		}
+	}
+}
+
+func TestUSModels(t *testing.T) {
+	want := []string{"us.amazon.ergo-1.0", "us.moonshotai.kimi-k3.1", "us.xai.grok-4.7", "us.zai.glm-5.3"}
+	if got := USModels(); !slices.Equal(got, want) {
+		t.Fatalf("USModels from models.toml = %v", got)
+	}
+	if !strings.Contains(AllowedModelsText(), "us.xai.grok-4.7") {
+		t.Fatal(AllowedModelsText())
+	}
+}
+
+func TestTestCallTokens(t *testing.T) {
+	for m, want := range map[string]int32{"us.anthropic.claude-haiku-5-5": 1, "anthropic.claude-opus-5-5": 1,
+		"us.xai.grok-4.7": 16, "us.moonshotai.kimi-k3.1": 16, "us.amazon.ergo-1.0": 16, "us.zai.glm-5.3": 16} {
+		if got := TestCallTokens(m); got != want {
+			t.Errorf("TestCallTokens(%s) = %d, want %d", m, got, want)
 		}
 	}
 }

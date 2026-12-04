@@ -43,8 +43,12 @@ expires, `bedrock login` signs you in again. Folded sections below hold sample o
 
 - You call Bedrock through a personal AWS role that only you can use, from your SSO login (or an
   IAM user's access key, if your admin gave you one).
-- You may use Anthropic Claude models except the Fable family. Your admin may allow only some, but
-  Claude Opus, Sonnet and Haiku 5.5 are always allowed. `bedrock models` lists yours.
+- You may use Anthropic Claude models except the Fable family, and from US regions Amazon Ergo 1.0,
+  Moonshot AI Kimi K3.1, xAI Grok 4.7 and Z.AI GLM 5.3 (through their `us.` inference profiles, with
+  the Bedrock API). Your admin may allow only some, but the built-in models are always allowed:
+  Claude Opus, Sonnet and Haiku 5.5 (`us.` or `eu.`), and in the US those four. `bedrock models`
+  lists yours.
+- Your profile's region must be in the US or the EU.
 - You have a monthly budget. AWS Budgets emails you at the alert threshold (usually 80%). At the
   limit, your access is paused until your admin unpauses you or the 1st of next month.
 
@@ -214,10 +218,10 @@ region = us-west-2
   name) from the existing profile. An id with `-` or `_` (such as `rancher-qa`) also works without
   them (`rancherqa`).
 - You may be in several setups, with a role in each: use `--profile-name` to keep their profiles apart.
-- The region comes from your SSO profile; `--region` picks another. Outside the US and EU the
-  default models are `global.` ones, and `setup` notes that if your admin allows only `us.` or `eu.`
-  models you need a matching `--region`. Opt-in regions (such as `ap-east-1`) work only if the
-  account has enabled them.
+- The region comes from your SSO profile; `--region` picks another. It must be a US or EU region:
+  the built-in models have only `us.` and `eu.` inference profiles, so `setup` refuses others
+  (pass `--region us-east-1` or an EU region). Opt-in EU regions work only if the account has
+  enabled them.
 - With several SSO profiles, it asks which one to use, or pass `--source-profile`.
 - It keeps the previous file as `config.bak`. If a `bedrock` profile exists, it shows the old and new
   block and asks first; `--yes` replaces it without asking.
@@ -248,9 +252,9 @@ ok    model us.anthropic.claude-haiku-5-5: test call works
 All checks passed.
 ```
 
-It tests the built-in models (Claude Opus, Sonnet and Haiku 5.5), which your admin always allows,
-through your region's inference profiles: `us.` or `eu.` in the US and EU, `global.` elsewhere.
-Each test call costs a fraction of a cent. `--model <id>` (repeatable) tests another model;
+It tests every model your personal role allows that your region can call, as `bedrock models`
+lists them: the models your admin listed and the built-in ones (`us.` in the US, `eu.` in the EU).
+Each test call costs a fraction of a cent. `--model <id>` (repeatable) tests only those models;
 `--json` prints the checks as JSON. It exits 2 when a check fails.
 
 </details>
@@ -323,13 +327,15 @@ Claude desktop app (Settings, Amazon Bedrock):
 The test runs `claude -p` once in a temporary, empty config folder (`CLAUDE_CONFIG_DIR`) with no
 tools, MCP servers, hooks or plugins, so your own Claude Code settings and login are untouched.
 When it fails, it prints the fix and exits 2; the settings are printed anyway. Without `claude` on
-your PATH, or with `--no-test`, it only prints the settings. `--model` picks the test model. The
+your PATH, or with `--no-test`, it only prints the settings. `--model` picks the test model, a
+Claude model only (test others with `bedrock doctor --model <id>`). It needs a US or EU region. The
 desktop app's AWS CLI path line appears when `aws` is on your PATH (the app may not see your shell's
 PATH).
 
 The model IDs are the standard defaults. Keeping them current is up to you: if your admin
 announces other models, change the IDs in your Claude Code settings and the desktop app's model
-list, and check one with `bedrock doctor --model <id>`.
+list, and check one with `bedrock doctor --model <id>`. If you still use `global.` IDs and they stop
+working, replace them with the `us.` or `eu.` IDs printed here.
 
 </details>
 
@@ -515,8 +521,8 @@ Your admin allows these models in us-east-1 (profile bedrock):
 ```
 
 It reads your personal role's policy with the `bedrock` profile and lists the IDs to use in Claude
-Code or the desktop app, for your profile's region: `us.` or `eu.` inference profiles in the US and
-EU, `global.` elsewhere (plus any `global.` model your admin lists). `--json` prints it as JSON.
+Code or the desktop app, for your profile's region: `us.` or `eu.` inference profiles (plus any
+`global.` model your admin lists). `--json` prints it as JSON.
 
 - If your admin allows any Claude model except Fable, it says so and lists the built-in models;
   other Claude models work once your admin has enabled them in the account.
@@ -544,10 +550,10 @@ the fix under it:
 | `personal role` | `region <region> rejects your credentials: it's an opt-in region ...` | The account hasn't enabled that region. Run the command `doctor` prints, with another region if you like, or ask your admin to enable the region. |
 | `model <id>` | `AccessDeniedException ...`, and the fix starts with `PAUSED` | Your Bedrock access is paused: `doctor` read this from your budget. It comes back on the 1st, or ask your admin to unpause you. See [When you're paused](#when-youre-paused). |
 | `model <id>` | `AccessDeniedException ... explicit deny in an identity-based policy` | A policy other than the pause denies the call: send your admin the message. |
-| `model <id>` | `AccessDeniedException (AWS gave no reason)` | Your admin doesn't allow this model, or a policy denies it: ask your admin. If the model starts with `global.`, try a US or EU region: `bedrock setup --region us-east-1 --yes`, with the options your admin sent you. |
-| `model <id>` | `AccessDeniedException ... no identity-based policy allows` | Your admin doesn't allow this model. If the model starts with `global.`, your profile's region isn't a US or EU one: when your admin allows `us.` or `eu.` models, run `bedrock setup --region us-east-1 --yes` (or an EU region). |
+| `model <id>` | `AccessDeniedException (AWS gave no reason)` | Your admin doesn't allow this model, or a policy denies it: ask your admin. If it starts with `global.`, your admin may have stopped allowing it: use the `us.` or `eu.` ID that `bedrock claude` prints. |
+| `model <id>` | `AccessDeniedException ... no identity-based policy allows` | Your admin doesn't allow this model. A `global.` ID works only when your admin lists it: run `bedrock claude` and copy the `us.` or `eu.` IDs it prints into your Claude Code settings. |
 | `model <id>` | `AccessDeniedException ... service control policy` | Your organization blocks the call: ask your admin |
-| `model <id>` | `AccessDeniedException`, on a non-Claude model | Your role may only call Anthropic Claude models (not Fable), and only the ones your admin allows. Ask your admin if you need this one. |
+| `model <id>` | `AccessDeniedException`, on another model | Your role may only call Anthropic Claude models (not Fable) and, through their `us.` profiles, Ergo 1.0, Kimi K3.1, Grok 4.7 and GLM 5.3, and only the ones your admin allows. Ask your admin if you need this one. |
 | `model <id>` | `ValidationException` or not found | The model is not offered in your region. Use another model, or ask your admin for the right region. |
 | `uvx` (warning) | Not on your PATH (only when web search is on) | Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for web search in Claude Code |
 | `web search` | `gateway answered 401` | The gateway rejected the request's signature, most often because your computer's clock is more than 5 minutes off: turn on automatic time (Linux: `sudo timedatectl set-ntp true`) and run `bedrock doctor` again |

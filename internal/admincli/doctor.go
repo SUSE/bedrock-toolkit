@@ -189,9 +189,15 @@ func (a *App) doctor(ctx context.Context) []Check {
 	}
 	out = append(out, blockCheck(ctx, c))
 	out = append(out, a.exportData(ctx, cfg, c))
-	for _, m := range cfg.TestModels() {
+	// Every model of the setup: models: and the baseline, each from a region that offers it.
+	for _, m := range cfg.EnableModels() {
 		ch := Check{Name: "model " + m}
-		if err := account.TestCall(ctx, c.Runtime, m); err != nil {
+		rc := c.Runtime
+		if r := config.ModelRegion(cfg.Region, m); r != cfg.Region {
+			ch.Name += " (in " + r + ")"
+			rc = c.RuntimeIn(r)
+		}
+		if err := account.TestCall(ctx, rc, m); err != nil {
 			ch.Detail, ch.Fix = err.Error(), "enable the model in the Bedrock console (Model access) or check models: in the file"
 		} else {
 			ch.OK, ch.Detail = true, "test call ok"

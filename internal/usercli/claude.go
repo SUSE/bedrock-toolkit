@@ -15,6 +15,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/awsconf"
 	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
+	"github.com/SUSE/bedrock-toolkit/internal/policy"
 	"github.com/SUSE/bedrock-toolkit/internal/websearch"
 )
 
@@ -65,7 +66,7 @@ than $0.01; skip it with --no-search-test) and prints the MCP server to add to C
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&f.profile, "profile-name", DefaultProfile, "profile Claude Code should use")
-	fl.StringVar(&f.model, "model", "", "model for the test call (default: the region's Sonnet 5.5)")
+	fl.StringVar(&f.model, "model", "", "Claude model for the test call (default: the region's Sonnet 5.5)")
 	fl.BoolVar(&f.noTest, "no-test", false, "only print the settings")
 	fl.BoolVar(&f.noSearchTest, "no-search-test", false, "skip the web search test")
 	return cmd
@@ -85,6 +86,12 @@ func (a *App) claude(ctx context.Context, f claudeFlags) error {
 		return fmt.Errorf("no profile %s with a region in %s: run bedrock setup first", f.profile, path)
 	}
 	region := s.Keys["region"]
+	if !config.Supported(region) {
+		return fmt.Errorf("profile %s is in %s: Claude Code needs a US or EU region; run bedrock setup --region us-east-1 --yes", f.profile, region)
+	}
+	if f.model != "" && !policy.IsClaude(f.model) {
+		return fmt.Errorf("--model %s: bedrock claude tests Claude models only; test other models with bedrock doctor --model %s", f.model, f.model)
+	}
 	opus, sonnet, haiku := config.ClaudeModels(region)
 	if f.model == "" {
 		f.model = sonnet

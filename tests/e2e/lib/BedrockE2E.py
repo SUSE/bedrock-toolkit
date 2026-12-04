@@ -118,6 +118,12 @@ def _geo(region):
     return geo if geo in ("us", "eu") else "global"
 
 
+def test_tokens(model):
+    """Output tokens for a test call (policy.TestCallTokens): 1 for Claude, 16 for other providers,
+    some of which reject fewer."""
+    return 1 if "anthropic.claude-" in (model or "anthropic.claude-") else 16
+
+
 def default_models(region):
     return [f"{_geo(region)}.anthropic.claude-{m}-5-5" for m in ("opus", "sonnet", "haiku")]
 
@@ -127,18 +133,18 @@ GEO_PREFIXES = ("us.", "eu.", "apac.", "global.", "jp.", "au.", "ca.", "us-gov."
 
 def baseline_all_geos():
     """Every models.toml entry, whatever its prefix (config.BaselineAllGeos). An ID without a
-    prefix gets each."""
+    prefix gets us. and eu."""
     with open(HERE.parent.parent / "models.toml", "rb") as f:
         models = tomllib.load(f).get("models", [])
     every = []
     for m in models:
-        every += [m] if m.startswith(GEO_PREFIXES) else [f"{g}.{m}" for g in ("us", "eu", "global")]
+        every += [m] if m.startswith(GEO_PREFIXES) else [f"{g}.{m}" for g in ("us", "eu")]
     return every
 
 
 def baseline_models(region):
-    """The models.toml entries for REGION (config.BaselineModels): those with its prefix (us./eu.,
-    else global.)."""
+    """The models.toml entries for REGION (config.BaselineModels): those with its prefix (us./eu.;
+    none elsewhere)."""
     return [m for m in baseline_all_geos() if m.startswith(_geo(region) + ".")]
 
 
@@ -1397,7 +1403,7 @@ class BedrockE2E:
         return (tin * 3 + tout * 15) / 1e6
 
     def model_call_should_work(self, profile, model=None):
-        r = self._call(profile, model, 1, "Reply with OK.")
+        r = self._call(profile, model, test_tokens(model), "Reply with OK.")
         if not r["ok"]:
             raise Failure(f"call as {profile} failed: {r['code']}: {r['message']}")
 
@@ -1415,7 +1421,7 @@ class BedrockE2E:
         raise Failure(f"SSO login still can't assume {role_arn} after {timeout}s: {err}")
 
     def model_call_should_be_denied(self, profile, model=None, explicit=True):
-        r = self._call(profile, model, 1, "Reply with OK.")
+        r = self._call(profile, model, test_tokens(model), "Reply with OK.")
         if r["ok"]:
             raise Failure(f"call as {profile} worked, expected AccessDenied")
         if "AccessDenied" not in r["code"]:
@@ -1431,6 +1437,12 @@ class BedrockE2E:
         s = self._settings()
         own = [m for m in s["MODELS"] if m not in baseline_all_geos()]
         return own + baseline_models(s["REGION"])
+
+    def us_models(self):
+        """The other providers' us. baseline models (policy.USModels), or [] outside the US."""
+        if not self._settings()["REGION"].startswith("us-"):
+            return []
+        return [m for m in baseline_all_geos() if m.startswith("us.") and ".anthropic." not in m]
 
     def baseline_only_model(self):
         """A baseline model for REGION that MODELS doesn't list (the user may still call it), or ""."""
@@ -1457,7 +1469,7 @@ class BedrockE2E:
         return "" if m in self.s["MODELS"] + baseline_all_geos() else m
 
     def model_call_is_denied(self, profile, model=None):
-        r = self._call(profile, model, 1, "Reply with OK.")
+        r = self._call(profile, model, test_tokens(model), "Reply with OK.")
         return not r["ok"] and "AccessDenied" in r["code"]
 
     def spend(self, profile, usd, model=None, region=None):

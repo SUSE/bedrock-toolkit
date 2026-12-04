@@ -45,7 +45,8 @@ func (a *App) modelsCmd() *cobra.Command {
 models: in bedrock.yaml takes. --filter keeps those whose ID or name contains the text (any case).
 The USERS column says whether personal roles may call each one under the file: "allowed" (models:
 is empty, or it or the built-in baseline models list it), "not listed" (they list others) or
-"never" (personal roles may call only Claude models, and never Fable).
+"never" (personal roles may call only Claude models, never Fable, and the other providers' us.
+inference profiles among the baseline models).
 
 The REGIONS column shows the regions each allowed profile sends requests to, as AWS reports them
 now (they can change). A global. profile may go to any commercial region. This shows where
@@ -223,7 +224,8 @@ func (a *App) printModels(cfg *config.Config, rows []modelRow, filter string) er
 	}
 	if !a.Quiet {
 		if len(cfg.Models) == 0 {
-			fmt.Fprintf(a.Out, "\nmodels: is empty, so personal roles may call any Claude model except Fable. List IDs\n"+
+			fmt.Fprintf(a.Out, "\nmodels: is empty, so personal roles may call any Claude model except Fable, and the\n"+
+				"baseline models. List IDs\n"+
 				"under models: to allow only those plus the baseline models (%s), which apply\n"+
 				"enables and doctor test-calls either way.\n", strings.Join(config.BaselineModels(cfg.Region), ", "))
 		}

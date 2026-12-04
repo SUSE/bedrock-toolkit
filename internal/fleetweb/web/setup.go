@@ -93,7 +93,7 @@ func percents(ps []int) string {
 func configOf(r fleet.Report, readers []string) []setting {
 	models := setting{Label: "Models", Codes: r.Models}
 	if len(r.Models) == 0 {
-		models.Value = "any Claude model"
+		models.Value = "any allowed model"
 	}
 	emails := "off: the report has counts only"
 	// Released versions send include_emails only when it's true; without it, the users tell.

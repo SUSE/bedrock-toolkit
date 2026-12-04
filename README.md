@@ -17,8 +17,9 @@ Admins manage everyone from one file; users set up their machine with one comman
 ## Features
 
 - **Personal access**: each user gets an IAM role tagged with their SSO email. It can call any
-  Claude model except Fable, or only those in `models:` plus the baseline models (Claude Opus,
-  Sonnet and Haiku 5.5).
+  Claude model except Fable, or only those in `models:`, plus the baseline models: Claude Opus,
+  Sonnet and Haiku 5.5 (`us.` and `eu.`) and the US inference profiles of Ergo 1.0, Kimi K3.1,
+  Grok 4.7 and GLM 5.3. Users need a US or EU region.
 - **A budget per person**: AWS bills each call with that tag, and a per-user budget tracks it, with
   email alerts.
 - **Pausing only that person**: at the limit, the budget attaches a deny policy to the user's role

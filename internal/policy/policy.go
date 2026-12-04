@@ -7,8 +7,14 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
+
+	"github.com/BurntSushi/toml"
+
+	bedrocktoolkit "github.com/SUSE/bedrock-toolkit"
 )
 
 // Paths and fixed names. Every account resource name ends in the setup's id (see Names below), so
@@ -297,14 +303,51 @@ func IAMUsers(account, id string) string {
 	return document(s...)
 }
 
+// USModels are the models from other providers than Anthropic in the built-in models.toml, each a
+// us. inference profile. Personal roles may call them only through those profiles: never their
+// foundation models directly, nor another geography's profile. Other non-Claude entries are ignored.
+var USModels = sync.OnceValue(func() []string {
+	var f struct {
+		Models []string `toml:"models"`
+	}
+	if _, err := toml.Decode(string(bedrocktoolkit.ModelsTOML), &f); err != nil {
+		panic("built-in models.toml: " + err.Error()) // TestUSModels guards it
+	}
+	var out []string
+	for _, m := range f.Models {
+		if m = strings.TrimSpace(m); !strings.Contains(m, "anthropic.") && strings.HasPrefix(m, "us.") && !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+})
+
+// IsClaude reports whether a model ID or inference profile ID is an Anthropic Claude model.
+func IsClaude(model string) bool { return strings.Contains(model, "anthropic.claude-") }
+
+// TestCallTokens is the most output tokens a test call asks for: 1 for Claude, to cost the least;
+// 16 for other providers, as some (Kimi, Grok, Ergo) reject fewer.
+func TestCallTokens(model string) int32 {
+	if IsClaude(model) {
+		return 1
+	}
+	return 16
+}
+
 // AllowedModelsText describes the models AllowedModel accepts, for messages.
-const AllowedModelsText = "Anthropic Claude models except Fable"
+func AllowedModelsText() string {
+	s := "Anthropic Claude models except Fable"
+	if us := USModels(); len(us) > 0 {
+		s += ", and the US inference profiles " + strings.Join(us, ", ")
+	}
+	return s
+}
 
 // AllowedModel reports whether UserInvoke can let personal roles call a model ID or inference profile
-// ID. It is the only rule on which models models: and models.toml may list; allowing other providers
-// means changing it and AllowedModelsText.
+// ID. It is the only rule on which models models: and models.toml may list: Claude models except
+// Fable, and USModels (from models.toml).
 func AllowedModel(model string) bool {
-	return strings.Contains(model, "anthropic.claude-") && !strings.Contains(model, "anthropic.claude-fable")
+	return (IsClaude(model) && !strings.Contains(model, "anthropic.claude-fable")) || slices.Contains(USModels(), model)
 }
 
 var geoPrefixes = []string{"us.", "eu.", "apac.", "global.", "jp.", "au.", "ca.", "us-gov."}
@@ -322,16 +365,46 @@ func FoundationModelID(model string) string {
 // ListedModelsSid is the statement that allows only the models listed in the config.
 const ListedModelsSid = "InvokeListedModelsOnly"
 
-// invokeStmt allows calling the listed models, through their inference profiles and the foundation
-// models those route to in any region, or any Claude model when none are listed.
-func invokeStmt(account string, models []string) stmt {
+// USModelsSid is the statement that allows USModels' foundation models only through their US
+// inference profiles.
+const USModelsSid = "InvokeUSModelsThroughProfilesOnly"
+
+// usProfileArn is a USModels profile in any US region.
+func usProfileArn(account, model string) string {
+	return fmt.Sprintf("arn:aws:bedrock:us-*:%s:inference-profile/%s", account, model)
+}
+
+// usModelsStmt allows the foundation models of the given USModels in US regions, only when called
+// through their US inference profile.
+func usModelsStmt(account string, models []string, actions []string) stmt {
+	var res, profiles []string
+	for _, m := range models {
+		res = append(res, "arn:aws:bedrock:us-*::foundation-model/"+FoundationModelID(m))
+		profiles = append(profiles, usProfileArn(account, m))
+	}
+	return stmt{"Sid": USModelsSid, "Effect": "Allow", "Action": actions, "Resource": res,
+		"Condition": map[string]any{"StringLike": map[string]any{"bedrock:InferenceProfileArn": profiles}}}
+}
+
+// invokeStmts allow calling the listed models, through their inference profiles and the foundation
+// models those route to in any region, or any Claude model and every USModels profile when none are
+// listed. USModels go only through their US profiles.
+func invokeStmts(account string, models []string) []stmt {
 	actions := []string{"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"}
 	if len(models) == 0 {
-		return stmt{"Sid": "InvokeClaudeModelsOnly", "Effect": "Allow", "Action": actions,
-			"Resource": []string{"arn:aws:bedrock:*::foundation-model/anthropic.claude-*",
-				fmt.Sprintf("arn:aws:bedrock:*:%s:inference-profile/*anthropic.claude-*", account)}}
+		var profiles []string
+		for _, m := range USModels() {
+			profiles = append(profiles, usProfileArn(account, m))
+		}
+		return []stmt{
+			{"Sid": "InvokeClaudeModelsOnly", "Effect": "Allow", "Action": actions,
+				"Resource": []string{"arn:aws:bedrock:*::foundation-model/anthropic.claude-*",
+					fmt.Sprintf("arn:aws:bedrock:*:%s:inference-profile/*anthropic.claude-*", account)}},
+			{"Sid": "InvokeUSModelProfiles", "Effect": "Allow", "Action": actions, "Resource": profiles},
+			usModelsStmt(account, USModels(), actions),
+		}
 	}
-	var res []string
+	var res, us []string
 	seen := map[string]bool{}
 	add := func(r string) {
 		if !seen[r] {
@@ -340,15 +413,27 @@ func invokeStmt(account string, models []string) stmt {
 		}
 	}
 	for _, m := range models {
+		if slices.Contains(USModels(), m) {
+			if !slices.Contains(us, m) {
+				us = append(us, m)
+				add(usProfileArn(account, m))
+			}
+			continue
+		}
 		if fm := FoundationModelID(m); fm != m {
 			add(fmt.Sprintf("arn:aws:bedrock:*:%s:inference-profile/%s", account, m))
 		}
 		add("arn:aws:bedrock:*::foundation-model/" + FoundationModelID(m))
 	}
-	return stmt{"Sid": ListedModelsSid, "Effect": "Allow", "Action": actions, "Resource": res}
+	out := []stmt{{"Sid": ListedModelsSid, "Effect": "Allow", "Action": actions, "Resource": res}}
+	if len(us) > 0 {
+		out = append(out, usModelsStmt(account, us, actions))
+	}
+	return out
 }
 
-// ListedModels returns the models a UserInvoke document allows, or nil when it allows any Claude model.
+// ListedModels returns the models a UserInvoke document allows, or nil when it allows any Claude model
+// and USModels.
 func ListedModels(policyDoc string) ([]string, error) {
 	var d struct {
 		Statement []struct {
@@ -392,14 +477,13 @@ func ListedModels(policyDoc string) ([]string, error) {
 	return nil, nil
 }
 
-// UserInvoke allows the listed models, or any Claude model when none are listed, and always denies
+// UserInvoke allows the listed models, or any Claude model and USModels when none are listed, and always denies
 // the Claude Fable family. It lets the user read their own budget and their own role's tags, for
 // bedrock usage. With a usageBucket, it lets the user read their own daily usage files there. With a
 // webSearchRegion, it also allows calling the id's AgentCore gateway there.
 func UserInvoke(account, id, role, budget, usageBucket, webSearchRegion string, models []string) string {
 	budgetArn := fmt.Sprintf("arn:aws:budgets::%s:budget/%s", account, budget)
-	s := []stmt{
-		invokeStmt(account, models),
+	s := append(invokeStmts(account, models), []stmt{
 		{"Sid": "DiscoverModels", "Effect": "Allow", "Action": []string{"bedrock:ListFoundationModels",
 			"bedrock:GetFoundationModel", "bedrock:ListInferenceProfiles", "bedrock:GetInferenceProfile"}, "Resource": "*"},
 		{"Sid": "DenyUnapprovedFableModels", "Effect": "Deny",
@@ -411,7 +495,7 @@ func UserInvoke(account, id, role, budget, usageBucket, webSearchRegion string, 
 			"Resource": []string{budgetArn, budgetArn + "/action/*"}},
 		{"Sid": "ReadOwnRole", "Effect": "Allow", "Action": []string{"iam:GetRole", "iam:ListRoleTags", "iam:GetRolePolicy"},
 			"Resource": UserRoleArn(account, id, role)},
-	}
+	}...)
 	if usageBucket != "" {
 		s = append(s,
 			stmt{"Sid": "ReadOwnUsage", "Effect": "Allow", "Action": "s3:GetObject",
