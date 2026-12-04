@@ -94,7 +94,7 @@ func daily(ctx context.Context) error {
 	for _, u := range snap.Users {
 		us = append(us, usage.User{Email: u.Email, Role: u.Role, Product: u.Product})
 	}
-	s3c := s3.NewFromConfig(cfg, func(o *s3.Options) { o.DisableLogOutputChecksumValidationSkipped = true })
+	s3c := snapshotClient(cfg, os.Getenv("SNAPSHOT_REGION"))
 	run := usage.DailyRun{Account: m.Account, ID: setupID, Users: us, Now: time.Now(),
 		Source:   &usage.S3Source{S3: s3c, Bucket: bucket, Prefix: prefix},
 		PutUsage: func(ctx context.Context, key string, v any) error { return putJSON(ctx, s3c, bucket, key, v) }}
@@ -120,6 +120,15 @@ func daily(ctx context.Context) error {
 		err = errors.Join(err, report(ctx, m, cfg, central, *setup, regions))
 	}
 	return err
+}
+
+// snapshotClient is the S3 client for SNAPSHOT_BUCKET: in region (SNAPSHOT_REGION) when the setup
+// reads a shared cost export in another region, else in the Lambda's.
+func snapshotClient(cfg aws.Config, region string) *s3.Client {
+	if region == "" {
+		region = cfg.Region
+	}
+	return centralClient(cfg, region)
 }
 
 func centralClient(cfg aws.Config, region string) *s3.Client {
@@ -154,7 +163,7 @@ func monthly(ctx context.Context) (pause.MonthlyResult, error) {
 	if err != nil {
 		return pause.MonthlyResult{}, err
 	}
-	s3c := s3.NewFromConfig(cfg, func(o *s3.Options) { o.DisableLogOutputChecksumValidationSkipped = true })
+	s3c := snapshotClient(cfg, os.Getenv("SNAPSHOT_REGION"))
 	save := func(ctx context.Context, s pause.Snapshot) error {
 		b, err := json.MarshalIndent(s, "", "  ")
 		if err != nil {

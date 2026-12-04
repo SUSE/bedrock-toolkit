@@ -87,7 +87,7 @@ func TestExportQuotaFull(t *testing.T) {
 				return
 			}
 			if it.Op != plan.Conflict || !strings.Contains(it.Status, "set cost_export.shared_with: team1 in the file") ||
-				!strings.Contains(it.Status, "team1, team2, team3, team4, team5") {
+				!strings.Contains(it.Status, "team1 (us-east-1), team2 (us-east-1), team3 (us-east-1), team4 (us-east-1), team5 (us-east-1)") {
 				t.Fatalf("got %s %q", it.Op, it.Status)
 			}
 		})

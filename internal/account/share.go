@@ -328,6 +328,25 @@ func markHandedOver(it *plan.Item, from string, readers []string) {
 // sharing reports whether this setup reads another setup's cost export.
 func (e *Env) sharing() bool { return e.Cfg.CostExport.SharedWith != "" }
 
+// sharedBucketRegion is the region of the cost export bucket: the setup's region when it owns the
+// bucket, else where the shared bucket is (the setup's region while it doesn't exist yet).
+func (e *Env) sharedBucketRegion(ctx context.Context) (string, error) {
+	if !e.sharing() {
+		return e.Cfg.Region, nil
+	}
+	if e.bucketRegion == "" {
+		region, exists, err := e.C.BucketRegion(ctx, e.Cfg.CostExport.Bucket)
+		if err != nil {
+			return "", fmt.Errorf("finding the region of bucket %s: %w", e.Cfg.CostExport.Bucket, err)
+		}
+		if !exists {
+			return e.Cfg.Region, nil
+		}
+		e.bucketRegion = region
+	}
+	return e.bucketRegion, nil
+}
+
 // shared marks the item of a cost export or bucket this setup reads but doesn't own (tagged id):
 // info when another setup made it, else a conflict.
 func (e *Env) shared(it *plan.Item, exists bool, id string) {

@@ -1185,9 +1185,9 @@ for teams with their own admins, models or settings.
   `moved_to`, so `fleet report` shows the old setup as moved and leaves it out of the totals.
 - AWS allows five cost exports per account. When a setup without `shared_with` has no export yet
   and the account already has five, `plan` makes its cost export item a conflict (so `apply`
-  creates nothing) that names the live setups whose export writes to the same region, the first
-  as the `shared_with` to set. It reads the exports' tags and destinations only when the count is
-  at the limit. A new setup with `cost_export.shared_with: <owner>`
+  creates nothing) that names the live setups with an export, those whose bucket is in the setup's
+  region first, the first as the `shared_with` to set. It reads the exports' tags and destinations
+  only when the count is at the limit. A new setup with `cost_export.shared_with: <owner>`
   reads the owner's export and bucket (their names default to the owner's) instead of making its
   own:
   - `plan`/`apply` never create or change them while the tagged owner still exists. They show
@@ -1220,6 +1220,11 @@ for teams with their own admins, models or settings.
     deletes only its snapshot and usage prefixes.
   - Usage files are already per id (`bedrock-admin/usage/<id>/`), and the Lambda's permissions are
     scoped to the id's prefixes, so sharers can't read or overwrite each other's files.
+  - A reader may be in another region than the owner's bucket: CUR 2.0 covers the whole account.
+    Only an owner gets the "bucket in another region" conflict. A reader's checks use the bucket's
+    real region (its export destination, the reader marker), and its Lambda gets
+    `SNAPSHOT_REGION=<bucket region>`, set only when that differs from the Lambda's, to read and
+    write the bucket with a client in that region. The Lambda role's S3 ARNs carry no region.
   - Each Lambda's `BEDROCK_ADMIN_VERSION` holds the bedrock-admin version of the last `apply`
     (falling back to `REPORT_SETUP`'s `version`). Releases before it rewrite the whole environment
     and drop it. A reader's `plan` reads the owner's Lambda and warns on its cost export item when

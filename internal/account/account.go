@@ -23,6 +23,10 @@ type Env struct {
 	Dir string
 	// Version is bedrock-admin's version, sent in the central report.
 	Version string
+
+	// bucketRegion caches the region of the shared cost export bucket a reader reads ("" until
+	// looked up, or when this setup owns its bucket).
+	bucketRegion string
 }
 
 func (e *Env) logf(format string, a ...any) {

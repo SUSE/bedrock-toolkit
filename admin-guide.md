@@ -1227,11 +1227,11 @@ stay in the usage views.
 ### More than five setups in one account
 
 AWS allows five cost exports per account. When a new setup would need a sixth, `plan` shows a
-conflict on its cost export and `apply` changes nothing. The conflict names the setups in the same
-region whose export it can read:
+conflict on its cost export and `apply` changes nothing. The conflict names the setups whose export
+it can read, those in its own region first:
 
 ```text
-! 1.1 cost export bedrock-cur-team6  the account already has 5 cost exports, the most AWS allows; read another setup's instead: set cost_export.shared_with: team1 in the file (setups with an export in us-east-1: team1, team2)
+! 1.1 cost export bedrock-cur-team6  the account already has 5 cost exports, the most AWS allows; read another setup's instead: set cost_export.shared_with: team1 in the file (setups with an export: team1 (us-east-1), team2 (us-east-1), eu (eu-central-1))
 ```
 
 First consider one setup with a `product:` per team (above). Otherwise, let the new setup read an
@@ -1247,6 +1247,10 @@ cost_export:
   `apply` doesn't create or change the export or bucket; `plan` shows them as `shared with team1`.
 - **Each setup keeps its own files**: `team6` writes its snapshots to `bedrock-admin/snapshots-team6`
   (or its `snapshot_prefix`) and usage files under `bedrock-admin/usage/team6/`.
+- **Any region works.** The export covers the whole account, so `team6` can read `team1`'s even when
+  their regions differ. Its snapshots and usage files are then stored in `team1`'s bucket region,
+  which matters if a team's data must stay in a region, and its daily run reads across regions
+  (some S3 data transfer). Prefer an owner in the same region when there is one.
 - **Readers are listed** by `bedrock-admin setups` (`read by team6, …`) and on the owner's page in
   the fleet web app. While others read it, `team1` can't rename the export or move it to another
   bucket (`plan` shows a conflict naming them).

@@ -54,7 +54,11 @@ func (e *Env) costExport(ctx context.Context) ([]*plan.Item, error) {
 	} else {
 		items := []*plan.Item{b, x}
 		if e.sharing() && b.Op == plan.Info && x.Op == plan.Info {
-			m, err := e.readerMarkerItem(ctx, e.C.S3, e.Cfg.CostExport.Bucket)
+			region, err := e.sharedBucketRegion(ctx)
+			if err != nil {
+				return nil, err
+			}
+			m, err := e.readerMarkerItem(ctx, e.C.S3In(region), e.Cfg.CostExport.Bucket)
 			if err != nil {
 				return nil, err
 			}
@@ -160,7 +164,11 @@ func (e *Env) bucket(ctx context.Context, liveIDs func() ([]string, error)) (*pl
 		}
 		return it, nil
 	}
-	if region != e.Cfg.Region {
+	if sharing {
+		// A reader may read a bucket in another region: the export covers the whole account.
+		e.bucketRegion = region
+	}
+	if region != e.Cfg.Region && !sharing {
 		it.Op = plan.Conflict
 		it.Status = fmt.Sprintf("exists in %s, but region is %s (managed by %q); delete the bucket or set cost_export.bucket to another name",
 			region, e.Cfg.Region, id)
@@ -302,6 +310,11 @@ func (e *Env) export(ctx context.Context, liveIDs func() ([]string, error)) (*pl
 		if ok, err := e.newSetupOnly(ctx, it); err != nil || !ok {
 			return it, err
 		}
+		region, err := e.sharedBucketRegion(ctx)
+		if err != nil {
+			return nil, err
+		}
+		want.DestinationConfigurations.S3Destination.S3Region = aws.String(region)
 	}
 	arn, err := FindExport(ctx, e.C.Exports, name)
 	if err != nil {
@@ -458,23 +471,36 @@ func (e *Env) exportQuotaFull(ctx context.Context, it *plan.Item, liveIDs func()
 }
 
 // quotaStatus explains a full export quota and lists the live setups, other than self, whose export
-// writes to region and so can be shared.
+// can be shared: those whose bucket is in region first (no cross-region reads), then the others with
+// their region.
 func quotaStatus(refs []exportRef, liveIDs []string, self, region string) string {
-	var owners []string
+	var here, away []string
+	where := map[string]string{}
 	for _, r := range refs {
-		if r.id != "" && r.id != self && r.region == region && slices.Contains(liveIDs, r.id) {
-			owners = append(owners, r.id)
+		if r.id == "" || r.id == self || !slices.Contains(liveIDs, r.id) || where[r.id] != "" {
+			continue
+		}
+		where[r.id] = r.region
+		if r.region == region {
+			here = append(here, r.id)
+		} else {
+			away = append(away, r.id)
 		}
 	}
-	slices.Sort(owners)
-	owners = slices.Compact(owners)
+	slices.Sort(here)
+	slices.SortFunc(away, func(a, b string) int { return strings.Compare(where[a]+"/"+a, where[b]+"/"+b) })
 	msg := fmt.Sprintf("the account already has %d cost exports, the most AWS allows", len(refs))
+	owners := slices.Concat(here, away)
 	if len(owners) == 0 {
-		return msg + fmt.Sprintf("; none belongs to a bedrock-admin setup in %s to share, so delete one you don't need", region)
+		return msg + "; none belongs to a bedrock-admin setup to share, so delete one you don't need"
 	}
 	msg += fmt.Sprintf("; read another setup's instead: set cost_export.shared_with: %s in the file", owners[0])
-	if len(owners) > 1 {
-		msg += fmt.Sprintf(" (setups with an export in %s: %s)", region, strings.Join(owners, ", "))
+	if len(owners) > 1 || len(here) == 0 {
+		labels := make([]string, len(owners))
+		for i, o := range owners {
+			labels[i] = o + " (" + where[o] + ")"
+		}
+		msg += " (setups with an export: " + strings.Join(labels, ", ") + ")"
 	}
 	return msg
 }

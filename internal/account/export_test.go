@@ -43,15 +43,16 @@ func TestQuotaStatus(t *testing.T) {
 		{name: "finance", region: "us-east-1"},
 	}
 	live := []string{"team1", "team2", "eu", "team6"}
+	const full = "the account already has 5 cost exports, the most AWS allows; "
 	for _, tc := range []struct {
 		name, region, want string
 	}{
-		{"several owners, first suggested", "us-east-1",
-			"the account already has 5 cost exports, the most AWS allows; read another setup's instead: set cost_export.shared_with: team1 in the file (setups with an export in us-east-1: team1, team2)"},
-		{"one owner in region", "eu-central-1",
-			"the account already has 5 cost exports, the most AWS allows; read another setup's instead: set cost_export.shared_with: eu in the file"},
-		{"none in region", "ap-northeast-1",
-			"the account already has 5 cost exports, the most AWS allows; none belongs to a bedrock-admin setup in ap-northeast-1 to share, so delete one you don't need"},
+		{"same region first", "us-east-1",
+			full + "read another setup's instead: set cost_export.shared_with: team1 in the file (setups with an export: team1 (us-east-1), team2 (us-east-1), eu (eu-central-1))"},
+		{"one in region, others listed", "eu-central-1",
+			full + "read another setup's instead: set cost_export.shared_with: eu in the file (setups with an export: eu (eu-central-1), team1 (us-east-1), team2 (us-east-1))"},
+		{"none in region: another region's", "ap-northeast-1",
+			full + "read another setup's instead: set cost_export.shared_with: eu in the file (setups with an export: eu (eu-central-1), team1 (us-east-1), team2 (us-east-1))"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := quotaStatus(refs, live, "team6", tc.region); got != tc.want {
@@ -59,9 +60,13 @@ func TestQuotaStatus(t *testing.T) {
 			}
 		})
 	}
+	// The only owner is in another region: still named, with its region.
+	if got := quotaStatus([]exportRef{{id: "eu", region: "eu-central-1"}}, live, "team6", "us-east-1"); !strings.HasSuffix(got, "shared_with: eu in the file (setups with an export: eu (eu-central-1))") {
+		t.Fatalf("got %q", got)
+	}
 	// An untagged export, a removed setup's export and this setup's own tag are never suggested.
 	got := quotaStatus([]exportRef{{id: "team6", region: "us-east-1"}, {id: "gone", region: "us-east-1"}, {region: "us-east-1"}}, live, "team6", "us-east-1")
-	if !strings.Contains(got, "none belongs") {
+	if !strings.HasSuffix(got, "none belongs to a bedrock-admin setup to share, so delete one you don't need") {
 		t.Fatalf("got %q", got)
 	}
 }

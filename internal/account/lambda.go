@@ -28,6 +28,9 @@ import (
 const (
 	EnvSnapshotBucket = "SNAPSHOT_BUCKET"
 	EnvSnapshotPrefix = "SNAPSHOT_PREFIX"
+	// EnvSnapshotRegion is the region of SNAPSHOT_BUCKET when it isn't the Lambda's, for a setup
+	// that reads a shared cost export in another region.
+	EnvSnapshotRegion = "SNAPSHOT_REGION"
 	EnvDenyPolicyArn  = "DENY_POLICY_ARN"
 	EnvID             = "BEDROCK_ID"
 	// EnvExportPrefix is the cost export's <prefix>/<name> in SNAPSHOT_BUCKET, read by the daily run.
@@ -70,6 +73,9 @@ func (e *Env) lambdaEnv() map[string]string {
 	}
 	if e.Version != "" {
 		env[EnvVersion] = e.Version
+	}
+	if e.bucketRegion != "" && e.bucketRegion != e.Cfg.Region {
+		env[EnvSnapshotRegion] = e.bucketRegion
 	}
 	if e.Cfg.Report.Enabled() {
 		b, _ := json.Marshal(fleet.SetupFrom(e.Cfg, e.Version))
@@ -168,6 +174,9 @@ func (e *Env) function(ctx context.Context) (*plan.Item, error) {
 	got, err := e.C.Lambda.GetFunction(ctx, &lambda.GetFunctionInput{FunctionName: aws.String(policy.LambdaName(e.Cfg.ID))})
 	if err != nil && !awsx.IsNotFound(err) {
 		return nil, fmt.Errorf("reading Lambda %s: %w", policy.LambdaName(e.Cfg.ID), err)
+	}
+	if _, err := e.sharedBucketRegion(ctx); err != nil {
+		return nil, err
 	}
 	env := e.lambdaEnv()
 	if err != nil {
