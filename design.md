@@ -1183,7 +1183,11 @@ for teams with their own admins, models or settings.
   file has a role with the new id, names the old users missing from the file, and refuses
   `--delete-data` when both ids share the cost export bucket. Its report has status `moved` and
   `moved_to`, so `fleet report` shows the old setup as moved and leaves it out of the totals.
-- AWS allows five cost exports per account. A new setup with `cost_export.shared_with: <owner>`
+- AWS allows five cost exports per account. When a setup without `shared_with` has no export yet
+  and the account already has five, `plan` makes its cost export item a conflict (so `apply`
+  creates nothing) that names the live setups whose export writes to the same region, the first
+  as the `shared_with` to set. It reads the exports' tags and destinations only when the count is
+  at the limit. A new setup with `cost_export.shared_with: <owner>`
   reads the owner's export and bucket (their names default to the owner's) instead of making its
   own:
   - `plan`/`apply` never create or change them while the tagged owner still exists. They show

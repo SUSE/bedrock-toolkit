@@ -312,6 +312,9 @@ func (e *Env) export(ctx context.Context, liveIDs func() ([]string, error)) (*pl
 		return it, nil
 	}
 	if arn == "" {
+		if full, err := e.exportQuotaFull(ctx, it, liveIDs); err != nil || full {
+			return it, err
+		}
 		it.Op = plan.Create
 		it.Details = []string{fmt.Sprintf("create (CUR 2.0, Parquet, to s3://%s/%s)", e.Cfg.CostExport.Bucket, e.Cfg.ExportPrefix())}
 		it.Apply = func(ctx context.Context) error {
@@ -391,6 +394,79 @@ func (e *Env) guardRename(ctx context.Context, it *plan.Item) (*plan.Item, error
 }
 
 // exportsTo returns the names of the cost exports that write to bucket.
+// ExportQuota is how many cost exports AWS allows in one account.
+const ExportQuota = 5
+
+// exportRef is one of the account's cost exports: its bedrock-admin:id tag ("" when untagged) and
+// the region of its destination bucket.
+type exportRef struct {
+	name, id, region string
+}
+
+// exportQuotaFull turns the item into a conflict when the account already has ExportQuota cost
+// exports, so plan says so before apply creates the bucket and fails on the export. The conflict
+// names the setups whose export this one could read with cost_export.shared_with.
+func (e *Env) exportQuotaFull(ctx context.Context, it *plan.Item, liveIDs func() ([]string, error)) (bool, error) {
+	var arns []string
+	p := bcmdataexports.NewListExportsPaginator(e.C.Exports, &bcmdataexports.ListExportsInput{})
+	for p.HasMorePages() {
+		r, err := p.NextPage(ctx)
+		if err != nil {
+			return false, fmt.Errorf("listing cost exports: %w", err)
+		}
+		for _, x := range r.Exports {
+			arns = append(arns, aws.ToString(x.ExportArn))
+		}
+	}
+	if len(arns) < ExportQuota {
+		return false, nil
+	}
+	refs := make([]exportRef, 0, len(arns))
+	for _, arn := range arns {
+		id, err := ExportID(ctx, e.C.Exports, arn)
+		if err != nil {
+			return false, err
+		}
+		got, err := e.C.Exports.GetExport(ctx, &bcmdataexports.GetExportInput{ExportArn: aws.String(arn)})
+		if err != nil {
+			return false, fmt.Errorf("reading cost export %s: %w", arn, err)
+		}
+		ref := exportRef{name: aws.ToString(got.Export.Name), id: id}
+		if d := got.Export.DestinationConfigurations; d != nil && d.S3Destination != nil {
+			ref.region = aws.ToString(d.S3Destination.S3Region)
+		}
+		refs = append(refs, ref)
+	}
+	ids, err := liveIDs()
+	if err != nil {
+		return false, err
+	}
+	it.Op, it.Status = plan.Conflict, quotaStatus(refs, ids, e.Cfg.ID, e.Cfg.Region)
+	return true, nil
+}
+
+// quotaStatus explains a full export quota and lists the live setups, other than self, whose export
+// writes to region and so can be shared.
+func quotaStatus(refs []exportRef, liveIDs []string, self, region string) string {
+	var owners []string
+	for _, r := range refs {
+		if r.id != "" && r.id != self && r.region == region && slices.Contains(liveIDs, r.id) {
+			owners = append(owners, r.id)
+		}
+	}
+	slices.Sort(owners)
+	owners = slices.Compact(owners)
+	msg := fmt.Sprintf("the account already has %d cost exports, the most AWS allows", len(refs))
+	if len(owners) == 0 {
+		return msg + fmt.Sprintf("; none belongs to a bedrock-admin setup in %s to share, so delete one you don't need", region)
+	}
+	msg += fmt.Sprintf("; read another setup's instead: set cost_export.shared_with: %s in the file", owners[0])
+	if len(owners) > 1 {
+		msg += fmt.Sprintf(" (setups with an export in %s: %s)", region, strings.Join(owners, ", "))
+	}
+	return msg
+}
+
 func exportsTo(ctx context.Context, c *bcmdataexports.Client, bucket string) ([]string, error) {
 	var out []string
 	p := bcmdataexports.NewListExportsPaginator(c, &bcmdataexports.ListExportsInput{})

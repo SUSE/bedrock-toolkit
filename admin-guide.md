@@ -1226,10 +1226,16 @@ stay in the usage views.
 
 ### More than five setups in one account
 
-AWS allows five cost exports per account, so a sixth setup's `apply` fails with
-`ServiceQuotaExceededException: Account has reached the resource limit of 5`. First consider one
-setup with a `product:` per team (above). Otherwise, let the new setup read an existing setup's cost
-export instead of making its own:
+AWS allows five cost exports per account. When a new setup would need a sixth, `plan` shows a
+conflict on its cost export and `apply` changes nothing. The conflict names the setups in the same
+region whose export it can read:
+
+```text
+! 1.1 cost export bedrock-cur-team6  the account already has 5 cost exports, the most AWS allows; read another setup's instead: set cost_export.shared_with: team1 in the file (setups with an export in us-east-1: team1, team2)
+```
+
+First consider one setup with a `product:` per team (above). Otherwise, let the new setup read an
+existing setup's cost export instead of making its own:
 
 ```yaml
 id: team6
