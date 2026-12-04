@@ -29,6 +29,10 @@ BLOCK_TEST_PERMISSION_SET = ""
 # it later with bedrock-admin uninstall --id <id> --yes --delete-data after removing its users.
 KEEP_SETUP = False
 
+# A second region for the account suite's cross-region shared cost export test: a setup there reads
+# the cost export of a setup in REGION. Empty: that test is skipped.
+OTHER_REGION = ""
+
 # SSO: the runner's own IAM Identity Center profile in the test account, used by user-access (it
 # onboards the runner as a user of the run's setup). Sign in before the run:
 # bedrock login --profile <SSO_PROFILE>

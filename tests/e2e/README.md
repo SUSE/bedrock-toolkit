@@ -91,7 +91,10 @@ leaves it in place to look at after a failure. A run stops at its start when app
   reader marker `bedrock-admin/readers/<id>`, plans them as `shared with`, and shows under
   `bedrock-admin setups` as `read by <sharer>`. Uninstalling the owner re-checks readers at apply
   time, keeps them and hands the sharer the id tag (its next `plan` shows
-  `owned (handed over from <owner>)`); the sharer's `uninstall --delete-data` removes them.
+  `owned (handed over from <owner>)`); the sharer's `uninstall --delete-data` removes them. With
+  `OTHER_REGION` set, a sharer in that region reads the export of a setup in `REGION`: a clean
+  `plan`, `SNAPSHOT_REGION` on its Lambda, and its monthly run writing the snapshot into the
+  owner's bucket.
 - `uninstall` refuses while users remain and keeps the bucket; `--delete-data` removes it.
 - The reader role, access points, queues and report bucket are deleted at the end.
 

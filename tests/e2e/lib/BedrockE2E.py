@@ -50,6 +50,7 @@ PENDING_OPS = {"create", "update", "delete", "conflict"}
 DEFAULTS = {
     "ADMIN_PROFILE": "default",
     "REGION": "us-west-2",
+    "OTHER_REGION": "",
     "MODELS": [],
     "PRODUCT": "bedrock-e2e",
     "ADMIN_PERMISSION_SET": "BedrockAdmin",
@@ -320,12 +321,16 @@ class BedrockE2E:
         path.write_text(text)
         return str(path)
 
-    def write_config_with_id(self, id_, *xs, name=None, shared_with=None):
+    def write_config_with_id(self, id_, *xs, name=None, shared_with=None, region=None):
         """Writes a copy of the config with another id (a second setup in the account) and users xs;
-        with shared_with, the setup reads that id's cost export. Returns its path."""
+        with shared_with, the setup reads that id's cost export; with region, the setup is in that
+        region, with its default models. Returns its path."""
         cfg = json.loads(json.dumps(self.cfg))
         cfg["id"] = id_
         cfg["users"] = [{"email": self.user_email(x)} for x in xs]
+        if region:
+            cfg["region"] = region
+            cfg["models"] = default_models(region)
         if shared_with:
             cfg["cost_export"] = {"shared_with": shared_with}
         return self.write_config(name or f"{id_}.yaml", cfg)
@@ -634,8 +639,36 @@ class BedrockE2E:
         self._budgets().update_budget_action(AccountId=self.account, BudgetName=name, ActionId=a["ActionId"],
                                              ApprovalModel="MANUAL")
 
-    def _lambda(self):
-        return self._session("admin").client("lambda")
+    def _lambda(self, region=None):
+        return self._session("admin").client("lambda", region_name=region) if region else self._session("admin").client("lambda")
+
+    def lambda_should_exist_in(self, id_, region):
+        """Setup id_'s Lambda exists in region."""
+        self._lambda(region).get_function(FunctionName=self.names(id_)["lambda"])
+
+    def lambda_setting_in(self, key, id_, region):
+        """An environment variable of setup id_'s Lambda in region ("" when unset)."""
+        fn = self.names(id_)["lambda"]
+        return self._lambda(region).get_function_configuration(FunctionName=fn)["Environment"]["Variables"].get(key, "")
+
+    def invoke_monthly_lambda_in(self, id_, region):
+        """Invokes setup id_'s monthly Lambda in region and returns its result."""
+        r = self._lambda(region).invoke(FunctionName=self.names(id_)["lambda"], Payload=b"{}")
+        body = r["Payload"].read().decode()
+        logger.info(f"Lambda result: {body}")
+        if r.get("FunctionError"):
+            raise Failure(f"Lambda failed: {body}")
+        return json.loads(body)
+
+    def snapshot_should_exist_in_bucket_of(self, owner, reader):
+        """The bucket of setup owner holds a snapshot that setup reader's Lambda wrote under its own
+        prefix (bedrock-admin/snapshots-<reader>/)."""
+        bucket = self.names(owner)["bucket"]
+        region = self._session("admin").client("s3").get_bucket_location(Bucket=bucket).get("LocationConstraint") or "us-east-1"
+        prefix = f"bedrock-admin/snapshots-{reader}/"
+        r = self._session("admin").client("s3", region_name=region).list_objects_v2(Bucket=bucket, Prefix=prefix)
+        if not r.get("Contents"):
+            raise Failure(f"no snapshot under s3://{bucket}/{prefix}")
 
     def change_lambda_setting_directly(self):
         """Drift: changes the monthly Lambda's SNAPSHOT_PREFIX outside the file."""

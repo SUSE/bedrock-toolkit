@@ -445,6 +445,36 @@ A New Setup Can Share Another's Cost Export
     [Teardown]    Run Keywords    Admin    uninstall    --yes    --delete-data    config=${fs}    rc=any
     ...    AND    Admin    uninstall    --yes    --delete-data    config=${fo}    rc=any
 
+A Setup In Another Region Can Share The Cost Export
+    [Documentation]    A setup in OTHER_REGION reads the cost export and bucket of a setup in REGION: its
+    ...    plan is clean, its Lambda gets SNAPSHOT_REGION (the bucket's region), and its monthly run
+    ...    writes the snapshot into the owner's bucket across regions.
+    Skip If    not $OTHER_REGION    set OTHER_REGION in the variable file to run it
+    ${xowner}=    Set Variable    ${ID}p
+    ${xsharer}=    Set Variable    ${ID}q
+    ${fo}=    Write Config With Id    ${xowner}
+    ${fs}=    Write Config With Id    ${xsharer}    shared_with=${xowner}    region=${OTHER_REGION}
+    Admin    apply    --yes    config=${fo}
+    Admin    apply    --yes    config=${fs}
+    Lambda Should Exist In    ${xsharer}    ${OTHER_REGION}
+    Cost Export Should Not Exist    ${xsharer}
+    Bucket Should Not Exist    ${xsharer}
+    ${snapshot_region}=    Lambda Setting In    SNAPSHOT_REGION    ${xsharer}    ${OTHER_REGION}
+    Should Be Equal    ${snapshot_region}    ${REGION}
+    ${p}=    Admin    plan    --json    config=${fs}
+    Plan Should Have No Changes    ${p}
+    ${status}=    Evaluate    " ".join(str(i.get("status", "")) for i in $p["items"])
+    Should Contain    ${status}    shared with ${xowner}
+    ${monthly}=    Invoke Monthly Lambda In    ${xsharer}    ${OTHER_REGION}
+    ${monthly_errors}=    Evaluate    $monthly.get("errors") or []
+    Should Be Empty    ${monthly_errors}
+    Snapshot Should Exist In Bucket Of    ${xowner}    ${xsharer}
+    Admin    uninstall    --yes    --delete-data    config=${fs}
+    Admin    uninstall    --yes    --delete-data    config=${fo}
+    Bucket Should Not Exist    ${xowner}
+    [Teardown]    Run Keywords    Admin    uninstall    --yes    --delete-data    config=${fs}    rc=any
+    ...    AND    Admin    uninstall    --yes    --delete-data    config=${fo}    rc=any
+
 Uninstall Keeps The Bucket
     Admin    uninstall    --yes
     Lambda Should Not Exist
