@@ -209,7 +209,7 @@ users:
     usage and `Converse` test calls don't depend on the provider, so allowing other providers later
     means changing that rule.
   - `bedrock-admin models` lists the region's inference profiles from every provider. `--filter`
-    keeps those whose ID or name contains a text, the USERS column marks what personal roles may
+    keeps those whose ID or name contains a text, `--allowed` those personal roles may call, the USERS column marks what personal roles may
     call, and the REGIONS column shows where each allowed profile routes requests, from
     `GetInferenceProfile` (`any` for `global.` profiles, which AWS reports only as the calling
     region).

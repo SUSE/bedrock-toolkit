@@ -82,7 +82,7 @@ bedrock-admin usage                               # spend per user, and spend ou
 | `bedrock-admin configure sso` | Creates your SSO profile in `~/.aws/config` and signs you in, like `aws configure sso` | [1](#check) |
 | `bedrock-admin configure` | Writes the settings part of `bedrock.yaml`, by asking or from flags | [2](#2-create-bedrockyaml) |
 | `bedrock-admin doctor` | Checks your credentials, permissions, account setup, cost export data and models | [1](#1-install-and-check-your-environment), [8](#8-check-production) |
-| `bedrock-admin models` | Lists the region's inference profiles, the IDs `models:` takes. `--filter` narrows the list; REGIONS shows where each allowed model sends requests | [2](#choosing-models) |
+| `bedrock-admin models` | Lists the region's inference profiles, the IDs `models:` takes. `--filter` narrows the list, `--allowed` keeps what users may call; REGIONS shows where each allowed model sends requests | [2](#choosing-models) |
 | `bedrock-admin plan` | Shows what `apply` would change. Read-only; exits 2 when there are changes | [3](#3-set-up-the-account-plan-then-apply) |
 | `bedrock-admin apply` | Makes the account and the users match the file. Removals need `--yes` | [3](#3-set-up-the-account-plan-then-apply), [4](#4-day-to-day-changes-are-file-edits) |
 | `bedrock-admin export` | Prints the current account, including its users, as a `bedrock.yaml` | [2](#2-create-bedrockyaml) |
@@ -444,6 +444,7 @@ new file from `configure` starts with the region's baseline. To see what your re
 ```bash
 bedrock-admin models                    # every provider's inference profiles
 bedrock-admin models --filter claude    # only those whose ID or name contains "claude" (any case)
+bedrock-admin models --allowed          # only those personal roles may call
 ```
 
 - **USERS**: `allowed`, `not listed` (your `models:` lists others) or `never` (Claude Fable, or
@@ -467,7 +468,8 @@ us.anthropic.claude-opus-5-5             US Anthropic Claude Opus 5.5        ACT
 us.anthropic.claude-sonnet-5-5           US Anthropic Claude Sonnet 5.5      ACTIVE  allowed     us-east-1 us-east-2 us-west-2
 ```
 
-`--json` prints allowed models with a `regions` list (`["any"]` for a `global.` profile).
+`--json` prints the same rows, each with `users`, and a `regions` list for allowed ones (`["any"]`
+for a `global.` profile); add `--allowed` for only those.
 
 - **The prefix picks where requests run.** `us.`/`eu.`/`apac.` keep them in that geography;
   `global.` may use any commercial region, for better availability and a slightly lower price. The

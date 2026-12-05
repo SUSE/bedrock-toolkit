@@ -166,7 +166,7 @@ bedrock models                       # the models you may use
 | `whoami` | Shows the admin profile's account and identity, and warns when it is not bedrock.yaml's account |
 | `configure` | Writes the settings part of `bedrock.yaml`, by asking or from flags; `configure sso` creates the admin's SSO profile, like `aws configure sso` |
 | `doctor` | Checks the admin's credentials, permissions, account setup, cost export data and models |
-| `models` | Lists the region's inference profiles, the IDs `models:` takes. `--filter` narrows the list; REGIONS shows where each allowed model sends requests |
+| `models` | Lists the region's inference profiles, the IDs `models:` takes. `--filter` narrows the list, `--allowed` keeps what users may call; REGIONS shows where each allowed model sends requests |
 | `plan` | Shows what `apply` would change. Read-only; exits 2 when there are changes |
 | `apply` | Makes the account and the users match `bedrock.yaml`. Removals need `--yes` |
 | `export` | Prints the current account, including its users, as a `bedrock.yaml` |

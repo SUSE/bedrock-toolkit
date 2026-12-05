@@ -306,6 +306,18 @@ func TestModelRows(t *testing.T) {
 	if got := users(modelRows(profiles, nil, "nova")); got != "us.amazon.nova-pro-v1:0=never" {
 		t.Fatalf("filter non-Claude: %s", got)
 	}
+	if got := users(allowedRows(modelRows(profiles, []string{"us.anthropic.claude-haiku-5-5"}, ""))); got != "us.anthropic.claude-haiku-5-5=allowed" {
+		t.Fatalf("--allowed: %s", got)
+	}
+}
+
+func TestPrintModelsAllowedEmpty(t *testing.T) {
+	var out bytes.Buffer
+	a := &App{Base: &cliapp.Base{Out: &out}}
+	if err := a.printModels(&config.Config{Region: "eu-west-1"}, nil, "nova", true); err != nil ||
+		out.String() != "No allowed inference profiles in eu-west-1 match \"nova\".\n" {
+		t.Fatalf("%v %q", err, out.String())
+	}
 }
 
 func TestProfileRegions(t *testing.T) {
