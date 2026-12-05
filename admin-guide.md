@@ -415,7 +415,7 @@ users:                          # or: users: !include users.yaml
 | `report.bucket`, `report.region` | Optional. The central report bucket and its region, from your central admin; see [Central reporting](#central-reporting-optional). Both or neither. |
 | `report.include_emails` | Default true: the report lists each user's email, kind, product, set up and paused. False sends counts only. |
 | `web_search.enabled`, `web_search.exclude_domains` | See [step 10](#10-turn-on-web-search-optional). |
-| `data_retention.mode` | Optional. Unset: keep the Bedrock data retention mode at `none` in each region, but report a mode someone chose as a conflict. `none`: also replace such a mode. `unmanaged`: leave every region alone. See [Data retention](#data-retention). |
+| `data_retention.mode` | Optional, not recommended: `unmanaged` leaves every region alone, and every `plan` and `doctor` warns. Leave it out. See [Data retention](#data-retention). |
 | `data_retention.regions` | Optional. Only these regions; default every region the account has enabled. Not with `mode: unmanaged`. |
 | `sso.start_url`, `sso.region`, `sso.role` | Optional. Your users' SSO sign-in, for the commands `apply` prints; see [step 2](#2-create-bedrockyaml). |
 
@@ -521,25 +521,32 @@ sets `none` in every region the account has enabled, before Step 1.5's first cal
 are never retained wherever they run.
 
 ```yaml
-# data_retention:                 # unset: none in every enabled region (the usual choice)
-#   regions: [us-east-1, us-west-2]  # only these regions
-#   mode: none                    # also replace a mode someone chose on purpose
-#   mode: unmanaged               # leave every region alone
+data_retention:
+  regions: [us-east-1, us-west-2] # optional: only these; default every enabled region
 ```
 
-- **A mode someone chose is a conflict.** A region still at AWS's `inherit` is set to `none`. A
-  region set to `default`, `aws_review` or `provider_data_share` stops `apply` with a conflict that
-  names it. Set `mode: none` to replace it, list only the other regions under `regions:`, or set
-  `mode: unmanaged`.
-- **Each model is tested where the mode changes.** In a region `apply` turns to `none`, it makes a
-  test call to each listed and baseline model, so a model that refuses calls under `none` fails
-  there, not later for your users. Claude Fable requires `aws_review`, which is one reason users
-  can never call it.
+| In a region it manages | `apply` |
+| --- | --- |
+| never set (`inherit`) | sets `none` |
+| already `none` | nothing |
+| `default`, `aws_review`, `provider_data_share` | conflict: `apply` stops, nothing changes |
+
+- **`apply` never replaces a mode someone chose.** A conflict names the region and its mode. To
+  use `none` there, set it yourself
+  (`aws bedrock put-account-data-retention --mode none --region <region>`, or the Bedrock console),
+  or list only the other regions under `regions:`.
+- **Models are tested where the mode changes.** When `apply` turns the region a model is called
+  from (the setup's region for its own geography, else us-east-1 or eu-central-1) to `none`, it
+  test-calls that model, so one that refuses `none` fails there, not later for your users. Run
+  `doctor` to test every model under the current modes. Claude Fable requires `aws_review`, which
+  is one reason users can never call it.
 - **Regions without Bedrock are skipped**, unless you list them. A region whose mode can't be read
   (an SCP, missing rights) is a warning, not a failure.
 - **The whole account shares the mode**, so every setup in the account manages the same setting;
   give them the same `data_retention:`. A project can still override the account's mode.
 - `plan` shows `none in <n> regions` when nothing changes; `doctor` checks the same.
+- `mode: unmanaged` (without `regions:`) leaves every region alone. Not recommended: every `plan`
+  and `doctor` warns.
 - The central report records each setup's setting, shown by `bedrock-fleet show` and the fleet web
   app. Your central admin can also enforce `none` with an SCP; see
   [the central admin guide](central-admin-guide.md#enforce-data-retention-none).

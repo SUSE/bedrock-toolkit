@@ -88,29 +88,23 @@ type CostExport struct {
 	Tags map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
 }
 
-// WebSearch turns on the AgentCore Web Search gateway for every user.
-// Data retention modes in the file.
-const (
-	RetentionNone      = "none"
-	RetentionUnmanaged = "unmanaged"
-)
+// RetentionUnmanaged is the only data_retention.mode: leave every region alone. Not recommended;
+// without it apply keeps none, the recommended setting.
+const RetentionUnmanaged = "unmanaged"
 
 // DataRetention sets the Bedrock data retention mode of the account, which AWS keeps per region and
 // applies to every model called there. Mode none (the default) means nothing is written to durable
 // storage, and models that need retention (Claude Fable) are refused in those regions.
 type DataRetention struct {
-	// Mode is "none" (the default when empty) or "unmanaged" (leave every region alone). An explicit
-	// "none" also replaces a mode someone set on purpose; left empty, such a region is a conflict.
+	// Mode is empty (keep none; a mode someone chose on purpose is a conflict, for the admin to fix
+	// by hand) or "unmanaged" (leave every region alone, for accounts where someone else owns it).
 	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
-	// Regions limits mode none to these regions; empty: every region the account has enabled.
+	// Regions limits the mode to these regions; empty: every region the account has enabled.
 	Regions []string `yaml:"regions,omitempty" json:"regions,omitempty"`
 }
 
 // Managed reports whether apply keeps the mode at none.
 func (d DataRetention) Managed() bool { return d.Mode != RetentionUnmanaged }
-
-// Override reports whether the file asks for none even where someone set another mode.
-func (d DataRetention) Override() bool { return d.Mode == RetentionNone }
 
 // Summary describes the setting for the central report: "none in every region", "none in
 // us-east-1, us-west-2" or "unmanaged".
@@ -540,13 +534,13 @@ func (c *Config) Validate() error {
 		add("report: bucket is required when region or include_emails is set")
 	}
 	switch c.DataRetention.Mode {
-	case "", RetentionNone:
+	case "":
 	case RetentionUnmanaged:
 		if len(c.DataRetention.Regions) > 0 {
 			add("data_retention.regions: not with mode unmanaged, which leaves every region alone")
 		}
 	default:
-		add("data_retention.mode: none or unmanaged (got %q)", c.DataRetention.Mode)
+		add("data_retention.mode: only unmanaged, which is not recommended (got %q); leave it out to keep none", c.DataRetention.Mode)
 	}
 	seenRegion := map[string]bool{}
 	for i, r := range c.DataRetention.Regions {

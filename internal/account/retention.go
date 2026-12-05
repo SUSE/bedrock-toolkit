@@ -72,15 +72,15 @@ func enabledRegions(ctx context.Context, c *account.Client) ([]string, error) {
 // retentionPlan is what the data retention item does with the regions read.
 type retentionPlan struct {
 	set       []string // to set to none
-	replaced  []string // of set, regions where someone chose another mode ("region (mode)")
 	conflicts []string // another mode someone chose, kept ("region (mode)")
 	unread    []string // regions whose mode can't be read
 	none      int      // regions already at none
 }
 
 // planRetention sorts the regions: inherit (never set) is set to none; another mode someone chose is
-// a conflict unless override; a region without Bedrock is skipped, unless the file listed it.
-func planRetention(modes []regionMode, override, listed bool) retentionPlan {
+// a conflict, for the admin to change by hand; a region without Bedrock is skipped, unless the file
+// listed it.
+func planRetention(modes []regionMode, listed bool) retentionPlan {
 	var p retentionPlan
 	for _, m := range modes {
 		switch {
@@ -96,9 +96,6 @@ func planRetention(modes []regionMode, override, listed bool) retentionPlan {
 			p.none++
 		case m.mode == "" || m.mode == string(btypes.DataRetentionModeInherit):
 			p.set = append(p.set, m.region)
-		case override:
-			p.set = append(p.set, m.region)
-			p.replaced = append(p.replaced, fmt.Sprintf("%s (%s)", m.region, m.mode))
 		default:
 			p.conflicts = append(p.conflicts, fmt.Sprintf("%s (%s)", m.region, m.mode))
 		}
@@ -115,13 +112,12 @@ func (p retentionPlan) fill(it *plan.Item, put func(ctx context.Context, regions
 	case len(p.conflicts) > 0:
 		it.Op = plan.Conflict
 		it.Status = "set to another mode on purpose in " + strings.Join(p.conflicts, ", ") +
-			"; to replace it set data_retention.mode: none, to keep it list only the other regions under data_retention.regions, or set data_retention.mode: unmanaged"
+			"; bedrock-admin never replaces a mode someone chose: to use none there, set it yourself " +
+			"(aws bedrock put-account-data-retention --mode none --region <region>, or the Bedrock console), " +
+			"or list only the other regions under data_retention.regions"
 	case len(p.set) > 0:
 		it.Op = plan.Update
 		it.Details = []string{fmt.Sprintf("set none in %s", strings.Join(p.set, ", "))}
-		if len(p.replaced) > 0 {
-			it.Details = append(it.Details, "replaces "+strings.Join(p.replaced, ", "))
-		}
 		regions := slices.Clone(p.set)
 		it.Apply = func(ctx context.Context) error { return put(ctx, regions) }
 	case p.none > 0:
@@ -131,15 +127,21 @@ func (p retentionPlan) fill(it *plan.Item, put func(ctx context.Context, regions
 	}
 }
 
+// UnmanagedRetentionWarning is the warning of data_retention.mode: unmanaged on every plan and doctor.
+const UnmanagedRetentionWarning = "data retention isn't managed (data_retention.mode: unmanaged), which is not recommended: " +
+	"remove it so apply keeps the mode at none, where AWS keeps no prompts or completions"
+
 // dataRetention keeps the Bedrock data retention mode at none in the account's regions (or the
 // file's data_retention.regions), before Step 1.5's first calls. It records the regions it turns to
 // none, where models then get a test call.
 func (e *Env) dataRetention(ctx context.Context) ([]*plan.Item, error) {
 	d := e.Cfg.DataRetention
-	if !d.Managed() {
-		return nil, nil
-	}
 	it := e.item("1.5", "data retention")
+	if !d.Managed() {
+		it.Op, it.Status = plan.Info, "unmanaged"
+		it.Warnings = []string{UnmanagedRetentionWarning}
+		return []*plan.Item{it}, nil
+	}
 	regions := slices.Clone(d.Regions)
 	if len(regions) == 0 {
 		var err error
@@ -156,7 +158,7 @@ func (e *Env) dataRetention(ctx context.Context) ([]*plan.Item, error) {
 		modes[i] = readMode(ctx, e.C.BedrockIn(regions[i]), regions[i])
 		return nil
 	})
-	p := planRetention(modes, d.Override(), len(d.Regions) > 0)
+	p := planRetention(modes, len(d.Regions) > 0)
 	p.fill(it, func(ctx context.Context, regions []string) error {
 		errs := make([]error, len(regions))
 		_ = par.Do(len(regions), retentionConcurrency, func(i int) error {

@@ -24,16 +24,16 @@ func TestPlanRetention(t *testing.T) {
 		{region: "me-south-1", noBedrock: true},
 		{region: "ap-south-2", denied: true},
 	}
-	p := planRetention(modes, false, false)
+	p := planRetention(modes, false)
 	if !slices.Equal(p.set, []string{"us-east-2", "us-west-2"}) || p.none != 1 ||
 		!slices.Equal(p.conflicts, []string{"eu-west-1 (aws_review)"}) || !slices.Equal(p.unread, []string{"ap-south-2 (access denied)"}) {
 		t.Fatalf("default: %+v", p)
 	}
-	p = planRetention(modes, true, true)
-	if !slices.Equal(p.set, []string{"us-east-2", "us-west-2", "eu-west-1"}) || len(p.conflicts) != 0 ||
-		!slices.Equal(p.replaced, []string{"eu-west-1 (aws_review)"}) ||
+	// A listed region without Bedrock is a warning; a chosen mode stays a conflict.
+	p = planRetention(modes, true)
+	if !slices.Equal(p.conflicts, []string{"eu-west-1 (aws_review)"}) ||
 		!slices.Equal(p.unread, []string{"me-south-1 (no Bedrock there)", "ap-south-2 (access denied)"}) {
-		t.Fatalf("override, listed: %+v", p)
+		t.Fatalf("listed: %+v", p)
 	}
 }
 
@@ -44,13 +44,14 @@ func TestRetentionItem(t *testing.T) {
 	it := &plan.Item{Op: plan.OK}
 	retentionPlan{conflicts: []string{"eu-west-1 (aws_review)"}, set: []string{"us-east-2"}}.fill(it, putter)
 	if it.Op != plan.Conflict || !strings.Contains(it.Status, "set to another mode on purpose in eu-west-1 (aws_review)") ||
-		!strings.Contains(it.Status, "data_retention.mode: none") || it.Apply != nil {
+		!strings.Contains(it.Status, "put-account-data-retention --mode none") || !strings.Contains(it.Status, "data_retention.regions") ||
+		strings.Contains(it.Status, "unmanaged") || it.Apply != nil {
 		t.Fatalf("conflict: %+v", it)
 	}
 
 	it = &plan.Item{Op: plan.OK}
-	retentionPlan{set: []string{"us-east-2", "eu-west-1"}, replaced: []string{"eu-west-1 (aws_review)"}, unread: []string{"ap-south-2 (access denied)"}}.fill(it, putter)
-	if it.Op != plan.Update || !slices.Equal(it.Details, []string{"set none in us-east-2, eu-west-1", "replaces eu-west-1 (aws_review)"}) ||
+	retentionPlan{set: []string{"us-east-2", "eu-west-1"}, unread: []string{"ap-south-2 (access denied)"}}.fill(it, putter)
+	if it.Op != plan.Update || !slices.Equal(it.Details, []string{"set none in us-east-2, eu-west-1"}) ||
 		len(it.Warnings) != 1 || !strings.Contains(it.Warnings[0], "ap-south-2 (access denied)") {
 		t.Fatalf("update: %+v", it)
 	}
