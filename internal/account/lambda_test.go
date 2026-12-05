@@ -88,17 +88,13 @@ func (f fnEnv) GetFunctionConfiguration(context.Context, *lambda.GetFunctionConf
 
 func TestDeployedDataRetention(t *testing.T) {
 	for v, want := range map[string]string{
-		"":                     "none in every region",
-		`{"mode":"unmanaged"}`: "unmanaged",
-		`{"mode":"none","regions":["us-east-1"]}`: "none in us-east-1",
+		"":                          "none in every region",
+		`{"mode":"unmanaged"}`:      "unmanaged",
+		`{"regions":["us-east-1"]}`: "none in us-east-1",
 	} {
 		d, err := DeployedDataRetention(context.Background(), fnEnv{EnvDataRetention: v}, "x")
 		if err != nil || d.Summary() != want {
 			t.Errorf("%q: %+v (%s), %v", v, d, d.Summary(), err)
 		}
-	}
-	d, _ := DeployedDataRetention(context.Background(), fnEnv{EnvDataRetention: `{"mode":"none"}`}, "x")
-	if !d.Override() {
-		t.Errorf("mode none not kept: %+v", d)
 	}
 }

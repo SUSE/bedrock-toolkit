@@ -559,7 +559,7 @@ the team: it never stops their `apply`, `uninstall` or monthly Lambda.
 ## Enforce data retention none
 
 Each setup keeps the Bedrock data retention mode at `none` in its account's regions unless its
-admin sets `data_retention.mode: unmanaged` (see the
+admin sets `data_retention.mode: unmanaged`, which is not recommended (see the
 [admin guide](admin-guide.md#data-retention)); the `data_retention` field of each report shows the
 setting. To make sure no one in an account sets another mode, from the console or with any tool,
 attach a service control policy from the organization's management account:

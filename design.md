@@ -141,7 +141,7 @@ web_search:                     # optional: Step 1.8
 
 data_retention:                 # optional: Step 1.5; unset is none in every enabled region
   regions: [us-east-1, us-west-2] # optional: only these
-  # mode: none                  # also replace a mode someone chose; unmanaged: leave every region alone
+  # mode: unmanaged             # not recommended: leave every region alone (plan and doctor warn)
 
 report:                         # optional: central reporting, see section 8
   bucket: bedrock-reports-999999999999
@@ -337,13 +337,14 @@ The real checks are end to end: `user-access.robot` makes a direct SSO call and 
   time; a region without a Bedrock endpoint (DNS not found, with a client that doesn't retry it) is
   skipped unless listed, and one it can't read is a warning.
 - `inherit` is set to `none`. Another mode is a conflict, since someone chose it on purpose (for
-  example `aws_review` for Claude Fable), unless the file says `mode: none`. `unmanaged` skips the
-  item.
-- In each region it turns to `none`, Step 1.5 makes a test call to every listed and baseline model
-  there, so a model that refuses `none` fails in `apply`, not for users.
+  example `aws_review` for Claude Fable); `apply` never replaces it, and the status says how to set
+  `none` by hand or leave the region out of `regions:`. `mode: unmanaged`, the only mode, skips the
+  item with a warning on every `plan` and `doctor`.
+- A model whose call region (`config.ModelRegion`) it turns to `none` gets a test call in Step 1.5,
+  so one that refuses `none` fails in `apply`, not for users; `doctor` tests every model.
 - The mode is account-wide, so setups in one account share it. Apply records a set `data_retention:`
   in the Lambda's `DATA_RETENTION` (for `export`), and the central report carries a summary (`none
-  in every region`, `none in <regions>`, `unmanaged`). An SCP denying
+  in every region`, `none in <regions>` or `unmanaged`). An SCP denying
   `bedrock:PutAccountDataRetention` unless `bedrock:DataRetentionMode` is `none` enforces it
   org-wide (central admin guide).
 
@@ -1348,7 +1349,7 @@ and a real AWS account (except `cli` and `web`):
 | Suite | Covers |
 | --- | --- |
 | `cli` | A smoke test of the built binaries, with no AWS: they run, `configure` then `plan` stops at the AWS call, and setup IDs with `-`/`_` separators are accepted |
-| `account` | The account steps: `plan`, `apply`, re-runs, `doctor`, `models`, drift fixed by `apply`, `export`, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled; with `OTHER_REGION`, a sharer in another region), with `DATA_RETENTION_REGION` the data retention conflict and `mode: none` replacing it (the old mode put back), `uninstall`. Central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product`, `--by month` and `--by group`, `fleet show`, fleet groups (`group add` creates the access point, a reader reads only the group, `group remove` deletes it). The web app against the real bucket: `fleet init --events` makes the queue, `bedrock-fleet-web` finds it and takes a new report from its event, and falls back to pull when `--events=false` removes it. `setups` with and without a file; `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
+| `account` | The account steps: `plan`, `apply`, re-runs, `doctor`, `models`, drift fixed by `apply`, `export`, a second setup in the same account, `move` to replace one, a setup sharing another's cost export (and the handover when the owner is uninstalled; with `OTHER_REGION`, a sharer in another region), with `DATA_RETENTION_REGION` the data retention conflict, kept by `apply` until set to `none` by hand (the old mode put back), `uninstall`. Central reports: `fleet init` (and finding the bucket by its tag), the reports (listing the users by default) and usage from `apply`, the Lambda and `uninstall`, `fleet report` with `--by product`, `--by month` and `--by group`, `fleet show`, fleet groups (`group add` creates the access point, a reader reads only the group, `group remove` deletes it). The web app against the real bucket: `fleet init --events` makes the queue, `bedrock-fleet-web` finds it and takes a new report from its event, and falls back to pull when `--events=false` removes it. `setups` with and without a file; `block policy` and `block status` (read-only; `block apply` needs Organizations rights) |
 | `users` | Onboarding, limit changes and offboarding, pause and unpause by hand, `bedrock-admin users` |
 | `user-access` | The user flow: `bedrock setup` (a wrong id writes nothing; a rerun reuses the id), calls through the personal role (baseline models without listing them, only listed models otherwise, the other providers' models through `us.` profiles only), `bedrock doctor` (also renewing an expired SSO token from the cache `bedrock login` writes), `bedrock usage` (with its daily usage file, and without one), `bedrock models`, direct SSO calls denied, a pause seen by the user |
 | `iam-user` | A user with an IAM user's access key: `apply` tags the IAM user `owner`, attaches Step 1.9 and adds it to the pause action, its onboarding line starts with `bedrock configure access-key`, `bedrock setup --source-profile`, calls through the personal role, direct key calls denied (even with the key's own Bedrock Allow), a pause denies the key and the personal role, removing `iam_user:` releases the IAM user |

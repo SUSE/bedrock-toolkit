@@ -309,7 +309,8 @@ func TestValidation(t *testing.T) {
 		"shared with bad id":          {base + "  shared_with: Team-A\n", "cost_export.shared_with: an id is 1-20"},
 		"shared with tags":            {base + "  shared_with: teama\n  tags: {k: v}\n", "cost_export.tags: not with shared_with"},
 		"tag long value":              {base + "  tags: {k: " + strings.Repeat("v", 257) + "}\n", "cost_export.tags.k: value must be at most 256"},
-		"retention bad mode":          {base + "data_retention: {mode: default}\n", `data_retention.mode: none or unmanaged (got "default")`},
+		"retention mode none":         {base + "data_retention: {mode: none}\n", `data_retention.mode: only unmanaged`},
+		"retention bad mode":          {base + "data_retention: {mode: default}\n", `data_retention.mode: only unmanaged, which is not recommended (got "default")`},
 		"retention bad region":        {base + "data_retention: {regions: [us-east]}\n", "data_retention.regions[0]: not an AWS region"},
 		"retention dup region":        {base + "data_retention: {regions: [us-east-1, us-east-1]}\n", "data_retention.regions[1]: us-east-1 is listed twice"},
 		"retention unmanaged regions": {base + "data_retention: {mode: unmanaged, regions: [us-east-1]}\n", "data_retention.regions: not with mode unmanaged"},
@@ -437,21 +438,20 @@ func TestIAMUserResolved(t *testing.T) {
 
 func TestDataRetention(t *testing.T) {
 	for _, tc := range []struct {
-		body              string
-		managed, override bool
-		summary           string
+		body    string
+		managed bool
+		summary string
 	}{
-		{"", true, false, "none in every region"},
-		{"data_retention: {regions: [us-east-1, us-west-2]}\n", true, false, "none in us-east-1, us-west-2"},
-		{"data_retention: {mode: none}\n", true, true, "none in every region"},
-		{"data_retention: {mode: unmanaged}\n", false, false, "unmanaged"},
+		{"", true, "none in every region"},
+		{"data_retention: {regions: [us-east-1, us-west-2]}\n", true, "none in us-east-1, us-west-2"},
+		{"data_retention: {mode: unmanaged}\n", false, "unmanaged"},
 	} {
 		c, err := Load(write(t, t.TempDir(), "bedrock.yaml", base+tc.body))
 		if err != nil {
 			t.Fatalf("%q: %v", tc.body, err)
 		}
-		if c.DataRetention.Managed() != tc.managed || c.DataRetention.Override() != tc.override {
-			t.Fatalf("%q: managed=%v override=%v", tc.body, c.DataRetention.Managed(), c.DataRetention.Override())
+		if c.DataRetention.Managed() != tc.managed {
+			t.Fatalf("%q: managed=%v", tc.body, c.DataRetention.Managed())
 		}
 		if got := c.DataRetention.Summary(); got != tc.summary {
 			t.Fatalf("%q: summary %q, want %q", tc.body, got, tc.summary)

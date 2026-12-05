@@ -476,8 +476,8 @@ A Setup In Another Region Can Share The Cost Export
     ...    AND    Admin    uninstall    --yes    --delete-data    config=${fo}    rc=any
 
 Data Retention Is Kept At None
-    [Documentation]    In DATA_RETENTION_REGION, a mode someone chose is a conflict; data_retention.mode:
-    ...    none replaces it, and the apply test-calls each model under none. The old mode is put back.
+    [Documentation]    In DATA_RETENTION_REGION, a mode someone chose is a conflict that apply never
+    ...    replaces; once it is set to none by hand, apply goes through and plan is clean. The old mode is put back.
     Skip If    not $DATA_RETENTION_REGION    set DATA_RETENTION_REGION in the variable file to run it
     ${old_mode}=    Data Retention Mode    ${DATA_RETENTION_REGION}
     Set Data Retention Mode    ${DATA_RETENTION_REGION}    default
@@ -485,10 +485,11 @@ Data Retention Is Kept At None
     ${p}=    Plan
     ${item}=    Plan Op Should Be    ${p}    data retention    conflict
     Should Contain    ${item}[status]    ${DATA_RETENTION_REGION} (default)
-    Set Config    data_retention.mode    none
-    Apply
+    Apply    rc=any
     ${now}=    Data Retention Mode    ${DATA_RETENTION_REGION}
-    Should Be Equal    ${now}    none
+    Should Be Equal    ${now}    default
+    Set Data Retention Mode    ${DATA_RETENTION_REGION}    none
+    Apply
     ${p}=    Plan
     Plan Should Have No Changes    ${p}
     [Teardown]    Run Keyword If    $DATA_RETENTION_REGION    Run Keywords
