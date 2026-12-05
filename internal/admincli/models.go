@@ -38,11 +38,13 @@ const anyRegion = "any"
 
 func (a *App) modelsCmd() *cobra.Command {
 	var region, filter string
+	var allowed bool
 	cmd := &cobra.Command{
 		Use:   "models",
 		Short: "List the inference profiles in the region, for models: in the file",
 		Long: `models lists the inference profiles the region offers, from every provider. Their IDs are what
-models: in bedrock.yaml takes. --filter keeps those whose ID or name contains the text (any case).
+models: in bedrock.yaml takes. --filter keeps those whose ID or name contains the text (any case),
+and --allowed only those personal roles may call.
 The USERS column says whether personal roles may call each one under the file: "allowed" (models:
 is empty, or it or the built-in baseline models list it), "not listed" (they list others) or
 "never" (personal roles may call only Claude models, never Fable, and the other providers' model
@@ -57,6 +59,7 @@ pick another region in bedrock setup; use --region to see what they get there.
 
   bedrock-admin models
   bedrock-admin models --filter claude
+  bedrock-admin models --allowed
   bedrock-admin models --filter nova --region eu-west-1`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -90,18 +93,27 @@ pick another region in bedrock setup; use --region to see what they get there.
 				return err
 			}
 			rows := modelRows(profiles, cfg.AllowedModels(), filter)
+			if allowed {
+				rows = allowedRows(rows)
+			}
 			if err := routeRegions(ctx, c.Bedrock, rows); err != nil {
 				return err
 			}
 			if a.JSON {
 				return cli.WriteJSON(a.Out, rows)
 			}
-			return a.printModels(cfg, rows, filter)
+			return a.printModels(cfg, rows, filter, allowed)
 		},
 	}
 	cmd.Flags().StringVar(&region, "region", "", "region (default: the file's, else the profile's)")
 	cmd.Flags().StringVar(&filter, "filter", "", "only models whose ID or name contains this text (any case)")
+	cmd.Flags().BoolVar(&allowed, "allowed", false, "only models personal roles may call")
 	return cmd
+}
+
+// allowedRows keeps the rows personal roles may call.
+func allowedRows(rows []modelRow) []modelRow {
+	return slices.DeleteFunc(rows, func(r modelRow) bool { return r.Users != "allowed" })
 }
 
 // inferenceProfiles lists the region's system-defined inference profiles.
@@ -196,13 +208,17 @@ func regionsCell(r modelRow) string {
 	return strings.Join(r.Regions, " ")
 }
 
-func (a *App) printModels(cfg *config.Config, rows []modelRow, filter string) error {
+func (a *App) printModels(cfg *config.Config, rows []modelRow, filter string, allowed bool) error {
 	if len(rows) == 0 {
+		what := "inference profiles"
+		if allowed {
+			what = "allowed inference profiles"
+		}
 		if filter != "" {
-			_, err := fmt.Fprintf(a.Out, "No inference profiles in %s match %q.\n", cfg.Region, filter)
+			_, err := fmt.Fprintf(a.Out, "No %s in %s match %q.\n", what, cfg.Region, filter)
 			return err
 		}
-		_, err := fmt.Fprintf(a.Out, "No inference profiles in %s.\n", cfg.Region)
+		_, err := fmt.Fprintf(a.Out, "No %s in %s.\n", what, cfg.Region)
 		return err
 	}
 	w := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
@@ -225,9 +241,8 @@ func (a *App) printModels(cfg *config.Config, rows []modelRow, filter string) er
 	if !a.Quiet {
 		if len(cfg.Models) == 0 {
 			fmt.Fprintf(a.Out, "\nmodels: is empty, so personal roles may call any Claude model except Fable, and the\n"+
-				"baseline models. List IDs\n"+
-				"under models: to allow only those plus the baseline models (%s), which apply\n"+
-				"enables and doctor test-calls either way.\n", strings.Join(config.BaselineModels(cfg.Region), ", "))
+				"baseline models. List IDs under models: to allow only those plus the baseline models\n"+
+				"(%s), which apply enables and doctor test-calls either way.\n", strings.Join(config.BaselineModels(cfg.Region), ", "))
 		}
 		if len(missing) > 0 {
 			fmt.Fprintf(a.Out, "\nNot inference profiles in %s (foundation model IDs, or typos): %s\n", cfg.Region, strings.Join(missing, ", "))
