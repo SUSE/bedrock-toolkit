@@ -40,7 +40,7 @@ func TestUsage(t *testing.T) {
 		{"active", pause.Status{State: pause.Armed}, []string{
 			"Budget     bedrock-bedrock-achen, May 2026 (resets Jun 1)", "Spent      $42.50 of $100.00 (42%)",
 			"Forecast   $90.00 by the end of the month", "Pauses at  $90.00 (90%)", "Access     active\n",
-			"As of      May 14 06:30 UTC", "Web search is not counted"}},
+			"As of      May 14 06:30 UTC, 2 h ago (AWS refreshes", "Web search is not counted"}},
 		{"paused by budget", pause.Status{State: pause.Paused, PausedAt: time.Date(2026, 5, 12, 3, 0, 0, 0, time.UTC)},
 			[]string{"PAUSED: monthly budget used up on May 12; back on Jun 1"}},
 		{"paused by hand", pause.Status{State: pause.PausedByHand, By: "admin@example.com", Reason: "leaving"},
@@ -81,6 +81,44 @@ func TestUsageJSON(t *testing.T) {
 	}
 }
 
+func TestUsageBudgetStale(t *testing.T) {
+	cases := []struct {
+		name    string
+		updated time.Time
+		want    []string
+		stale   bool
+	}{
+		{"fresh", time.Date(2026, 5, 14, 8, 30, 0, 0, time.UTC), []string{"As of      May 14 08:30 UTC, 30 min ago"}, false},
+		{"just under", time.Date(2026, 5, 13, 9, 0, 0, 0, time.UTC), []string{"24 h ago"}, false},
+		{"stale", time.Date(2026, 5, 13, 3, 0, 0, 0, time.UTC), []string{"As of      May 13 03:00 UTC, 30 h ago",
+			"Warning    AWS has not refreshed this budget for 30 h: you may be closer to the pause than shown"}, true},
+		{"days", time.Date(2026, 5, 10, 9, 0, 0, 0, time.UTC), []string{"4 days ago", "refreshed this budget for 4 days"}, true},
+		{"clock skew", time.Date(2026, 5, 14, 9, 5, 0, 0, time.UTC), []string{"As of      May 14 09:05 UTC, just now"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake()
+			f.budget = Budget{Limit: 100, Spent: 80, Updated: c.updated, PauseAt: 90, Pause: pause.Status{State: pause.Armed}}
+			code, out := runUsage(t, f, ssoConfig+"\n"+wantBlock)
+			if code != 0 {
+				t.Fatalf("code %d: %s", code, out)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Fatalf("want %q in:\n%s", w, out)
+				}
+			}
+			if got := strings.Contains(out, "Warning"); got != c.stale {
+				t.Fatalf("warning %v, want %v:\n%s", got, c.stale, out)
+			}
+			_, out = runUsage(t, f, ssoConfig+"\n"+wantBlock, "--json")
+			if got := strings.Contains(out, `"budget_stale": true`); got != c.stale {
+				t.Fatalf("budget_stale %v, want %v:\n%s", got, c.stale, out)
+			}
+		})
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	cfg := ssoConfig + "\n" + wantBlock
 	cases := []struct {
@@ -110,7 +148,7 @@ func usageFiles() map[string]*usage.UserFile {
 	return map[string]*usage.UserFile{
 		"2026-04": {Month: "2026-04", ExportAsOf: "2026-04-30T23:00:00Z", Days: []usage.DayUSD{{Date: "2026-04-30", USD: 3}},
 			Models: []usage.Amount{{Key: "claude-old", USD: 3}}, TotalUSD: 3},
-		"2026-05": {Month: "2026-05", ExportAsOf: "2026-05-13T22:00:00Z",
+		"2026-05": {Month: "2026-05", UpdatedAt: "2026-05-14T07:02:00Z", ExportAsOf: "2026-05-13T22:00:00Z",
 			Days:   []usage.DayUSD{{Date: "2026-05-01", USD: 1}, {Date: "2026-05-12", USD: 4}, {Date: "2026-05-13", USD: 2}},
 			Models: []usage.Amount{{Key: "claude-sonnet", USD: 6}, {Key: "claude-haiku", USD: 1}}, TotalUSD: 7},
 	}
@@ -127,7 +165,7 @@ func TestUsageDaily(t *testing.T) {
 	if f.filesAsked[0] != "bedrock-user-bedrock-achen 2026-04,2026-05" {
 		t.Fatalf("asked %v", f.filesAsked)
 	}
-	for _, w := range []string{"Per day (from the cost export, as of May 13 22:00 UTC)", "2026-04-30  $3.00 ",
+	for _, w := range []string{"Per day (from the cost export, as of May 13 22:00 UTC, 11 h ago)", "2026-04-30  $3.00 ",
 		"2026-05-12  $4.00   ████████████████████████", "2026-05-13  $2.00*", "2026-05-14  $0.00*", "* still being billed",
 		"Per model this month", "claude-sonnet  $6.00", "Spent      $7.00"} {
 		if !strings.Contains(out, w) {
@@ -142,10 +180,14 @@ func TestUsageDaily(t *testing.T) {
 	if code, out = runUsage(t, f, ssoConfig+"\n"+wantBlock, "--days", "3", "--json"); code != 0 {
 		t.Fatalf("code %d: %s", code, out)
 	}
-	for _, w := range []string{`"days": [`, `"date": "2026-05-12"`, `"partial_from": "2026-05-13"`, `"export_as_of": "2026-05-13T22:00:00Z"`, `"key": "claude-sonnet"`} {
+	for _, w := range []string{`"days": [`, `"date": "2026-05-12"`, `"partial_from": "2026-05-13"`, `"export_as_of": "2026-05-13T22:00:00Z"`,
+		`"usage_updated_at": "2026-05-14T07:02:00Z"`, `"key": "claude-sonnet"`} {
 		if !strings.Contains(out, w) {
 			t.Fatalf("want %s in %s", w, out)
 		}
+	}
+	if strings.Contains(out, "usage_stale") {
+		t.Fatalf("a file of today is not stale: %s", out)
 	}
 	if f.filesAsked[0] != "bedrock-user-bedrock-achen 2026-05" {
 		t.Fatalf("asked %v", f.filesAsked)
@@ -165,11 +207,47 @@ func TestUsageMonth(t *testing.T) {
 			t.Fatalf("want %q in:\n%s", w, out)
 		}
 	}
-	if f.budgetArgs != "" || strings.Contains(out, "Budget") || strings.Contains(out, "*") {
-		t.Fatalf("a past month has no budget and no partial days:\n%s", out)
+	if f.budgetArgs != "" || strings.Contains(out, "Budget") || strings.Contains(out, "*") || strings.Contains(out, " ago") {
+		t.Fatalf("a past month has no budget, no partial days and no age:\n%s", out)
 	}
 	if code, out = runUsage(t, f, ssoConfig+"\n"+wantBlock, "--month", "2026-04", "--json"); code != 0 || !strings.Contains(out, `"total_usd": 3`) {
 		t.Fatalf("code %d: %s", code, out)
+	}
+}
+
+func TestUsageDailyStale(t *testing.T) {
+	f := newFake()
+	f.budget = Budget{Limit: 100, Spent: 7, Pause: pause.Status{State: pause.Armed}}
+	f.files = usageFiles()
+	f.files["2026-05"].UpdatedAt = "2026-05-11T07:02:00Z"
+	f.files["2026-05"].ExportAsOf = "2026-05-10T22:00:00Z"
+	code, out := runUsage(t, f, ssoConfig+"\n"+wantBlock, "--days", "3")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, out)
+	}
+	for _, w := range []string{"as of May 10 22:00 UTC, 3 days ago",
+		"Warning: this file was last written May 11 07:02 UTC, more than 2 days ago: the daily run may have stopped, so ask your admin."} {
+		if !strings.Contains(out, w) {
+			t.Fatalf("want %q in:\n%s", w, out)
+		}
+	}
+	if _, out = runUsage(t, f, ssoConfig+"\n"+wantBlock, "--days", "3", "--json"); !strings.Contains(out, `"usage_stale": true`) {
+		t.Fatalf("want usage_stale in %s", out)
+	}
+
+	// A past month's file stops being written when the month ends: never stale.
+	f.files["2026-04"].UpdatedAt = "2026-05-01T07:02:00Z"
+	if _, out = runUsage(t, f, ssoConfig+"\n"+wantBlock, "--month", "2026-04"); strings.Contains(out, "Warning") {
+		t.Fatalf("a past month is not stale:\n%s", out)
+	}
+}
+
+func TestAge(t *testing.T) {
+	for d, want := range map[time.Duration]string{-time.Hour: "just now", 30 * time.Second: "just now",
+		59 * time.Minute: "59 min ago", 90 * time.Minute: "1 h ago", 47 * time.Hour: "47 h ago", 49 * time.Hour: "2 days ago"} {
+		if got := ago(d); got != want {
+			t.Errorf("ago(%v) = %q, want %q", d, got, want)
+		}
 	}
 }
 

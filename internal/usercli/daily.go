@@ -36,6 +36,10 @@ type daily struct {
 	Models []usage.Amount `json:"models"`
 	// AsOf is the newest cost export hour the files saw.
 	AsOf string `json:"export_as_of,omitempty"`
+	// UpdatedAt is when the daily run last wrote this month's file.
+	UpdatedAt string `json:"usage_updated_at,omitempty"`
+	// Stale is whether this month's file is older than usageStale: the daily run stopped.
+	Stale bool `json:"usage_stale,omitempty"`
 	// Partial is the first day whose spend may still grow, or "".
 	Partial string `json:"partial_from,omitempty"`
 	// Note says why there are no days, for the text view.
@@ -74,6 +78,7 @@ func (a *App) readDaily(ctx context.Context, profile, role, month string, dates 
 		}
 		if m == month {
 			out.Models = f.Models
+			out.UpdatedAt = f.UpdatedAt
 		}
 		if f.ExportAsOf > out.AsOf {
 			out.AsOf = f.ExportAsOf
@@ -84,6 +89,9 @@ func (a *App) readDaily(ctx context.Context, profile, role, month string, dates 
 	}
 	for _, d := range dates {
 		out.Days = append(out.Days, usage.DayUSD{Date: d, USD: spend[d]})
+	}
+	if at, err := time.Parse(time.RFC3339, out.UpdatedAt); err == nil && month == now.UTC().Format("2006-01") {
+		out.Stale = now.Sub(at) > usageStale
 	}
 	latest, _ := time.Parse(time.RFC3339, out.AsOf)
 	out.Partial = usage.PartialFrom(now.UTC().Format("2006-01"), latest, now)
@@ -126,6 +134,11 @@ func (d daily) write(w io.Writer, title, modelsTitle string) {
 	if d.Partial != "" {
 		fmt.Fprintln(w, "* still being billed: AWS adds spend up to a day late.")
 	}
+	if d.Stale {
+		at, _ := time.Parse(time.RFC3339, d.UpdatedAt)
+		fmt.Fprintf(w, "Warning: this file was last written %s, more than 2 days ago: the daily run may have stopped, so ask your admin.\n",
+			at.UTC().Format("Jan 2 15:04 MST"))
+	}
 	if len(d.Models) > 0 {
 		fmt.Fprintf(w, "\n%s\n", modelsTitle)
 		rows, bars = nil, nil
@@ -137,13 +150,23 @@ func (d daily) write(w io.Writer, title, modelsTitle string) {
 	}
 }
 
-// asOfText is the export time for a title, like "as of May 14 06:00 UTC".
-func asOfText(asOf string) string {
+// usageStale is how old this month's usage file may get before usage warns. The daily run writes it
+// every day at 07:00 UTC, so a file older than two days missed at least one run. Same as the fleet's
+// fleet.UsageFreshness.
+const usageStale = 48 * time.Hour
+
+// asOfText is the export time for a title, like "as of May 14 06:00 UTC, 3 h ago". A zero now
+// leaves the age out.
+func asOfText(asOf string, now time.Time) string {
 	t, err := time.Parse(time.RFC3339, asOf)
 	if err != nil {
 		return "from the cost export"
 	}
-	return "from the cost export, as of " + t.UTC().Format("Jan 2 15:04 MST")
+	s := "from the cost export, as of " + t.UTC().Format("Jan 2 15:04 MST")
+	if !now.IsZero() {
+		s += ", " + ago(now.Sub(t))
+	}
+	return s
 }
 
 // UsageFiles reads the role's usage files of months; months without a file are missing from the map.

@@ -44,6 +44,8 @@ type usageJSON struct {
 	State      string    `json:"state"`
 	Detail     string    `json:"detail"`
 	AsOf       time.Time `json:"as_of,omitzero"`
+	// BudgetStale is whether AsOf is older than budgetStale.
+	BudgetStale bool `json:"budget_stale,omitempty"`
 	daily
 }
 
@@ -67,7 +69,8 @@ account writes for you every day at 07:00 UTC.
 With --month YYYY-MM it shows that month's days and models only, without the budget.
 
 AWS refreshes budget spend a few times a day and the cost export up to a day late, so the last hours
-are not in them yet. Web search is not counted: the account pays for it.`,
+are not in them yet. usage shows how old each part is, and warns when the budget is over a day old
+or the usage file over two days. Web search is not counted: the account pays for it.`,
 		Example: `  bedrock usage
   bedrock usage --days 30
   bedrock usage --month 2026-04`,
@@ -160,7 +163,10 @@ func (a *App) usageMonth(ctx context.Context, profile, month string) error {
 	if a.JSON {
 		return cli.WriteJSON(a.Out, monthJSON{Month: month, TotalUSD: math.Round(total*100) / 100, daily: d})
 	}
-	d.write(a.Out, fmt.Sprintf("Your spend in %s (%s)", start.Format("January 2006"), asOfText(d.AsOf)), "Per model")
+	if month != now.Format("2006-01") {
+		now = time.Time{} // a past month's data is final: no age
+	}
+	d.write(a.Out, fmt.Sprintf("Your spend in %s (%s)", start.Format("January 2006"), asOfText(d.AsOf, now)), "Per model")
 	if d.Note == "" {
 		a.printf("\nTotal %s\n", usd(total))
 	}
@@ -192,9 +198,10 @@ func (a *App) usage(ctx context.Context, profile string, days int) error {
 	if err != nil {
 		d = daily{Days: []usage.DayUSD{}, Models: []usage.Amount{}, Note: "Could not read your daily usage: " + short(err).Error()}
 	}
+	stale := !b.Updated.IsZero() && now.Sub(b.Updated) > budgetStale
 	if a.JSON {
 		return cli.WriteJSON(a.Out, usageJSON{Month: now.Format("2006-01"), Budget: budget, LimitUSD: b.Limit, SpentUSD: b.Spent,
-			Forecast: b.Forecast, TriggerUSD: trigger, State: state, Detail: detail, AsOf: b.Updated, daily: d})
+			Forecast: b.Forecast, TriggerUSD: trigger, State: state, Detail: detail, AsOf: b.Updated, BudgetStale: stale, daily: d})
 	}
 	a.printf("Budget     %s, %s (resets %s)\n", budget, now.Format("January 2006"), pause.NextMonth(now).Format("Jan 2"))
 	a.printf("Spent      %s of %s%s\n", usd(b.Spent), usd(b.Limit), percent(b.Spent, b.Limit))
@@ -206,12 +213,39 @@ func (a *App) usage(ctx context.Context, profile string, days int) error {
 	}
 	a.printf("Access     %s\n", detail)
 	if !b.Updated.IsZero() {
-		a.printf("As of      %s (AWS refreshes budgets a few times a day)\n", b.Updated.UTC().Format("Jan 2 15:04 MST"))
+		a.printf("As of      %s, %s (AWS refreshes budgets a few times a day)\n", b.Updated.UTC().Format("Jan 2 15:04 MST"), ago(now.Sub(b.Updated)))
+	}
+	if stale {
+		a.printf("Warning    AWS has not refreshed this budget for %s: you may be closer to the pause than shown\n", age(now.Sub(b.Updated)))
 	}
 	a.printf("\n")
-	d.write(a.Out, fmt.Sprintf("Per day (%s)", asOfText(d.AsOf)), "Per model this month")
+	d.write(a.Out, fmt.Sprintf("Per day (%s)", asOfText(d.AsOf, now)), "Per model this month")
 	a.printf("\nWeb search is not counted here: the account pays for it.\n")
 	return nil
+}
+
+// budgetStale is how old a budget's spend may get before usage warns. AWS refreshes budgets up to
+// three times a day, usually 8 to 12 hours apart, so 24 hours is two missed refreshes. A guess: tune
+// it if real budgets lag longer.
+const budgetStale = 24 * time.Hour
+
+// age is a duration for people: "45 min", "5 h", "3 days".
+func age(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(max(d, 0)/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
+}
+
+// ago is age with "ago", or "just now" for a time in the future (clock skew).
+func ago(d time.Duration) string {
+	if d < time.Minute {
+		return "just now"
+	}
+	return age(d) + " ago"
 }
 
 // userState says what a pause state means for the user.

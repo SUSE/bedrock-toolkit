@@ -457,9 +457,9 @@ Spent      $42.50 of $100.00 (42%)
 Forecast   $90.00 by the end of the month
 Pauses at  $100.00 (100%)
 Access     active
-As of      May 14 06:30 UTC (AWS refreshes budgets a few times a day)
+As of      May 14 06:30 UTC, 2 h ago (AWS refreshes budgets a few times a day)
 
-Per day (from the cost export, as of May 13 22:00 UTC)
+Per day (from the cost export, as of May 13 22:00 UTC, 11 h ago)
 DATE         SPEND
 2026-05-10  $0.00
 2026-05-11  $0.00
@@ -480,7 +480,11 @@ Web search is not counted here: the account pays for it.
 - The per-day part shows the last 14 days (`--days N`, up to 62), from a file your account writes
   for you daily at 07:00 UTC from its cost export.
 - Both parts lag: AWS refreshes budgets a few times a day and bills up to a day late, so days marked
-  `*` may still grow.
+  `*` may still grow. `As of` and the per-day title say how old each part is.
+- When AWS hasn't refreshed your budget for over 24 hours, a `Warning` line says so: your real spend
+  may be closer to the pause than shown, so slow down near the limit. When your daily usage file is
+  over 2 days old, a warning under the days says the daily run may have stopped. `--json` has
+  `budget_stale`, `usage_updated_at` and `usage_stale`.
 - `bedrock usage --month 2026-04` shows one past month's days and models, without the budget.
 
 | Message | What to do |
@@ -488,6 +492,8 @@ Web search is not counted here: the account pays for it.
 | `your role cannot read its budget yet` or `Your role may not read its daily usage` | Your role predates them: ask your admin to run `bedrock-admin apply` |
 | `... bedrock-admin 1.2 or later, and yours is older` | Your admin must upgrade `bedrock-admin`, then run `apply` |
 | `No daily usage yet` | The account hasn't written your file yet; it appears the morning after `apply` |
+| `AWS has not refreshed this budget for ...` | AWS is late; nothing to fix. Your spend may be higher than shown |
+| `the daily run may have stopped` | Ask your admin: see [A daily run that fails](admin-guide.md#a-daily-run-that-fails) |
 
 ### On the web
 

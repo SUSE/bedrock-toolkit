@@ -1495,7 +1495,7 @@ ones included. The warning shows until the setup is applied by v2.1.0 or later.
 The Lambda `bedrock-monthly-unpause-<id>` runs the daily usage at 07:00 UTC and the monthly re-arm
 at 06:00 UTC on the 1st. `bedrock-admin doctor` checks its resources, not its runs, so it can be all
 green while every run fails. When the central report says **daily run stopped**, or a user's
-`bedrock usage` stays at an old day, read the errors in the CloudWatch log group
+`bedrock usage` warns that the daily run may have stopped (its file is over 2 days old), read the errors in the CloudWatch log group
 `/aws/lambda/bedrock-monthly-unpause-<id>` (in the setup's region): a `REPORT` line with
 `Status: error`, `Runtime.OutOfMemory` or `Status: timeout` is a failed run. AWS retries a failed
 run twice, so one failed attempt followed by a good one is fine. A good run logs, per month,

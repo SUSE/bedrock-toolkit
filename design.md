@@ -632,12 +632,20 @@ then, for the current month and, on the 1st and 2nd, the month before:
 
 1. For every personal role of the id, it writes
    `s3://<cost export bucket>/bedrock-admin/usage/<id>/<role>/YYYY-MM.json` (`internal/usage.UserFile`):
-   `month`, `export_as_of` (the newest line's hour), and the role's spend per day (only days with
-   spend) and per model. The role reads only its own prefix (tag `bedrock-admin:usage`), so
-   `bedrock usage` shows the days without Cost Explorer or any access to the export. Offboarding
-   deletes the prefix with the role; `uninstall --delete-data` deletes it with the bucket.
+   `month`, `updated_at` (when the run wrote it), `export_as_of` (the newest line's hour), and the
+   role's spend per day (only days with spend) and per model. The role reads only its own prefix
+   (tag `bedrock-admin:usage`), so `bedrock usage` shows the days without Cost Explorer or any access
+   to the export. Offboarding deletes the prefix with the role; `uninstall --delete-data` deletes it
+   with the bucket.
 2. With `report:`, it writes the setup's fleet usage to the central bucket (below), then sends the
    report.
+
+`bedrock usage` says how old its data is, since a user near the pause could otherwise trust stale
+numbers. It shows the budget's `LastUpdatedTime` and the file's `export_as_of` with their age, and
+warns when the budget is over 24 hours old (AWS refreshes budgets up to three times a day, so that is
+two missed refreshes; a guess, to tune with real data) or this month's file `updated_at` is over 48
+hours old (a missed daily run, as `fleet.UsageFreshness`). It doesn't warn on an old `export_as_of`:
+the newest model call of a quiet setup can be days old.
 
 The Lambda's role gets `s3:GetObject` and `s3:ListBucket` on the export prefix and `s3:PutObject` on
 `bedrock-admin/usage/<id>/*`. A user's days from the export's newest day on are partial: AWS adds
@@ -1407,7 +1415,7 @@ Differences from the original design spec:
 | Item | Notes |
 | --- | --- |
 | SES email | For what AWS Budgets can't send: pause and unpause by hand, an unpause by `apply`, a monthly spend report. Needs a verified sender domain and SES production access. |
-| Data freshness in `usage` | Show how recent the cost export data is in the untracked section |
+| Data freshness in `bedrock-admin usage` | Show how recent the cost export data is in the untracked section (`bedrock usage` does, see [section 8](#8-the-monthly-lambda-snapshots-and-central-reports)) |
 | IAM account access manager | Assigns the personal role directly, without role chaining. IT must enable it in the management account; only the trust policy and the user sign-in change. |
 | Exception approvals | Decide who may approve an unpause or a limit raise mid-month, and how |
 | Fleet web app, later | Write actions (group changes) in the app |
