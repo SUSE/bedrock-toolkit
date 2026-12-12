@@ -324,6 +324,28 @@ runs the script's tests with a fake `aws`.
 
 </details>
 
+#### Automated production deploys (GitHub Actions)
+
+`.github/workflows/deploy-prod.yml` deploys published releases (`vX.Y.Z`, skipping drafts and
+prereleases) automatically to production, and also supports manual `workflow_dispatch` runs for
+re-deploys or rollbacks (`version`, optional `snapshot` default `true`).
+
+- **OIDC and GitHub environment.** The workflow uses the `production` GitHub environment and
+  assumes a least-privilege AWS IAM role via GitHub OIDC
+  (`token.actions.githubusercontent.com`, restricted to `aud: sts.amazonaws.com` and
+  `sub: repo:<owner>/<repo>:environment:production`). No static AWS keys are stored in GitHub.
+  Two secrets on the `production` environment configure the deploy:
+  - `AWS_DEPLOY_ROLE_ARN` — the IAM role ARN (for example
+    `arn:aws:iam::111122223333:role/bedrock-fleet-web-prod-deploy`).
+  - `PROD_ENV_FILE` — the environment settings file with `PROFILE=` and `VERSION=` left empty
+    (the workflow supplies ambient OIDC credentials and the release tag).
+- **Flow.** The job waits for the matching GHCR image (`crane digest`, up to 10 minutes while
+  `image.yml` builds in parallel), copies it to ECR when `IMAGE_REPO` is an ECR repository, and
+  runs `scripts/fleet-env.sh upgrade prod`.
+- **Resource bounds.** Pre-upgrade RDS snapshots rotate automatically in `fleet-env.sh` (only the
+  newest `<stack>-snapshot-*` is kept). Attach an ECR lifecycle policy on the `bedrock-fleet-web`
+  repository to expire untagged images after 1 day and keep only the latest 10 images.
+
 ### AWS credentials, wherever it runs
 
 The app reads AWS credentials the standard SDK way, so give it a role with the policy from

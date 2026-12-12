@@ -150,6 +150,15 @@ expect "example settings refused" fail PROFILE=fake ENV_FILE=deploy/envs/staging
 	check "example settings refused" said 'example value'
 expect "other account refused" fail FAKE_ACCOUNT=999999999999 "$sh" setup prod &&
 	check "other account refused" said 'is in account 999999999999'
+sed 's/^PROFILE=.*/PROFILE=/' "$tmp/settings.env" >"$tmp/noprofile.env"
+expect "no profile and no ambient creds refused" fail ENV_FILE="$tmp/noprofile.env" "$sh" setup prod &&
+	check "missing profile without ambient creds is refused" said 'set PROFILE'
+expect "ambient creds without PROFILE" 0 ENV_FILE="$tmp/noprofile.env" AWS_ACCESS_KEY_ID=AKIAFAKE AWS_SECRET_ACCESS_KEY=secret \
+	"${prod[@]}" "${up[@]}" FORCE=1 "$sh" upgrade prod &&
+	check "ambient AWS credentials work without PROFILE" called 'execute-change-set'
+expect "ambient creds other account refused" fail ENV_FILE="$tmp/noprofile.env" AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/token \
+	FAKE_ACCOUNT=999999999999 "$sh" setup prod &&
+	check "ambient creds account mismatch omits empty profile" said 'the AWS credentials are in account 999999999999'
 
 # Setup
 expect "setup" 0 FAKE_NO_SLR=1 "$sh" setup staging &&

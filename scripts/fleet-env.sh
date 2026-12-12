@@ -76,8 +76,11 @@ PROFILE=${PROFILE:-${AWS_PROFILE:-}}
 CLUSTER=${CLUSTER:-bedrock-fleet-dev} PORT=${PORT:-8081} POLL=${POLL:-5}
 REPO=${IMAGE_REPO:-ghcr.io/suse/bedrock-toolkit/bedrock-fleet-web}
 if [[ $env != dev || " setup install upgrade up " == *" $phase "* ]] && [[ $env/$phase != */uninstall ]]; then
-	[[ -n $PROFILE ]] || die "set PROFILE (or AWS_PROFILE) to an AWS profile, in the environment or the settings file"
-	export AWS_PROFILE=$PROFILE
+	if [[ -n $PROFILE ]]; then
+		export AWS_PROFILE=$PROFILE
+	elif [[ -z ${AWS_ACCESS_KEY_ID:-} || -z ${AWS_SECRET_ACCESS_KEY:-} ]] && [[ -z ${AWS_WEB_IDENTITY_TOKEN_FILE:-} ]]; then
+		die "set PROFILE (or AWS_PROFILE) to an AWS profile, in the environment or the settings file"
+	fi
 fi
 
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/bedrock-fleet-web/envs
@@ -280,7 +283,11 @@ check_settings() {
 	[[ $STACK == bedrock-fleet-web-* ]] || die "STACK must start with bedrock-fleet-web-, not $STACK"
 	local account
 	account=$(aws sts get-caller-identity --query Account --output text)
-	[[ $account == "$ACCOUNT" ]] || die "profile $PROFILE is in account $account, the settings say $ACCOUNT"
+	if [[ $account != "$ACCOUNT" ]]; then
+		local who="the AWS credentials are"
+		[[ -n $PROFILE ]] && who="profile $PROFILE is"
+		die "$who in account $account, the settings say $ACCOUNT"
+	fi
 	export AWS_REGION=$REGION
 }
 
@@ -370,9 +377,9 @@ stack_setup() {
 		say "the account's ECS service-linked role"
 		run aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com >/dev/null
 	fi
-	local region
+	local region who=${PROFILE:-the AWS credentials}
 	region=$(aws s3api get-bucket-location --bucket "$BUCKET" --query LocationConstraint --output text 2>/dev/null) ||
-		die "can't see the bucket $BUCKET with $PROFILE"
+		die "can't see the bucket $BUCKET with $who"
 	[[ $region == None || $region == null ]] && region=us-east-1
 	[[ $region == "$REGION" ]] || die "the bucket $BUCKET is in $region, the settings say REGION=$REGION"
 	local vpcs

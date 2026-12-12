@@ -1,0 +1,164 @@
+name: Deploy prod
+
+# Deploys a published release of bedrock-fleet-web to production on AWS (ECS + RDS) using GitHub
+# OIDC and scripts/fleet-env.sh. Triggered automatically when a release is published (drafts and
+# prereleases are skipped), or manually via workflow_dispatch for rollbacks or re-deploys.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to deploy (for example v2.1.0)
+        required: true
+        type: string
+      snapshot:
+        description: Take an RDS snapshot before upgrading
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://bedrock-fleet.suse.com
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    steps:
+      - name: Resolve release tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SNAPSHOT: ${{ inputs.snapshot }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_VERSION"
+            if [[ "$INPUT_SNAPSHOT" == "false" ]]; then
+              snapshot=0
+            else
+              snapshot=1
+            fi
+          else
+            tag="$RELEASE_TAG"
+            snapshot=1
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release tag '$tag': expected semver tag like v2.1.0"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "snapshot=$snapshot" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          persist-credentials: false
+
+      - name: Install crane
+        run: |
+          set -euo pipefail
+          version=v0.22.1
+          sha256=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+          archive="$RUNNER_TEMP/go-containerregistry.tar.gz"
+          curl -fsSL "https://github.com/google/go-containerregistry/releases/download/${version}/go-containerregistry_Linux_x86_64.tar.gz" -o "$archive"
+          echo "${sha256}  ${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" crane
+          rm -f "$archive"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Wait for GHCR image
+        id: ghcr
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/bedrock-fleet-web:${TAG}"
+          printf '%s' "$GITHUB_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          digest=""
+          for i in $(seq 1 60); do
+            if digest=$(crane digest "$image" 2>/dev/null) && [[ "$digest" == sha256:* ]]; then
+              echo "Found $image@$digest"
+              echo "image=$image" >> "$GITHUB_OUTPUT"
+              echo "digest=$digest" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Waiting for $image ($i/60)..."
+            sleep 10
+          done
+          echo "::error::Timed out waiting for $image in GHCR"
+          exit 1
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          role-session-name: bedrock-fleet-web-prod-deploy
+
+      - name: Copy image to ECR and upgrade production
+        env:
+          PROD_ENV_FILE: ${{ secrets.PROD_ENV_FILE }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SNAPSHOT: ${{ steps.meta.outputs.snapshot }}
+          GHCR_IMAGE: ${{ steps.ghcr.outputs.image }}
+        run: |
+          set -euo pipefail
+          env_file="$RUNNER_TEMP/prod.env"
+          umask 077
+          printf '%s\n' "$PROD_ENV_FILE" > "$env_file"
+          chmod 600 "$env_file"
+
+          get_val() {
+            sed -nE "s/^$1=([^#]*).*/\1/p" "$env_file" | tail -1 | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/'
+          }
+          STACK=$(get_val STACK)
+          REGION=$(get_val REGION)
+          IMAGE_REPO=$(get_val IMAGE_REPO)
+          if [[ -z "$STACK" || -z "$REGION" || -z "$IMAGE_REPO" ]]; then
+            echo "::error::PROD_ENV_FILE must define STACK, REGION, and IMAGE_REPO"
+            exit 1
+          fi
+
+          if [[ "$IMAGE_REPO" == *.dkr.ecr.*.amazonaws.com/* ]]; then
+            registry="${IMAGE_REPO%%/*}"
+            aws ecr get-login-password --region "$REGION" | crane auth login "$registry" -u AWS --password-stdin
+            crane copy "$GHCR_IMAGE" "${IMAGE_REPO}:${TAG}"
+          fi
+
+          FORCE=1 CONFIRM="$STACK" VERSION="$TAG" SNAPSHOT="$SNAPSHOT" ENV_FILE="$env_file" \
+            scripts/fleet-env.sh upgrade prod
+
+      - name: Clean up temp env file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/prod.env"
+
+      - name: Summary
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          DIGEST: ${{ steps.ghcr.outputs.digest }}
+          SNAPSHOT: ${{ steps.meta.outputs.snapshot }}
+        run: |
+          {
+            echo "### Deployed \`bedrock-fleet-web\` to production"
+            echo ""
+            echo "- **Version:** \`${TAG}\`"
+            echo "- **Digest:** \`${DIGEST}\`"
+            echo "- **Pre-upgrade RDS snapshot:** \`${SNAPSHOT}\`"
+            echo "- **URL:** https://bedrock-fleet.suse.com"
+          } >> "$GITHUB_STEP_SUMMARY"

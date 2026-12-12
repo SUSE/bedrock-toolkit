@@ -24,6 +24,7 @@ on:
       - ".github/workflows/ci.yml"
       - ".github/workflows/commits.yml"
       - ".github/workflows/dependabot-merge.yml"
+      - ".github/workflows/deploy-prod.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/triage.yml"
       - ".gitignore"
