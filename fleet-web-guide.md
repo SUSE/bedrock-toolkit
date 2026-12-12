@@ -326,19 +326,38 @@ runs the script's tests with a fake `aws`.
 
 #### Automated production deploys (GitHub Actions)
 
-`.github/workflows/deploy-prod.yml` deploys published releases (`vX.Y.Z`, skipping drafts and
-prereleases) automatically to production, and also supports manual `workflow_dispatch` runs for
-re-deploys or rollbacks (`version`, optional `snapshot` default `true`).
+`.github/workflows/deploy-prod.yml` triggers automatically on `push` of `v*` release tags
+(`vX.Y.Z`; prerelease tags such as `v2.2.0-rc.1` are skipped), and also supports manual
+`workflow_dispatch` runs for re-deploys or rollbacks (`version`, optional `snapshot` default
+`true`). It triggers on tag pushes rather than `release: [published]` because `release.yml`
+publishes releases with `GITHUB_TOKEN` (GoReleaser), and GitHub Actions suppresses downstream
+workflow triggers from `GITHUB_TOKEN`-created events.
 
 - **OIDC and GitHub environment.** The workflow uses the `production` GitHub environment and
   assumes a least-privilege AWS IAM role via GitHub OIDC
   (`token.actions.githubusercontent.com`, restricted to `aud: sts.amazonaws.com` and
-  `sub: repo:<owner>/<repo>:environment:production`). No static AWS keys are stored in GitHub.
+  `sub: repo:<owner>/<repo>:environment:production`, or
+  `repo:<org>@<org-id>/<repo>@<repo-id>:environment:production` when GitHub immutable OIDC
+  subjects are enabled on the repository). No static AWS keys are stored in GitHub.
   Two secrets on the `production` environment configure the deploy:
   - `AWS_DEPLOY_ROLE_ARN` — the IAM role ARN (for example
     `arn:aws:iam::111122223333:role/bedrock-fleet-web-prod-deploy`).
   - `PROD_ENV_FILE` — the environment settings file with `PROFILE=` and `VERSION=` left empty
     (the workflow supplies ambient OIDC credentials and the release tag).
+- **Scoped deploy-role permissions.** In addition to the upgrade actions listed above (scoped to
+  the production stack, ECR repository, RDS instance/snapshots, ECS resources, NLB, SGs, IAM
+  roles, secrets, and log group), CloudFormation updates on the ECS template require:
+  - `cloudformation:CreateChangeSet` on
+    `arn:aws:cloudformation:<region>:aws:transform/LanguageExtensions` (the template uses
+    `Transform: AWS::LanguageExtensions`).
+  - `secretsmanager:GetSecretValue` scoped to the stack's `DatabaseSecret` (CloudFormation
+    resolves `{{resolve:secretsmanager:...}}` on the `Database` resource during updates).
+  - Tag and untag actions on every taggable stack resource (`ecs:TagResource`/`UntagResource`,
+    `rds:AddTagsToResource`/`RemoveTagsFromResource`, `ec2:CreateTags`/`DeleteTags` including the
+    stack's Elastic IP, `elasticloadbalancing:AddTags`/`RemoveTags`, `iam:TagRole`/`UntagRole`,
+    `secretsmanager:TagResource`/`UntagResource`, `logs:TagResource`/`UntagResource`), because
+    `fleet-env.sh` updates stack-level `bedrock-fleet:version` and `bedrock-fleet:previous-image`
+    tags on every upgrade.
 - **Flow.** The job waits for the matching GHCR image (`crane digest`, up to 10 minutes while
   `image.yml` builds in parallel), copies it to ECR when `IMAGE_REPO` is an ECR repository, and
   runs `scripts/fleet-env.sh upgrade prod`.
