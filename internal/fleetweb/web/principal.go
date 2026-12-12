@@ -15,6 +15,20 @@ type principalDisplay struct {
 
 var ssoRoleNameRe = regexp.MustCompile(`^AWSReservedSSO_(.+)_(?:[0-9a-fA-F]+|\*)$`)
 
+// arnAccount extracts the AWS account ID (5th colon-separated field) from an ARN,
+// or returns "" if raw is not a valid ARN or has no account ID.
+func arnAccount(raw string) string {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "arn:") {
+		return ""
+	}
+	parts := strings.SplitN(s, ":", 6)
+	if len(parts) < 6 || parts[1] == "" || parts[2] == "" || parts[5] == "" {
+		return ""
+	}
+	return parts[4]
+}
+
 // formatPrincipal turns an IAM/STS principal ARN into a compact display label:
 //   - IAM user:     "<name> · user · <acct>" (path stripped)
 //   - SSO role:     "<PermissionSet> (SSO) · <acct>"

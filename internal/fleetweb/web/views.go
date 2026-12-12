@@ -66,6 +66,9 @@ type query struct {
 	url *url.URL
 	// csrf is the session's CSRF token, for inline POST actions (such as "View as admin").
 	csrf string
+	// viewerAccount is the signed-in caller's AWS account ID, used to determine which group
+	// readers are in scope for non-global admins.
+	viewerAccount string
 }
 
 // accountLabel is an account ID, or "name (ID)" when it has a configured name; s may be
@@ -276,16 +279,28 @@ type groupInfo struct {
 }
 
 // buildGroupInfo turns a fleet.Group into display-ready member links and admin labels.
-// When showARN is false (non-global admin), full IAM ARNs and account IDs are omitted so
-// central/other account IDs are not exposed outside the admin's scope.
-func buildGroupInfo(g fleet.Group, reports []fleet.Report, names map[string]string, showARN bool) *groupInfo {
+// Global admins see account IDs and click-to-copy ARNs for all readers. Non-global admins
+// see account IDs and click-to-copy ARNs only for readers whose account is in scope (either
+// a member account of the group or the viewer's own account); out-of-scope readers omit the
+// account ID and ARN so other accounts are never leaked.
+func buildGroupInfo(g fleet.Group, reports []fleet.Report, names map[string]string, global bool, viewerAccount string) *groupInfo {
 	disp := map[string]string{}
 	for _, r := range reports {
 		disp[r.Account+"/"+r.ID] = r.Display()
 	}
 	info := &groupInfo{Name: g.Name}
+	var inScope map[string]bool
+	if !global {
+		inScope = make(map[string]bool, len(g.Members)+1)
+		if viewerAccount != "" {
+			inScope[viewerAccount] = true
+		}
+	}
 	for _, m := range g.Members {
 		if acc, id, ok := strings.Cut(m, "/"); ok {
+			if inScope != nil && acc != "" {
+				inScope[acc] = true
+			}
 			showID := id
 			if d := disp[acc+"/"+id]; d != "" {
 				showID = d
@@ -297,6 +312,9 @@ func buildGroupInfo(g fleet.Group, reports []fleet.Report, names map[string]stri
 				Title: accountLabel(names, label),
 			})
 		} else {
+			if inScope != nil && m != "" {
+				inScope[m] = true
+			}
 			info.Members = append(info.Members, groupMember{
 				Label:    m + " (all setups)",
 				Href:     "/setups?account=" + url.QueryEscape(m),
@@ -306,6 +324,12 @@ func buildGroupInfo(g fleet.Group, reports []fleet.Report, names map[string]stri
 		}
 	}
 	for _, r := range g.Readers {
+		showARN := global
+		if !showARN {
+			if acct := arnAccount(r); acct != "" && inScope[acct] {
+				showARN = true
+			}
+		}
 		info.Admins = append(info.Admins, formatPrincipal(r, showARN))
 	}
 	return info
@@ -524,7 +548,7 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 		return res, err
 	case "group":
 		m, _ := settleMonth(v.Usage, reports, cur, func(string) string { return "/groups" })
-		return byGroup(groups, reports, usageOf(v.Usage[m], reports), m, cur, q.names, v.Access.Global, q.csrf), nil
+		return byGroup(groups, reports, usageOf(v.Usage[m], reports), m, cur, q.names, v.Access.Global, q.viewerAccount, q.csrf), nil
 	}
 	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
 }
@@ -865,7 +889,7 @@ func byMonth(reports []fleet.Report, all map[string]map[string]*usage.FleetUsage
 	return res, nil
 }
 
-func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month, cur string, names map[string]string, showARN bool, csrf string) result {
+func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.FleetUsage, month, cur string, names map[string]string, global bool, viewerAccount, csrf string) result {
 	byName := make(map[string]fleet.Group, len(groups))
 	var sums []fleet.GroupSummary
 	for _, g := range groups {
@@ -878,7 +902,7 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		sub = fmt.Sprintf("Fleet groups · %s (%s not billed yet) — click a group to open its dashboard.", longMonth(month), longMonth(cur))
 	}
 	res := result{Title: viewTitles["group"], Subtitle: sub, CSVHeader: []string{"GROUP", "MEMBERS", "ADMINS", "SETUPS", "ONBOARDED", "ACTIVE", "SPEND (USD)"}}
-	canPreview := showARN && csrf != ""
+	canPreview := global && csrf != ""
 	header := []string{"Group", "Members", "Admins", "Setups", "Onboarded", "Active", "Spend (USD)"}
 	if canPreview {
 		header = append(header, "")
@@ -891,7 +915,7 @@ func byGroup(groups []fleet.Group, reports []fleet.Report, us map[string]*usage.
 		}
 		name := key(g.Group)
 		name.Href = "/?group=" + url.QueryEscape(g.Group)
-		gi := buildGroupInfo(byName[g.Group], reports, names, showARN)
+		gi := buildGroupInfo(byName[g.Group], reports, names, global, viewerAccount)
 		var memLinks []cellLink
 		for _, m := range gi.Members {
 			memLinks = append(memLinks, cellLink{Text: m.Label, Href: m.Href, Title: m.Title})

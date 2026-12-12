@@ -334,6 +334,7 @@ type page struct {
 	// Self is a Bedrock user's own setup ID, for the scope chip.
 	Self    string
 	User    string
+	UserARN string
 	Roles   string
 	CSRF    string
 	Global  bool
@@ -419,7 +420,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	}
 	vals.Set("by", by)
 	q, err := parseQuery(vals, now)
-	q.names, q.own, q.csrf = s.names(), v.Own(), p.CSRF
+	q.names, q.own, q.csrf, q.viewerAccount = s.names(), v.Own(), p.CSRF, p.Caller().Account
 	q.url = r.URL
 	var res result
 	if err == nil {
@@ -566,7 +567,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		nav = "spend"
 	}
 	nSetups, nGroups, nUsers, setupsTitle, groupsTitle, usersTitle := navCounts(v, q, now)
-	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), Roles: v.Access.Roles(), CSRF: p.CSRF,
+	pg := page{Title: viewTitles[q.By], Nav: nav, View: q.By, Views: Views, Q: q, User: p.Display(), UserARN: p.ARN, Roles: v.Access.Roles(), CSRF: p.CSRF,
 		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems,
 		Setups: nSetups, NGroups: nGroups, NUsers: nUsers, SetupsTitle: setupsTitle, GroupsTitle: groupsTitle, UsersTitle: usersTitle, ViewAsGroup: p.ViewAsGroup}
 	if snap := s.Data.Current(); snap != nil {

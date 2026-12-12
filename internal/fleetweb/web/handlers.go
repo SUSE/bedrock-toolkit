@@ -68,7 +68,7 @@ func (s *Server) dashOut(w http.ResponseWriter, r *http.Request, api bool) {
 	if q.Group != "" {
 		for _, g := range v.Groups {
 			if g.Name == q.Group {
-				d.GroupInfo = buildGroupInfo(g, v.Reports, s.names(), v.Access.Global)
+				d.GroupInfo = buildGroupInfo(g, v.Reports, s.names(), v.Access.Global, p.Caller().Account)
 				break
 			}
 		}

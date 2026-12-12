@@ -269,6 +269,12 @@ func TestGlobalAdminSeesEverything(t *testing.T) {
 func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 	a := newApp(t)
 	c := signIn(t, "idp-team-a", "idp-other")
+	mainOf := func(body string) string {
+		if _, rest, ok := strings.Cut(body, `<main id="main">`); ok {
+			return rest
+		}
+		return body
+	}
 	for _, path := range []string{"/", "/api/dashboard", "/?compare=2026-04", "/setups", "/setups?format=csv", "/setups/111122223333/a1",
 		"/api/setups/111122223333/a1", "/regions", "/models?format=csv", "/products", "/products?format=csv", "/spend", "/spend?by=month&format=csv", "/groups", "/groups?format=csv",
 		"/users?account=111122223333"} {
@@ -276,10 +282,16 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 		if code != 200 {
 			t.Fatalf("%s: %d %s", path, code, body)
 		}
-		for _, leak := range []string{"444455556666", "bsmith", "team-b", "999988887777", "20.00"} {
+		for _, leak := range []string{"bsmith", "team-b", "999988887777", "20.00"} {
 			if strings.Contains(body, leak) {
 				t.Errorf("%s shows %s:\n%s", path, leak, body)
 			}
+		}
+		// 444455556666 is also testAccount (the caller's own account), so it appears in the
+		// sidebar's "Copy ARN" button and as the caller's own in-scope reader on /groups; it must
+		// never appear as team-b's account in <main> or non-/groups API/CSV responses.
+		if path != "/groups" && path != "/groups?format=csv" && strings.Contains(mainOf(body), "444455556666") {
+			t.Errorf("%s shows 444455556666 in main:\n%s", path, mainOf(body))
 		}
 	}
 	for _, path := range []string{"/users?account=111122223333,444455556666", "/setups?account=444455556666&format=csv"} {
@@ -292,7 +304,7 @@ func TestGroupAdminSeesOnlyTheirGroup(t *testing.T) {
 		t.Errorf("own users: %d %s", code, body)
 	}
 	for _, path := range []string{"/setups?group=team-b", "/?group=team-b", "/api/dashboard?group=team-b"} {
-		if code, body, _ := a.get(t, path, c); code != 400 || strings.Contains(body, "444455556666") {
+		if code, body, _ := a.get(t, path, c); code != 400 || strings.Contains(mainOf(body), "444455556666") {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
 	}
@@ -1194,10 +1206,13 @@ func TestViewAsGroupAdmin(t *testing.T) {
 			t.Errorf("preview / missing %q", want)
 		}
 	}
-	for _, leak := range []string{`444455556666`, `>b1<`, `/b1`, `href="/access"`, `href="/audit"`} {
+	for _, leak := range []string{`>b1<`, `/b1`, `href="/access"`, `href="/audit"`} {
 		if strings.Contains(body, leak) {
 			t.Errorf("preview / leaked %q", leak)
 		}
+	}
+	if _, mainBody, ok := strings.Cut(body, `<main id="main">`); !ok || strings.Contains(mainBody, `444455556666`) {
+		t.Errorf("preview / leaked 444455556666 in main")
 	}
 	for _, forbidden := range []string{"/access", "/audit"} {
 		if c, _, _ := a.get(t, forbidden, previewCookie); c != http.StatusForbidden {
@@ -2048,43 +2063,114 @@ func TestSetupDisplayIDAcrossPages(t *testing.T) {
 
 func TestPrincipalChipsAndNoARNLeak(t *testing.T) {
 	a := newApp(t)
-	ssoARN := "arn:aws:iam::" + testAccount + ":role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdminAccess_0a1b2c3d"
-	a.data.snap.Groups[0].Readers = append(a.data.snap.Groups[0].Readers, ssoARN)
+	// team-a has member account 111122223333; add a setup-scoped member 222233334444/s1 as well.
+	// Readers span:
+	//   - member account (111122223333) SSO role + IAM user (in scope for team-a group admin)
+	//   - setup-scoped member account (222233334444) IAM user with same username (in scope)
+	//   - viewer's own account (testAccount = 444455556666) SSO role with same permission set (in scope)
+	//   - out-of-scope account (777788889999) SSO role + IAM user (must NOT leak account or ARN)
+	const (
+		memberAcct   = "111122223333"
+		setupMemAcct = "222233334444"
+		outsideAcct  = "777788889999"
+	)
+	memberSSO := "arn:aws:iam::" + memberAcct + ":role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdminAccess_1111aaaa"
+	viewerSSO := "arn:aws:iam::" + testAccount + ":role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdminAccess_0a1b2c3d"
+	outsideSSO := "arn:aws:iam::" + outsideAcct + ":role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_CentralOps_9999ffff"
+	memberUser := "arn:aws:iam::" + memberAcct + ":user/dko"
+	setupMemUser := "arn:aws:iam::" + setupMemAcct + ":user/dko"
+	outsideUser := "arn:aws:iam::" + outsideAcct + ":user/central-bot"
+
+	a.data.snap.Groups[0].Members = append(a.data.snap.Groups[0].Members, setupMemAcct+"/s1")
+	a.data.snap.Groups[0].Readers = append(a.data.snap.Groups[0].Readers, memberSSO, viewerSSO, outsideSSO, memberUser, setupMemUser, outsideUser)
 	globalC := signIn(t, "idp-admins")
 	groupC := signIn(t, "idp-team-a")
 
-	// Global admin sees short SSO label + click-to-copy full ARN on /groups, /?group=team-a, and /access.
+	// Global admin sees account IDs and click-to-copy ARNs for every reader on /groups, /?group=team-a, and /access.
 	for _, path := range []string{"/groups", "/?group=team-a", "/access"} {
 		code, body, _ := a.get(t, path, globalC)
 		if code != http.StatusOK {
 			t.Fatalf("%s: %d", path, code)
 		}
-		if !strings.Contains(body, "AdminAccess (SSO) · "+testAccount) {
-			t.Errorf("%s: missing short SSO principal label", path)
-		}
-		if !strings.Contains(body, `data-copy-text="`+ssoARN+`"`) {
-			t.Errorf("%s: missing click-to-copy ARN attribute", path)
+		for _, want := range []string{
+			"AdminAccess (SSO) · " + memberAcct,
+			"AdminAccess (SSO) · " + testAccount,
+			"CentralOps (SSO) · " + outsideAcct,
+			"dko · user · " + memberAcct,
+			"dko · user · " + setupMemAcct,
+			"central-bot · user · " + outsideAcct,
+			`data-copy-text="` + memberSSO + `"`,
+			`data-copy-text="` + viewerSSO + `"`,
+			`data-copy-text="` + outsideSSO + `"`,
+			`data-copy-text="` + memberUser + `"`,
+			`data-copy-text="` + setupMemUser + `"`,
+			`data-copy-text="` + outsideUser + `"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("global %s: missing %q", path, want)
+			}
 		}
 	}
 
-	// Group admin sees short SSO label without account ID and without any ARN or copy attribute.
+	// Group admin sees account IDs + click-to-copy ARNs for in-scope readers (member accounts and
+	// viewer's own account), differentiating identically named SSO roles and IAM users, while
+	// out-of-scope readers render as plain <span class="admin-tag"> with no account ID or ARN.
 	for _, path := range []string{"/groups", "/?group=team-a"} {
 		code, body, _ := a.get(t, path, groupC)
 		if code != http.StatusOK {
 			t.Fatalf("group admin %s: %d", path, code)
 		}
-		if !strings.Contains(body, "AdminAccess (SSO)") {
-			t.Errorf("group admin %s: missing short SSO label", path)
+		for _, want := range []string{
+			"AdminAccess (SSO) · " + memberAcct,
+			"AdminAccess (SSO) · " + testAccount,
+			"dko · user · " + memberAcct,
+			"dko · user · " + setupMemAcct,
+			`data-copy-text="` + memberSSO + `"`,
+			`data-copy-text="` + viewerSSO + `"`,
+			`data-copy-text="` + memberUser + `"`,
+			`data-copy-text="` + setupMemUser + `"`,
+			`<span class="admin-tag">CentralOps (SSO)</span>`,
+			`<span class="admin-tag">central-bot · user</span>`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("group admin %s: missing %q", path, want)
+			}
 		}
-		if strings.Contains(body, testAccount) || strings.Contains(body, "data-copy-text") || strings.Contains(body, ssoARN) {
-			t.Errorf("group admin %s: leaked account ID or raw ARN", path)
+		for _, leak := range []string{outsideAcct, outsideSSO, outsideUser, "CentralOps (SSO) ·", "central-bot · user ·"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("group admin %s: leaked out-of-scope %q", path, leak)
+			}
 		}
 	}
 
-	// CSV export on /groups keeps full ARNs for global admin.
+	// Account dropdown includes a quick "Copy ARN" button with the signed-in user's own STS ARN.
+	for _, tc := range []struct {
+		name   string
+		cookie *http.Cookie
+		role   string
+	}{
+		{"global", globalC, "idp-admins"},
+		{"group", groupC, "idp-team-a"},
+	} {
+		code, body, _ := a.get(t, "/", tc.cookie)
+		if code != http.StatusOK {
+			t.Fatalf("%s /: %d", tc.name, code)
+		}
+		side := body[strings.Index(body, `id="acct-menu"`):strings.Index(body, "</aside>")]
+		wantARN := "arn:aws:sts::" + testAccount + ":assumed-role/" + tc.role + "/dev@localhost"
+		if !strings.Contains(side, `class="item menu-copy" data-copy-text="`+wantARN+`"`) || !strings.Contains(side, "Copy ARN") {
+			t.Errorf("%s account menu missing Copy ARN button for %q:\n%s", tc.name, wantARN, side)
+		}
+	}
+
+	// CSV export on /groups keeps full ARNs for global admin, and omits out-of-scope ARNs for group admin.
 	code, csvBody, _ := a.get(t, "/groups?format=csv", globalC)
-	if code != http.StatusOK || !strings.Contains(csvBody, ssoARN) {
-		t.Errorf("/groups?format=csv: code=%d missing full ARN in CSV", code)
+	if code != http.StatusOK || !strings.Contains(csvBody, outsideSSO) || !strings.Contains(csvBody, memberSSO) {
+		t.Errorf("global /groups?format=csv: code=%d missing full ARNs", code)
+	}
+	code, groupCSV, _ := a.get(t, "/groups?format=csv", groupC)
+	if code != http.StatusOK || !strings.Contains(groupCSV, memberSSO) || strings.Contains(groupCSV, outsideAcct) || strings.Contains(groupCSV, outsideSSO) {
+		t.Errorf("group /groups?format=csv: code=%d bad scope filtering:\n%s", code, groupCSV)
 	}
 }
 

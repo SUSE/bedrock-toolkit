@@ -1028,8 +1028,9 @@ of one setup in it (an account can host several), the central admin maps their I
     one warning listing each setup once. Column help is an info button's tooltip in the header
     (`aria-describedby`), so there are no footnotes under tables.
   - *IAM principals* render as compact chips (`name · user · acct`, `name · role · acct`, or
-    `PermissionSet (SSO) · acct`), with the full ARN on hover and click-to-copy; non-global admins
-    never see other accounts' ARNs.
+    `PermissionSet (SSO) · acct`), with the full ARN on hover and click-to-copy; for non-global
+    admins, account IDs and click-to-copy ARNs are shown only for in-scope accounts (a group's
+    member accounts or the viewer's own account), and omitted for out-of-scope readers.
   - *Account names.* The app has no Organizations rights, so account names, shown as
     `Production (111122223333)` and as a `NAME` CSV column, come from its settings
     (`BEDROCK_FLEET_ACCOUNT_NAMES`).

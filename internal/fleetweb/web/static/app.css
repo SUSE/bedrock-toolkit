@@ -58,6 +58,10 @@ aside nav a .lbl{flex:1;margin-left:10px}
 .menu{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:30;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.28);padding:8px;font-size:14px}
 .menu .item{display:flex;align-items:center;gap:8px;width:100%;padding:8px;border-radius:6px;color:var(--text);font:inherit;background:none;border:0;cursor:pointer;text-align:left;min-height:0}
 .menu .item:hover{background:var(--panel2);text-decoration:none}.menu .item .ico{color:var(--muted)}
+.menu-copy-done{display:none;color:var(--brand-ink);font-weight:600}
+.menu-copy.copied .menu-copy-lbl{display:none}
+.menu-copy.copied .menu-copy-done{display:inline}
+.menu-copy.copied .ico{color:var(--brand-ink)}
 .menu form{margin:0}
 .menu-theme{display:flex;flex-direction:column;gap:4px;padding:4px 8px 8px;color:var(--muted);font-size:12px}
 .menu .seg{display:flex}.menu .seg button{flex:1;min-height:0}

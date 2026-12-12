@@ -560,8 +560,8 @@ credentials.
   time). It turns amber, **Not updating**, when the database or the last bucket sync fails.
 - Below it, your account: session name (else role) and role (**Global admin**, **Group admin:**
   and groups, **Account admin:** and accounts as "name (ID)" or `ID/setup`). It opens the account
-  menu: theme (**Light**, **Dark**, **System**), **Your profile**, **View as group admin** (global
-  admins), **Docs** (this guide), the version and **Sign out**.
+  menu: theme (**Light**, **Dark**, **System**), **View as group admin** (global admins),
+  **Your profile**, **Copy ARN**, **Docs** (this guide), the version and **Sign out**.
 - The button next to the logo collapses the sidebar to icons, remembered in this browser.
 
 **Top bar**:
@@ -665,7 +665,7 @@ spend, as in the CLI.
 
 A global admin can see exactly what a group's admins see: **View as admin** on the group's row in
 **Groups**, or **View as group admin** in the account menu. Other groups, admin-only pages and
-full ARNs are hidden, a **Viewing as group admin of …** banner shows with **Exit preview**, and the
+out-of-scope ARNs are hidden, a **Viewing as group admin of …** banner shows with **Exit preview**, and the
 audit log records `view-as` and `view-as-exit`. Signing out ends it.
 
 ### Health

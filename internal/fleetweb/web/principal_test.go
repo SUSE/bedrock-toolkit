@@ -127,3 +127,22 @@ func TestFormatPrincipal(t *testing.T) {
 		})
 	}
 }
+
+func TestArnAccount(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"arn:aws:iam::111122223333:user/dko", "111122223333"},
+		{"arn:aws:sts::444455556666:assumed-role/Foo/bar", "444455556666"},
+		{"arn:aws:iam::111122223333:root", "111122223333"},
+		{"arn:aws:iam:::role/no-account", ""},
+		{"not-an-arn", ""},
+		{"arn:aws:iam::111122223333", ""},
+	}
+	for _, tc := range tests {
+		if got := arnAccount(tc.in); got != tc.want {
+			t.Errorf("arnAccount(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
