@@ -140,6 +140,32 @@ Unpause An Armed User Changes Nothing
     Should Be Equal    ${r}[result]    not-paused
     Pause State Should Be    b    armed
 
+Upgrade From Legacy Budget Actions Migrates In Place
+    [Documentation]    Simulates an existing setup on legacy AWS Budget Actions and verifies that
+    ...    bedrock-admin apply (without --yes) migrates the user to SNS pause notifications, deletes
+    ...    the legacy Budget Action and legacy bedrock-budget-actions-<id> role, and leaves no drift.
+    ${legacy_role}=    Legacy Budget Actions Role Name
+    Create Legacy Budget Actions Role
+    Convert User To Legacy Budget Action    b    150
+    ${p}=    Plan
+    ${u}=    User Plan Op Should Be    b    update
+    Should Not Be True    ${u.get("needs_yes", False)}
+    ${r}=    Plan Item    ${p}    legacy budget actions role ${legacy_role}    account
+    Should Be Equal    ${r}[op]    delete
+    Should Not Be True    ${r.get("needs_yes", False)}
+    Admin    apply
+    Pause Topic Should Exist
+    Pause Topic Subscription Should Exist
+    ${budget}=    Budget Of    b
+    Budget Pause Threshold Should Be    ${budget}    150
+    Budget Actions Should Be Empty    ${budget}
+    Role Should Not Exist    ${legacy_role}
+    Pause State Should Be    b    armed
+    Plan Should Show No Changes
+    ${d}=    Admin    doctor    --json    rc=any
+    ${bad}=    Evaluate    [c["name"] for c in $d["checks"] if not c["ok"] and c["name"] != "cost export data"]
+    Should Be Empty    ${bad}    doctor failed: ${d}
+
 Offboard Everyone
     Set Users
     Apply

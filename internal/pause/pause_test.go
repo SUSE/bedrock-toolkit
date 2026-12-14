@@ -217,7 +217,7 @@ func (f *fake) DescribeNotificationsForBudget(_ context.Context, in *budgets.Des
 			NotificationType:   btypes.NotificationTypeActual,
 			ComparisonOperator: btypes.ComparisonOperatorGreaterThan,
 			Threshold:          float64(p),
-			ThresholdType:      btypes.ThresholdTypePercentage,
+			// Real AWS Budgets omits ThresholdType when it is the default PERCENTAGE.
 		})
 	}
 	return out, nil

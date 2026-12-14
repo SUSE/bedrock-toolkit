@@ -278,7 +278,8 @@ func (m *Manager) PauseThreshold(ctx context.Context, budget string) (int, bool,
 		for _, n := range nr.Notifications {
 			if n.NotificationType != btypes.NotificationTypeActual ||
 				n.ComparisonOperator != btypes.ComparisonOperatorGreaterThan ||
-				n.ThresholdType != btypes.ThresholdTypePercentage {
+				// AWS omits ThresholdType when it is the default, PERCENTAGE.
+				(n.ThresholdType != btypes.ThresholdTypePercentage && n.ThresholdType != "") {
 				continue
 			}
 			var stoken *string

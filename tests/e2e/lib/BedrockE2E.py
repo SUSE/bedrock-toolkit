@@ -604,6 +604,99 @@ class BedrockE2E:
         if self._pause_topic_exists(id_):
             raise Failure(f"pause SNS topic {self.names(id_)['pause_topic']} still exists")
 
+    def pause_topic_subscription_should_exist(self, id_=None):
+        """The pause SNS topic has a Lambda subscription to the setup's monthly Lambda, and the
+        Lambda's resource policy allows sns.amazonaws.com to invoke it from that topic."""
+        region = self._settings()["REGION"]
+        topic_arn = f"arn:aws:sns:{region}:{self.account}:{self.names(id_)['pause_topic']}"
+        fn_arn = f"arn:aws:lambda:{region}:{self.account}:function:{self.names(id_)['lambda']}"
+        subs = self._session("admin").client("sns").list_subscriptions_by_topic(TopicArn=topic_arn)["Subscriptions"]
+        if not any(s.get("Protocol") == "lambda" and s.get("Endpoint") == fn_arn for s in subs):
+            raise Failure(f"{topic_arn}: no lambda subscription to {fn_arn} in {subs}")
+        pol = json.loads(self._lambda().get_policy(FunctionName=self.names(id_)["lambda"])["Policy"])
+        stmts = pol.get("Statement", [])
+        want_sid = f"sns-pause-{id_ or self.cfg['id']}"
+        if not any(s.get("Sid") == want_sid for s in stmts):
+            raise Failure(f"{self.names(id_)['lambda']}: missing {want_sid} permission in {stmts}")
+
+    def legacy_budget_actions_role_name(self, id_=None):
+        return f"bedrock-budget-actions-{id_ or self.cfg['id']}"
+
+    def create_legacy_budget_actions_role(self):
+        """Simulates a pre-SNS setup by creating the legacy bedrock-budget-actions-<id> IAM role."""
+        id_ = self.cfg["id"]
+        name = self.legacy_budget_actions_role_name(id_)
+        trust = {
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Principal": {"Service": "budgets.amazonaws.com"},
+                "Action": "sts:AssumeRole",
+                "Condition": {
+                    "StringEquals": {"aws:SourceAccount": self.account},
+                    "ArnLike": {"aws:SourceArn": f"arn:aws:budgets::{self.account}:*"},
+                },
+            }],
+        }
+        pol = {
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
+                "Resource": f"arn:aws:iam::{self.account}:role/bedrock-users/{id_}/*",
+                "Condition": {"ArnEquals": {"iam:PolicyARN": self._deny_arn(id_)}},
+            }],
+        }
+        iam = self._iam()
+        iam.create_role(
+            RoleName=name,
+            Path="/bedrock/",
+            AssumeRolePolicyDocument=json.dumps(trust),
+            Tags=[{"Key": "bedrock-admin:id", "Value": id_}],
+        )
+        iam.put_role_policy(RoleName=name, PolicyName="bedrock-budget-actions", PolicyDocument=json.dumps(pol))
+        return f"arn:aws:iam::{self.account}:role/bedrock/{name}"
+
+    def convert_user_to_legacy_budget_action(self, x, threshold):
+        """Replaces user x's SNS pause notification with a legacy APPLY_IAM_POLICY Budget Action."""
+        b = self._budgets()
+        name = self.budget_of(x)
+        suffix = self._pause_topic_suffix()
+        for n, subs in self._budget_notifications_with_subs(name):
+            sns_subs = [s for s in subs if s.get("SubscriptionType") == "SNS" and s.get("Address", "").endswith(suffix)]
+            if not sns_subs:
+                continue
+            if len(sns_subs) == len(subs):
+                b.delete_notification(AccountId=self.account, BudgetName=name, Notification=n)
+            else:
+                for s in sns_subs:
+                    b.delete_subscriber(AccountId=self.account, BudgetName=name, Notification=n, Subscriber=s)
+        role_arn = f"arn:aws:iam::{self.account}:role/bedrock/{self.legacy_budget_actions_role_name()}"
+        for attempt in range(12):
+            try:
+                b.create_budget_action(
+                    AccountId=self.account,
+                    BudgetName=name,
+                    NotificationType="ACTUAL",
+                    ActionType="APPLY_IAM_POLICY",
+                    ActionThreshold={"ActionThresholdValue": float(threshold), "ActionThresholdType": "PERCENTAGE"},
+                    Definition={"IamActionDefinition": {"PolicyArn": self._deny_arn(), "Roles": [self.role_of(x)]}},
+                    ExecutionRoleArn=role_arn,
+                    ApprovalModel="AUTOMATIC",
+                    Subscribers=[{"SubscriptionType": "EMAIL", "Address": self.user_email(x)}],
+                )
+                return
+            except ClientError as e:
+                if attempt == 11:
+                    raise
+                logger.info(f"retrying create_budget_action after {e}")
+                time.sleep(5)
+
+    def budget_actions_should_be_empty(self, name):
+        acts = self._budgets().describe_budget_actions_for_budget(AccountId=self.account, BudgetName=name)["Actions"]
+        if acts:
+            raise Failure(f"{name}: expected 0 legacy budget actions, found {len(acts)}")
+
     def _budget_notifications_with_subs(self, name):
         b = self._budgets()
         ns = b.describe_notifications_for_budget(AccountId=self.account, BudgetName=name)["Notifications"]
