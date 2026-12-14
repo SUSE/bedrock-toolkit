@@ -1,9 +1,14 @@
-// Command monthly-unpause is the Lambda that runs at 06:00 UTC on the 1st of each month. It saves
-// a snapshot of the limit and pause state of its id's users for the month that ended, then re-arms
-// every pause action of the id that is paused or off, keeping pauses by hand in place.
-// A daily schedule invokes it with {"action":"daily"} to write each user's usage file (their spend
-// per day and model, from the cost export) and, with central reporting on, the setup's report and
-// daily usage to the central bucket. bedrock-admin apply deploys one per id.
+// Command monthly-unpause is the Lambda that handles:
+//   - SNS budget notifications (Records[].EventSource == "aws:sns"): re-verifies live spend and
+//     limit via budgets:DescribeBudget and pauses the user idempotently.
+//   - Monthly schedule ({}): saves a snapshot of the limit and pause state of its id's users for
+//     the month that ended, then re-arms every user that is budget-paused or off, keeping pauses by
+//     hand in place.
+//   - Daily schedule ({"action":"daily"}): enforces limits for any armed user over threshold
+//     (safety net), writes each user's usage file from the cost export, and with central reporting
+//     on sends the setup's report and daily usage to the central bucket.
+//
+// bedrock-admin apply deploys one per id.
 package main
 
 import (
@@ -29,12 +34,26 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
 )
 
-// event is the schedule's input; an empty action is the monthly run.
+// event is either an EventBridge Scheduler payload ({"action": ""|"daily"|"report"}) or an SNS
+// event ({"Records": [{"EventSource": "aws:sns", "Sns": {...}}]}).
 type event struct {
-	Action string `json:"action"`
+	Action  string      `json:"action"`
+	Records []snsRecord `json:"Records"`
+}
+
+type snsRecord struct {
+	EventSource string `json:"EventSource"`
+	Sns         struct {
+		TopicArn string `json:"TopicArn"`
+		Subject  string `json:"Subject"`
+		Message  string `json:"Message"`
+	} `json:"Sns"`
 }
 
 func handler(ctx context.Context, ev event) (any, error) {
+	if len(ev.Records) > 0 {
+		return handleSNS(ctx, ev.Records)
+	}
 	switch ev.Action {
 	case "":
 		return monthly(ctx)
@@ -42,6 +61,45 @@ func handler(ctx context.Context, ev event) (any, error) {
 		return nil, daily(ctx)
 	}
 	return nil, fmt.Errorf("unknown action %q", ev.Action)
+}
+
+func handleSNS(ctx context.Context, records []snsRecord) ([]pause.CheckResult, error) {
+	setupID := os.Getenv("BEDROCK_ID")
+	if setupID == "" {
+		return nil, fmt.Errorf("BEDROCK_ID must be set")
+	}
+	m, _, err := manager(ctx, setupID)
+	if err != nil {
+		return nil, err
+	}
+	return processSNSRecords(ctx, m, setupID, records)
+}
+
+func processSNSRecords(ctx context.Context, m *pause.Manager, setupID string, records []snsRecord) ([]pause.CheckResult, error) {
+	var results []pause.CheckResult
+	var errs []error
+	for _, rec := range records {
+		if rec.EventSource != "aws:sns" {
+			continue
+		}
+		if rec.Sns.TopicArn != "" && !pause.IsPauseTopicArn(rec.Sns.TopicArn, m.Account, setupID) {
+			log.Printf("ignoring SNS message from foreign topic %s", rec.Sns.TopicArn)
+			continue
+		}
+		budgetName := pause.ParseBudgetName(rec.Sns.Subject, rec.Sns.Message, setupID)
+		if budgetName == "" {
+			log.Printf("ignoring SNS message without a %s budget name (subject=%q)", setupID, rec.Sns.Subject)
+			continue
+		}
+		res, err := m.CheckAndPause(ctx, budgetName)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", budgetName, err))
+			continue
+		}
+		log.Printf("sns %s: %s (spend=$%.2f trigger=$%.2f)", res.Budget, res.Action, res.SpendUSD, res.TriggerUSD)
+		results = append(results, res)
+	}
+	return results, errors.Join(errs...)
 }
 
 // manager builds the pause manager of the Lambda's id; budgets lives in us-east-1.
@@ -86,9 +144,17 @@ func daily(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	snap, _, _, err := m.TakeSnapshot(ctx, "")
+	snap, discovered, err := m.TakeSnapshot(ctx, "")
 	if err != nil {
 		return err
+	}
+	// Daily safety-net: pause any armed user whose live budget spend has reached their trigger.
+	enforced, enforceErr := m.EnforceDiscovered(ctx, discovered)
+	for _, b := range enforced.Paused {
+		log.Printf("daily safety-net paused %s", b)
+	}
+	if enforceErr != nil {
+		log.Printf("daily safety-net errors: %v", enforceErr)
 	}
 	var us []usage.User
 	for _, u := range snap.Users {
@@ -113,7 +179,7 @@ func daily(ctx context.Context) error {
 			return putJSON(ctx, central, setup.Bucket, fleet.UsageKey(m.Account, setupID, month), v)
 		}
 	}
-	err = run.Run(ctx, func(f string, a ...any) { log.Printf(f, a...) })
+	err = errors.Join(enforceErr, run.Run(ctx, func(f string, a ...any) { log.Printf(f, a...) }))
 	// Next to the rows read, so a trend towards the limit shows before a run runs out of memory.
 	log.Printf("peak memory %d MB of %s MB", usage.PeakRSS()>>20, os.Getenv("AWS_LAMBDA_FUNCTION_MEMORY_SIZE"))
 	if setup != nil {

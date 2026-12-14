@@ -26,6 +26,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 )
@@ -44,6 +45,7 @@ type Clients struct {
 	Exports   *bcmdataexports.Client
 	Lambda    *lambda.Client
 	Scheduler *scheduler.Client
+	SNS       *sns.Client
 	Bedrock   *bedrock.Client
 	Runtime   *bedrockruntime.Client
 	CE        *costexplorer.Client
@@ -158,6 +160,7 @@ func FromConfig(cfg aws.Config) *Clients {
 		Exports:    bcmdataexports.NewFromConfig(east),
 		Lambda:     lambda.NewFromConfig(cfg),
 		Scheduler:  scheduler.NewFromConfig(cfg),
+		SNS:        sns.NewFromConfig(cfg),
 		Bedrock:    bedrock.NewFromConfig(cfg),
 		Runtime:    bedrockruntime.NewFromConfig(cfg),
 		CE:         costexplorer.NewFromConfig(east),

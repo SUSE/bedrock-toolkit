@@ -63,11 +63,16 @@ const (
 func UserPath(id string) string          { return UsersPath + id + "/" }
 func DenyPolicyName(id string) string    { return "bedrock-deny-" + id }
 func BudgetActionsRole(id string) string { return "bedrock-budget-actions-" + id }
-func LambdaName(id string) string        { return "bedrock-monthly-unpause-" + id }
-func LambdaRole(id string) string        { return "bedrock-monthly-unpause-" + id }
-func SchedulerRole(id string) string     { return "bedrock-monthly-unpause-scheduler-" + id }
-func ScheduleName(id string) string      { return "bedrock-monthly-unpause-" + id }
-func DailyScheduleName(id string) string { return "bedrock-daily-" + id }
+func PauseTopicName(id string) string    { return "bedrock-pause-" + id }
+func PauseTopicArn(region, account, id string) string {
+	return fmt.Sprintf("arn:aws:sns:%s:%s:%s", region, account, PauseTopicName(id))
+}
+func PauseLambdaPermissionID(id string) string { return "sns-pause-" + id }
+func LambdaName(id string) string              { return "bedrock-monthly-unpause-" + id }
+func LambdaRole(id string) string              { return "bedrock-monthly-unpause-" + id }
+func SchedulerRole(id string) string           { return "bedrock-monthly-unpause-scheduler-" + id }
+func ScheduleName(id string) string            { return "bedrock-monthly-unpause-" + id }
+func DailyScheduleName(id string) string       { return "bedrock-daily-" + id }
 
 // ReportScheduleName is the daily report schedule of bedrock-admin 1.1, replaced by DailyScheduleName;
 // apply removes it.
@@ -223,20 +228,50 @@ func WebSearchGatewayPermissions(region, account, id string) string {
 	)
 }
 
-// LambdaPermissions lets the monthly Lambda re-arm budget actions, keep manual pauses in place and
-// write snapshots, for the id's users only; with reportBucket, also write this account's central
-// report.
+// PauseTopicPolicy lets only this account's AWS Budgets for this setup's budgets publish to the
+// pause SNS topic.
+func PauseTopicPolicy(topicArn, account, id string) string {
+	return document(stmt{
+		"Sid":       "BudgetsPublishPauseEvents",
+		"Effect":    "Allow",
+		"Principal": doc{"Service": "budgets.amazonaws.com"},
+		"Action":    "sns:Publish",
+		"Resource":  topicArn,
+		"Condition": doc{
+			"StringEquals": doc{"aws:SourceAccount": account},
+			"ArnLike":      doc{"aws:SourceArn": fmt.Sprintf("arn:aws:budgets::%s:budget/%s*", account, BudgetName(id, ""))},
+		},
+	})
+}
+
+// LambdaPermissions lets the Lambda pause users on SNS budget notifications, enforce limits in the
+// daily safety net, unpause/re-arm on the 1st while keeping manual pauses in place, and write
+// snapshots and usage files, for the id's users only; with reportBucket, also write this account's
+// central report.
 func LambdaPermissions(region, account, id, bucket, snapshotPrefix, exportPrefix, reportBucket string) string {
 	s := []stmt{
-		{"Sid": "Budgets", "Effect": "Allow", "Action": []string{"budgets:DescribeBudgetActionsForAccount",
-			"budgets:DescribeBudgetAction", "budgets:ExecuteBudgetAction", "budgets:DescribeBudgetActionHistories",
-			"budgets:ViewBudget"}, "Resource": "*"},
+		{"Sid": "Budgets", "Effect": "Allow", "Action": []string{
+			"budgets:ViewBudget",
+			"budgets:DescribeBudget",
+			"budgets:DescribeBudgets",
+			"budgets:DescribeNotificationsForBudget",
+			"budgets:DescribeSubscribersForNotification",
+			// Legacy Budget Actions permissions kept for migrating unmigrated users cleanly.
+			"budgets:DescribeBudgetActionsForAccount",
+			"budgets:DescribeBudgetActionsForBudget",
+			"budgets:DescribeBudgetAction",
+			"budgets:ExecuteBudgetAction",
+			"budgets:DescribeBudgetActionHistories",
+		}, "Resource": "*"},
+		{"Sid": "ListUserRoles", "Effect": "Allow", "Action": "iam:ListRoles", "Resource": "*"},
 		{"Sid": "ReadUserRoles", "Effect": "Allow", "Action": []string{"iam:ListRoleTags", "iam:ListAttachedRolePolicies", "iam:GetRole"},
 			"Resource": UserRolesArn(account, id)},
-		{"Sid": "KeepManualPauses", "Effect": "Allow", "Action": "iam:AttachRolePolicy",
+		{"Sid": "TagUserRoles", "Effect": "Allow", "Action": []string{"iam:TagRole", "iam:UntagRole"},
+			"Resource": UserRolesArn(account, id)},
+		{"Sid": "PauseUserRoles", "Effect": "Allow", "Action": []string{"iam:AttachRolePolicy", "iam:DetachRolePolicy"},
 			"Resource":  UserRolesArn(account, id),
 			"Condition": doc{"ArnEquals": doc{"iam:PolicyARN": DenyPolicyArn(account, id)}}},
-		{"Sid": "KeepManualPausesIAMUsers", "Effect": "Allow", "Action": "iam:AttachUserPolicy",
+		{"Sid": "PauseIAMUsers", "Effect": "Allow", "Action": []string{"iam:AttachUserPolicy", "iam:DetachUserPolicy"},
 			"Resource": IAMUsersArn(account), "Condition": idUserCondition(account, id)},
 		{"Sid": "Snapshots", "Effect": "Allow", "Action": "s3:PutObject",
 			"Resource": fmt.Sprintf("arn:aws:s3:::%s/%s/*", bucket, snapshotPrefix)},
@@ -286,6 +321,31 @@ func UserTrust(account, email, iamUser string) string {
 				"sts:RoleSessionName": email}}})
 	}
 	return document(s...)
+}
+
+// UserTrustIAMUser returns the IAM user name allowed by a personal role's trust policy (its
+// IAMUser statement's aws:username condition), or "" when the role doesn't allow an IAM user.
+func UserTrustIAMUser(policyDoc string) string {
+	var d struct {
+		Statement []struct {
+			Sid       string
+			Condition map[string]map[string]any
+		}
+	}
+	if json.Unmarshal([]byte(policyDoc), &d) != nil {
+		return ""
+	}
+	for _, st := range d.Statement {
+		if st.Sid != "IAMUser" {
+			continue
+		}
+		if eq := st.Condition["StringEquals"]; eq != nil {
+			if u, ok := eq["aws:username"].(string); ok {
+				return u
+			}
+		}
+	}
+	return ""
 }
 
 // IAMUsers is the managed policy attached to the IAM users that may use personal roles: assume a
@@ -475,6 +535,7 @@ func UserInvoke(account, id, role, budget, usageBucket, webSearchRegion string, 
 			"Resource": []string{"arn:aws:bedrock:*::foundation-model/anthropic.claude-fable*",
 				fmt.Sprintf("arn:aws:bedrock:*:%s:inference-profile/*anthropic.claude-fable*", account)}},
 		{"Sid": "ReadOwnBudget", "Effect": "Allow", "Action": []string{"budgets:ViewBudget",
+			"budgets:DescribeNotificationsForBudget", "budgets:DescribeSubscribersForNotification",
 			"budgets:DescribeBudgetActionsForBudget", "budgets:DescribeBudgetActionHistories"},
 			"Resource": []string{budgetArn, budgetArn + "/action/*"}},
 		{"Sid": "ReadOwnRole", "Effect": "Allow", "Action": []string{"iam:GetRole", "iam:ListRoleTags", "iam:GetRolePolicy"},

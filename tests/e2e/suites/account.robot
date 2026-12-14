@@ -16,7 +16,7 @@ Apply Creates The Account Setup
     Bucket Should Exist
     Cost Export Should Exist
     Deny Policy Should Exist
-    Role Should Exist    ${N}[budget_actions_role]
+    Pause Topic Should Exist
     Role Should Exist    ${N}[lambda_role]
     Role Should Exist    ${N}[scheduler_role]
     Lambda Should Exist
@@ -500,7 +500,7 @@ Uninstall Keeps The Bucket
     Admin    uninstall    --yes
     Lambda Should Not Exist
     Deny Policy Should Not Exist
-    Role Should Not Exist    ${N}[budget_actions_role]
+    Pause Topic Should Not Exist
     Cost Export Should Not Exist
     Bucket Should Exist
     ${exists}=    Daily Schedule Exists

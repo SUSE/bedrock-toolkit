@@ -58,7 +58,7 @@ Plan Should Show No Changes
     Plan Should Have No Changes    ${p}
 
 User Should Be Set Up
-    [Documentation]    Role, budget and pause action exist, with the given threshold and alerts.
+    [Documentation]    Role, budget and pause notification exist, with the given threshold and alerts.
     [Arguments]    ${x}    ${limit}    ${pause_at}=100    @{alerts}
     ${role}=    Role Of    ${x}
     ${budget}=    Budget Of    ${x}
@@ -69,7 +69,8 @@ User Should Be Set Up
     Role Should Have Trust For    ${role}    ${email}
     Budget Limit Should Be    ${budget}    ${limit}
     Budget Alerts Should Be    ${budget}    @{alerts}
-    Budget Action Should Be    ${budget}    threshold=${pause_at}    status=STANDBY
+    Budget Pause Threshold Should Be    ${budget}    ${pause_at}
+    Pause State Should Be    ${x}    armed
     Deny Policy Should Not Be Attached    ${role}
 
 User Should Be Gone

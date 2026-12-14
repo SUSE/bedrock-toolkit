@@ -3,6 +3,9 @@ package pause
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,36 +22,79 @@ const acct = "123456789012"
 
 // fake is AWS Budgets plus IAM in memory. An action moves through *_IN_PROGRESS for one describe.
 type fake struct {
+	mu       sync.Mutex
 	actions  map[string]*btypes.Action // by budget
 	limits   map[string]string
-	tags     map[string]map[string]string // by role
-	deny     map[string]bool              // role → bedrock-deny attached
+	spends   map[string]string
+	notifs   map[string]map[int][]btypes.Subscriber // budget -> threshold -> subscribers
+	roles    map[string]itypes.Role                 // by role name
+	tags     map[string]map[string]string           // by role
+	deny     map[string]bool                        // role → bedrock-deny attached
 	pending  map[string]btypes.ActionStatus
 	executed []string
 	listed   int // DescribeBudgetActionsForBudget calls
 }
 
 func newFake() *fake {
-	return &fake{actions: map[string]*btypes.Action{}, limits: map[string]string{}, tags: map[string]map[string]string{},
-		deny: map[string]bool{}, pending: map[string]btypes.ActionStatus{}}
+	return &fake{
+		actions: map[string]*btypes.Action{},
+		limits:  map[string]string{},
+		spends:  map[string]string{},
+		notifs:  map[string]map[int][]btypes.Subscriber{},
+		roles:   map[string]itypes.Role{},
+		tags:    map[string]map[string]string{},
+		deny:    map[string]bool{},
+		pending: map[string]btypes.ActionStatus{},
+	}
 }
 
 func (f *fake) user(name, email string, status btypes.ActionStatus) {
 	f.userIn(testID, name, email, status)
 }
 
-// userIn adds a user of the setup id.
+// userIn adds a legacy Budget Action user of the setup id.
 func (f *fake) userIn(id, name, email string, status btypes.ActionStatus) {
 	b, r := policy.BudgetName(id, name), policy.UserRoleName(id, name)
 	f.actions[b] = &btypes.Action{ActionId: aws.String("id-" + name), BudgetName: aws.String(b), ActionType: btypes.ActionTypeIam,
 		Status: status, ActionThreshold: &btypes.ActionThreshold{ActionThresholdValue: 100, ActionThresholdType: btypes.ThresholdTypePercentage},
 		Definition: &btypes.Definition{IamActionDefinition: &btypes.IamActionDefinition{PolicyArn: aws.String(policy.DenyPolicyArn(acct, id)), Roles: []string{r}}}}
 	f.limits[b] = "50.0"
-	f.tags[r] = map[string]string{policy.OwnerTag: email}
+	f.roles[r] = itypes.Role{RoleName: aws.String(r), Path: aws.String(policy.UserPath(id))}
+	f.tags[r] = map[string]string{policy.IDTag: id, policy.OwnerTag: email}
 	f.deny[r] = status == btypes.ActionStatusExecutionSuccess
 }
 
+// snsUser adds an SNS-migrated user of testID.
+func (f *fake) snsUser(name, email string, limit, spend string, pausePct int) {
+	f.snsUserIn(testID, name, email, limit, spend, pausePct)
+}
+
+func (f *fake) snsUserIn(id, name, email, limit, spend string, pausePct int) {
+	b, r := policy.BudgetName(id, name), policy.UserRoleName(id, name)
+	f.limits[b] = limit
+	f.spends[b] = spend
+	f.roles[r] = itypes.Role{RoleName: aws.String(r), Path: aws.String(policy.UserPath(id))}
+	f.tags[r] = map[string]string{policy.IDTag: id, policy.OwnerTag: email}
+	if pausePct > 0 {
+		f.notifs[b] = map[int][]btypes.Subscriber{
+			pausePct: {{
+				SubscriptionType: btypes.SubscriptionTypeSns,
+				Address:          aws.String(policy.PauseTopicArn("us-east-1", acct, id)),
+			}},
+		}
+	}
+}
+
+func (f *fake) withTrustIAMUser(role, iamUser string) {
+	doc := policy.UserTrust(acct, f.tags[role][policy.OwnerTag], iamUser)
+	r := f.roles[role]
+	r.AssumeRolePolicyDocument = aws.String(url.QueryEscape(doc))
+	f.roles[role] = r
+}
+
 func (f *fake) DescribeBudgetAction(_ context.Context, in *budgets.DescribeBudgetActionInput, _ ...func(*budgets.Options)) (*budgets.DescribeBudgetActionOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	b := aws.ToString(in.BudgetName)
 	a := f.actions[b]
 	if p, ok := f.pending[b]; ok {
@@ -56,7 +102,8 @@ func (f *fake) DescribeBudgetAction(_ context.Context, in *budgets.DescribeBudge
 		a.Status = p
 		return &budgets.DescribeBudgetActionOutput{Action: &btypes.Action{Status: progress(p)}}, nil
 	}
-	return &budgets.DescribeBudgetActionOutput{Action: a}, nil
+	cp := *a
+	return &budgets.DescribeBudgetActionOutput{Action: &cp}, nil
 }
 
 func progress(final btypes.ActionStatus) btypes.ActionStatus {
@@ -67,6 +114,8 @@ func progress(final btypes.ActionStatus) btypes.ActionStatus {
 }
 
 func (f *fake) ExecuteBudgetAction(_ context.Context, in *budgets.ExecuteBudgetActionInput, _ ...func(*budgets.Options)) (*budgets.ExecuteBudgetActionOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	b := aws.ToString(in.BudgetName)
 	a := f.actions[b]
 	f.executed = append(f.executed, b+":"+string(in.ExecutionType))
@@ -91,6 +140,8 @@ func (f *fake) ExecuteBudgetAction(_ context.Context, in *budgets.ExecuteBudgetA
 }
 
 func (f *fake) DescribeBudgetActionsForBudget(_ context.Context, in *budgets.DescribeBudgetActionsForBudgetInput, _ ...func(*budgets.Options)) (*budgets.DescribeBudgetActionsForBudgetOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.listed++
 	a, ok := f.actions[aws.ToString(in.BudgetName)]
 	if !ok {
@@ -100,6 +151,8 @@ func (f *fake) DescribeBudgetActionsForBudget(_ context.Context, in *budgets.Des
 }
 
 func (f *fake) DescribeBudgetActionsForAccount(context.Context, *budgets.DescribeBudgetActionsForAccountInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetActionsForAccountOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	out := &budgets.DescribeBudgetActionsForAccountOutput{}
 	for _, a := range f.actions {
 		out.Actions = append(out.Actions, *a)
@@ -113,15 +166,97 @@ func (f *fake) DescribeBudgetActionHistories(context.Context, *budgets.DescribeB
 		{Status: btypes.ActionStatusExecutionSuccess, Timestamp: &ts}}}, nil
 }
 
-func (f *fake) DescribeBudgets(context.Context, *budgets.DescribeBudgetsInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetsOutput, error) {
-	out := &budgets.DescribeBudgetsOutput{}
-	for b, l := range f.limits {
-		out.Budgets = append(out.Budgets, btypes.Budget{BudgetName: aws.String(b), BudgetLimit: &btypes.Spend{Amount: aws.String(l), Unit: aws.String("USD")}})
+func (f *fake) DescribeBudget(_ context.Context, in *budgets.DescribeBudgetInput, _ ...func(*budgets.Options)) (*budgets.DescribeBudgetOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := aws.ToString(in.BudgetName)
+	l, ok := f.limits[b]
+	if !ok {
+		return nil, &btypes.NotFoundException{}
+	}
+	out := &budgets.DescribeBudgetOutput{
+		Budget: &btypes.Budget{
+			BudgetName:  aws.String(b),
+			BudgetLimit: &btypes.Spend{Amount: aws.String(l), Unit: aws.String("USD")},
+		},
+	}
+	if s := f.spends[b]; s != "" {
+		out.Budget.CalculatedSpend = &btypes.CalculatedSpend{
+			ActualSpend: &btypes.Spend{Amount: aws.String(s), Unit: aws.String("USD")},
+		}
 	}
 	return out, nil
 }
 
+func (f *fake) DescribeBudgets(context.Context, *budgets.DescribeBudgetsInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetsOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := &budgets.DescribeBudgetsOutput{}
+	for b, l := range f.limits {
+		bud := btypes.Budget{BudgetName: aws.String(b), BudgetLimit: &btypes.Spend{Amount: aws.String(l), Unit: aws.String("USD")}}
+		if s := f.spends[b]; s != "" {
+			bud.CalculatedSpend = &btypes.CalculatedSpend{
+				ActualSpend: &btypes.Spend{Amount: aws.String(s), Unit: aws.String("USD")},
+			}
+		}
+		out.Budgets = append(out.Budgets, bud)
+	}
+	return out, nil
+}
+
+func (f *fake) DescribeNotificationsForBudget(_ context.Context, in *budgets.DescribeNotificationsForBudgetInput, _ ...func(*budgets.Options)) (*budgets.DescribeNotificationsForBudgetOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := aws.ToString(in.BudgetName)
+	if _, ok := f.limits[b]; !ok {
+		return nil, &btypes.NotFoundException{}
+	}
+	out := &budgets.DescribeNotificationsForBudgetOutput{}
+	for p := range f.notifs[b] {
+		out.Notifications = append(out.Notifications, btypes.Notification{
+			NotificationType:   btypes.NotificationTypeActual,
+			ComparisonOperator: btypes.ComparisonOperatorGreaterThan,
+			Threshold:          float64(p),
+			ThresholdType:      btypes.ThresholdTypePercentage,
+		})
+	}
+	return out, nil
+}
+
+func (f *fake) DescribeSubscribersForNotification(_ context.Context, in *budgets.DescribeSubscribersForNotificationInput, _ ...func(*budgets.Options)) (*budgets.DescribeSubscribersForNotificationOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := aws.ToString(in.BudgetName)
+	p := int(in.Notification.Threshold)
+	return &budgets.DescribeSubscribersForNotificationOutput{Subscribers: f.notifs[b][p]}, nil
+}
+
+func (f *fake) ListRoles(_ context.Context, in *iam.ListRolesInput, _ ...func(*iam.Options)) (*iam.ListRolesOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	prefix := aws.ToString(in.PathPrefix)
+	out := &iam.ListRolesOutput{}
+	for _, r := range f.roles {
+		if strings.HasPrefix(aws.ToString(r.Path), prefix) {
+			out.Roles = append(out.Roles, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fake) GetRole(_ context.Context, in *iam.GetRoleInput, _ ...func(*iam.Options)) (*iam.GetRoleOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.roles[aws.ToString(in.RoleName)]
+	if !ok {
+		return nil, &itypes.NoSuchEntityException{}
+	}
+	return &iam.GetRoleOutput{Role: &r}, nil
+}
+
 func (f *fake) ListRoleTags(_ context.Context, in *iam.ListRoleTagsInput, _ ...func(*iam.Options)) (*iam.ListRoleTagsOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	t, ok := f.tags[aws.ToString(in.RoleName)]
 	if !ok {
 		return nil, &itypes.NoSuchEntityException{}
@@ -134,6 +269,8 @@ func (f *fake) ListRoleTags(_ context.Context, in *iam.ListRoleTagsInput, _ ...f
 }
 
 func (f *fake) TagRole(_ context.Context, in *iam.TagRoleInput, _ ...func(*iam.Options)) (*iam.TagRoleOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, t := range in.Tags {
 		f.tags[aws.ToString(in.RoleName)][aws.ToString(t.Key)] = aws.ToString(t.Value)
 	}
@@ -141,6 +278,8 @@ func (f *fake) TagRole(_ context.Context, in *iam.TagRoleInput, _ ...func(*iam.O
 }
 
 func (f *fake) UntagRole(_ context.Context, in *iam.UntagRoleInput, _ ...func(*iam.Options)) (*iam.UntagRoleOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, k := range in.TagKeys {
 		delete(f.tags[aws.ToString(in.RoleName)], k)
 	}
@@ -148,6 +287,8 @@ func (f *fake) UntagRole(_ context.Context, in *iam.UntagRoleInput, _ ...func(*i
 }
 
 func (f *fake) AttachRolePolicy(_ context.Context, in *iam.AttachRolePolicyInput, _ ...func(*iam.Options)) (*iam.AttachRolePolicyOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.deny[aws.ToString(in.RoleName)] = true
 	return &iam.AttachRolePolicyOutput{}, nil
 }
@@ -160,16 +301,22 @@ func (f *fake) withIAMUser(budget, user string) {
 }
 
 func (f *fake) AttachUserPolicy(_ context.Context, in *iam.AttachUserPolicyInput, _ ...func(*iam.Options)) (*iam.AttachUserPolicyOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.deny["user/"+aws.ToString(in.UserName)] = true
 	return &iam.AttachUserPolicyOutput{}, nil
 }
 
 func (f *fake) DetachUserPolicy(_ context.Context, in *iam.DetachUserPolicyInput, _ ...func(*iam.Options)) (*iam.DetachUserPolicyOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.deny["user/"+aws.ToString(in.UserName)] = false
 	return &iam.DetachUserPolicyOutput{}, nil
 }
 
 func (f *fake) DetachRolePolicy(_ context.Context, in *iam.DetachRolePolicyInput, _ ...func(*iam.Options)) (*iam.DetachRolePolicyOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.deny[aws.ToString(in.RoleName)] = false
 	return &iam.DetachRolePolicyOutput{}, nil
 }

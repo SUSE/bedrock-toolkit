@@ -167,7 +167,7 @@ ok    permissions: read every part of the account setup
 ok    Step 1.1 cost export bucket bedrock-cur-111122223333-acmeprod: ok
 ok    Step 1.1 cost export bedrock-cur-acmeprod: ok
 ok    Step 1.2 pause policy bedrock-deny-acmeprod: ok
-ok    Step 1.3 budget actions role bedrock-budget-actions-acmeprod: ok
+ok    Step 1.3 pause SNS topic bedrock-pause-acmeprod: ok
 ok    Step 1.4 Lambda role bedrock-monthly-unpause-acmeprod: ok
 ok    Step 1.4 scheduler role bedrock-monthly-unpause-scheduler-acmeprod: ok
 ok    Step 1.4 Lambda bedrock-monthly-unpause-acmeprod: ok
@@ -201,11 +201,12 @@ model calls from every other SSO role, and `apply` and `doctor` make model calls
 
 | Service | Used for |
 | --- | --- |
-| IAM | Roles and policies under the paths `/bedrock/` and `/bedrock-users/`, their tags and inline policies, `iam:PassRole` for the Lambda, scheduler and budget actions roles, and reading the inline policy of the `AWSReservedSSO_*` roles (`block status`, `doctor`). With `iam_user:` users: `iam:GetUser`, `iam:ListUserTags`, `iam:TagUser`, `iam:UntagUser`, `iam:AttachUserPolicy`, `iam:DetachUserPolicy`, `iam:ListAttachedUserPolicies` and `iam:ListEntitiesForPolicy` (Step 1.9) |
-| AWS Budgets | Budgets, notifications and budget actions, including running and resetting actions |
+| IAM | Roles and policies under the paths `/bedrock/` and `/bedrock-users/`, their tags and inline policies, `iam:PassRole` for the Lambda and scheduler roles, and reading the inline policy of the `AWSReservedSSO_*` roles (`block status`, `doctor`). With `iam_user:` users: `iam:GetUser`, `iam:ListUserTags`, `iam:TagUser`, `iam:UntagUser`, `iam:AttachUserPolicy`, `iam:DetachUserPolicy`, `iam:ListAttachedUserPolicies` and `iam:ListEntitiesForPolicy` (Step 1.9) |
+| AWS Budgets | Budgets and notifications (plus deleting legacy budget actions when migrating an older setup) |
+| SNS | The pause topic `bedrock-pause-<id>`, its topic policy, tags and Lambda subscription (Steps 1.3 and 1.4) |
 | Data Exports (`bcm-data-exports`) | The CUR 2.0 export (Step 1.1) |
 | S3 | Creating the cost export bucket, its policy and public access block; listing and reading the export and snapshot files. Include `s3:GetBucketLocation` on the bucket: `usage` and `doctor` read the bucket's region with it. |
-| Lambda | The monthly Lambda (Step 1.4) |
+| Lambda | The monthly/pause Lambda (Step 1.4), including `lambda:AddPermission` / `lambda:RemovePermission` / `lambda:GetPolicy` for SNS invocation |
 | EventBridge Scheduler | The monthly schedule (Step 1.4) |
 | Cost Explorer | `ce:ListCostAllocationTags` and `ce:UpdateCostAllocationTagsStatus` for the owner tag (Step 1.6). Spend is not read from Cost Explorer. |
 | Bedrock | Model availability and the first and test calls to each model (Step 1.5, `doctor`); `bedrock:GetAccountDataRetention` and `bedrock:PutAccountDataRetention` in every managed region (Step 1.5, unless `data_retention.mode: unmanaged`) |
@@ -301,7 +302,7 @@ Send the user the access key and those commands; `bedrock configure access-key` 
 
 `plan` warns, and leaves the IAM user alone, when it doesn't exist, its name differs only in case,
 or another id manages it. Take `iam_user:` out (or remove the user) and `apply --yes` detaches the
-policy and any pause, removes the tags and the pause action entry, but keeps the IAM user and its
+policy and any pause, removes the tags and removes it from the role's trust policy, but keeps the IAM user and its
 keys: delete them yourself. When no user has `iam_user:` left, `apply` deletes the Step 1.9 policy.
 
 <details>
@@ -573,11 +574,11 @@ The file starts with `# Exported from account 111122223333 by bedrock-admin expo
 
 It fails, listing the budgets, when:
 
-- an alert or pause action has a subscriber that isn't an email address, such as an SNS topic
-  added by hand. `apply` would remove it, since bedrock-admin manages only email recipients; remove
-  it from the budget, then export again;
-- a budget's alerts and pause action email different addresses: the file has one recipient list
-  per user.
+- an alert has a subscriber that isn't an email address (other than the setup's own pause SNS
+  topic `bedrock-pause-<id>`), such as an SNS topic added by hand. `apply` would remove it, since
+  bedrock-admin manages only email recipients and its pause topic; remove it from the budget, then
+  export again;
+- a budget's alerts email different addresses: the file has one recipient list per user.
 
 </details>
 
@@ -620,7 +621,7 @@ Account setup
 + 1.1 cost export bucket bedrock-cur-111122223333-acmeprod  create (private, writable only by Data Exports)
 + 1.1 cost export bedrock-cur-acmeprod                     create (CUR 2.0, Parquet, to s3://bedrock-cur-111122223333-acmeprod/cur/bedrock-cur-acmeprod)
 + 1.2 pause policy bedrock-deny-acmeprod                   create
-+ 1.3 budget actions role bedrock-budget-actions-acmeprod  create
++ 1.3 pause SNS topic bedrock-pause-acmeprod               create
 + 1.4 Lambda role bedrock-monthly-unpause-acmeprod         create
 + 1.4 scheduler role bedrock-monthly-unpause-scheduler-acmeprod  create
 + 1.4 Lambda bedrock-monthly-unpause-acmeprod              create (runs 06:00 UTC on the 1st)
@@ -659,8 +660,8 @@ Plan: 14 to create.
 | --- | --- |
 | 1.1 | A private S3 bucket that only AWS Data Exports may write to, and a CUR 2.0 export (Parquet, hourly, with caller identity) into it |
 | 1.2 | `bedrock-deny-<id>`, the policy that pauses someone when attached to their role |
-| 1.3 | `bedrock-budget-actions-<id>`, the role AWS Budgets uses. It may only attach and detach `bedrock-deny-<id>` on the id's `/bedrock-users/<id>/` roles and on IAM users tagged `bedrock-admin:id=<id>`. |
-| 1.4 | The monthly Lambda `bedrock-monthly-unpause-<id>` (1024 MB), its role, and two EventBridge Scheduler schedules: `bedrock-monthly-unpause-<id>` at 06:00 UTC on the 1st, and `bedrock-daily-<id>` at 07:00 UTC every day, which writes each user's daily usage file (and the central report, with `report:`). The Lambda code is built into `bedrock-admin`; after an upgrade, `plan` shows an update and `apply` deploys the new code. The Lambda also records the bedrock-admin version of the last `apply`, so the first `apply` after an upgrade shows `record bedrock-admin <version>`. |
+| 1.3 | `bedrock-pause-<id>`, the SNS topic AWS Budgets publishes to when a user reaches `pause_at_percent` (restricted to `budgets.amazonaws.com` for `bedrock-<id>-*` budgets in this account). |
+| 1.4 | The Lambda `bedrock-monthly-unpause-<id>` (1024 MB), its role, its subscription to `bedrock-pause-<id>` (to pause users on budget threshold alerts), and two EventBridge Scheduler schedules: `bedrock-monthly-unpause-<id>` at 06:00 UTC on the 1st, and `bedrock-daily-<id>` at 07:00 UTC every day, which writes each user's daily usage file, runs a pause safety-net check (and writes the central report, with `report:`). The Lambda code is built into `bedrock-admin`; after an upgrade, `plan` shows an update and `apply` deploys the new code. The Lambda also records the bedrock-admin version of the last `apply`, so the first `apply` after an upgrade shows `record bedrock-admin <version>`. |
 | 1.5 | `data retention`: the Bedrock data retention mode is `none` in every region the account has enabled (or in `data_retention.regions`); see [Data retention](#data-retention). Then each model in `models:` and every baseline model (only those when `models:` is empty) is available, checked (`us.` profiles from us-east-1 and `eu.` ones from eu-central-1 when they aren't your region's). If not, `apply` makes the first call, which enables it and accepts its agreement. AWS updates the status a few minutes later, so a `plan` right after `apply` can still show `first call`; it clears by itself. |
 | 1.6 | The cost allocation tag `iamPrincipal/owner` is active. It appears only after the first call through a personal role, up to 24 hours later. Only the management account can read and activate it; elsewhere Step 1.6 is `ok` when a budget on the tag has spend or the cost export carries the tag, else a warning to ask your org admin (not a change, so the exit code stays 0). |
 | 1.8 | Only with `web_search.enabled`: the role `bedrock-web-search-gateway-<id>`, the AgentCore gateway `bedrock-web-search-<id>` and its Web Search target; see [step 10](#10-turn-on-web-search-optional). |
@@ -717,7 +718,7 @@ Users
 - dlee@example.com   offboard  (needs --yes)
 ```
 
-- Removing a user deletes their pause action, budget and role. It needs `--yes`. Without it,
+- Removing a user deletes their budget and role. It needs `--yes`. Without it,
   `apply` prints the plan and stops:
 
   ```text
@@ -732,9 +733,7 @@ Users
 
   `apply --yes` then prints `- dlee@example.com: offboard` and `Done: 1 removed.` `apply
   --no-delete` applies everything else and skips removals.
-- A pause action changed outside the file (for example in the console) is recreated, which re-arms
-  it. That also needs `--yes`.
-- Removing a user and adding them back gives them a new, armed budget action.
+- Removing a user and adding them back gives them a new, armed budget pause notification.
 - Other drift, such as a budget limit edited in the console, shows as `~` in `plan`. `apply` puts
   back the file's version.
 
@@ -943,7 +942,7 @@ Everyone used their personal role. Nothing to follow up.
 
 - A past month with no export files (for example before the export existed) gets a note on top.
 - Pause states: `armed`, `PAUSED (date)` (over the limit), `PAUSED by hand (date: reason)`,
-  `off until <date>` (unpaused for the month), and `no pause action`.
+  `off until <date>` (unpaused for the month), and `no pause configured`.
 - Forecast is spend so far scaled to the whole month. It is left out when the user is paused or off.
 - Spend counts as tracked only when its owner tag is a user in the file with a budget. Everything
   else is untracked.
@@ -1212,7 +1211,7 @@ users:
 | Personal role | `bedrock-user-<id>-<name>`, path `/bedrock-users/<id>/` |
 | Budget | `bedrock-<id>-<name>` |
 | Pause policy | `bedrock-deny-<id>` |
-| Budget actions role | `bedrock-budget-actions-<id>` |
+| Pause SNS topic | `bedrock-pause-<id>` |
 | Monthly Lambda, its role and schedule | `bedrock-monthly-unpause-<id>` |
 | Daily schedule | `bedrock-daily-<id>` |
 | Users' daily usage files | `s3://<bucket>/bedrock-admin/usage/<id>/<role>/YYYY-MM.json` |

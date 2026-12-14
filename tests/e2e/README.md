@@ -43,7 +43,7 @@ Reports go to `results/<suite>-<UTC time>/report.html`, and `results/latest` poi
 your AWS config in the run's directory, never to `~/.aws/config`.
 
 Every suite except `cli` and `web` applies its own setup, with id `e2e<run id>` (6 hex digits),
-next to any other setup in the account: its own deny policy, budget actions role, monthly Lambda and schedule,
+next to any other setup in the account: its own deny policy, pause SNS topic, monthly Lambda and schedule,
 cost export and bucket `bedrock-cur-<account>-<id>`, and personal roles `bedrock-user-<id>-<name>`.
 At the end it removes its users and uninstalls the setup with `--delete-data`. `KEEP_SETUP = True`
 leaves it in place to look at after a failure. A run stops at its start when apply shows a conflict.

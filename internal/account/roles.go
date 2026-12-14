@@ -125,18 +125,10 @@ func (e *Env) roleItem(ctx context.Context, step, label string, s iamrole.Spec) 
 	return it, nil
 }
 
-// BudgetActionsSpec is the Step 1.3 role.
+// BudgetActionsSpec is the legacy Step 1.3 role spec (retained for uninstall/migration).
 func BudgetActionsSpec(account, id string) iamrole.Spec {
 	return iamrole.Spec{Name: policy.BudgetActionsRole(id), Path: policy.Path,
 		Description: "Lets AWS Budgets attach and detach " + policy.DenyPolicyName(id) + " on the " + id + " personal Bedrock roles",
 		Trust:       policy.BudgetActionsTrust(account), InlineName: policy.BudgetActionsPolicy,
 		Inline: policy.BudgetActionsPermissions(account, id)}
-}
-
-func (e *Env) budgetActionsRole(ctx context.Context) ([]*plan.Item, error) {
-	it, err := e.roleItem(ctx, "1.3", "budget actions role "+policy.BudgetActionsRole(e.Cfg.ID), BudgetActionsSpec(e.C.Account, e.Cfg.ID))
-	if err != nil {
-		return nil, err
-	}
-	return one(it), nil
 }

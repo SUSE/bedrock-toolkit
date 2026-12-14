@@ -19,8 +19,8 @@ func want(limit float64, pauseAt int) config.Resolved {
 
 func observed(limit float64, pauseAt int, spend float64, st pause.State) Observed {
 	return Observed{RoleExists: true, RoleID: "acme", BudgetExists: true, BudgetID: "acme", Limit: limit, FilterOK: true,
-		Spend: spend, Alerts: map[int][]string{80: {"dave@acme.com"}}, ActionExists: true, ActionID: "a1",
-		ActionShapeOK: true, ActionThreshold: pauseAt, ActionSubscribers: []string{"dave@acme.com"}, Pause: pause.Status{State: st}}
+		Spend: spend, Alerts: map[int][]string{80: {"dave@acme.com"}},
+		PauseNotifyExists: true, PauseThreshold: pauseAt, Pause: pause.Status{State: st}}
 }
 
 func line(c Change) string {
@@ -60,8 +60,8 @@ func TestLimitChanges(t *testing.T) {
 			if c.Rearm != tc.rearm {
 				t.Errorf("rearm = %v", c.Rearm)
 			}
-			if c.CreateAction || c.RecreateAction {
-				t.Error("a limit change must keep the same action")
+			if c.MigrateAction {
+				t.Error("a limit change on an SNS-migrated user must not trigger migration")
 			}
 		})
 	}
@@ -76,7 +76,7 @@ func TestNoChange(t *testing.T) {
 
 func TestOnboard(t *testing.T) {
 	c := Diff(want(50, 100), Observed{}, "acme", now)
-	if c.Op != plan.Create || !c.CreateRole || !c.CreateBudget || !c.CreateAction || line(c) != "onboard, limit 50" {
+	if c.Op != plan.Create || !c.CreateRole || !c.CreateBudget || line(c) != "onboard, limit 50" {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -101,7 +101,7 @@ func TestNotifyShowsEveryOldList(t *testing.T) {
 	}
 	w := want(50, 100)
 	w.Notify = "lead@acme.com"
-	if got := line(Diff(w, o, "acme", now)); got != "notify dave@acme.com,old-lead@acme.com → lead@acme.com, notify dave@acme.com → lead@acme.com" {
+	if got := line(Diff(w, o, "acme", now)); got != "notify dave@acme.com,old-lead@acme.com → lead@acme.com" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -111,10 +111,10 @@ func TestAlertsAndNotify(t *testing.T) {
 	w.AlertAtPercent = []int{50, 90}
 	w.Notify = "lead@acme.com"
 	c := Diff(w, observed(50, 100, 0, pause.Armed), "acme", now)
-	if got := line(c); got != "alerts 80% → 50% 90%, notify dave@acme.com → lead@acme.com" {
+	if got := line(c); got != "alerts 80% → 50% 90%" {
 		t.Fatalf("got %q", got)
 	}
-	if len(c.AddAlerts) != 2 || len(c.RemoveAlerts) != 1 || !c.UpdateAction {
+	if len(c.AddAlerts) != 2 || len(c.RemoveAlerts) != 1 || !c.SyncNotifications {
 		t.Fatalf("got %+v", c)
 	}
 	w = want(50, 100)
@@ -130,21 +130,20 @@ func TestAdditionalNotifyEmailsDiff(t *testing.T) {
 	w.AdditionalNotifyEmails = []string{"ops@example.com", "finance@example.com"}
 	o := observed(50, 100, 0, pause.Paused)
 	c := Diff(w, o, "acme", now)
-	if c.Op != plan.Update || len(c.ResubAlert) != 1 || c.ResubAlert[0] != 80 || !c.UpdateAction || c.Rearm || c.RecreateAction {
+	if c.Op != plan.Update || len(c.ResubAlert) != 1 || c.ResubAlert[0] != 80 || !c.SyncNotifications || c.Rearm {
 		t.Fatalf("adding recipients: %+v", c)
 	}
 	o.Alerts[80] = []string{"finance@example.com", w.Notify, "ops@example.com"}
-	o.ActionSubscribers = []string{"ops@example.com", "finance@example.com", w.Notify}
 	if c := Diff(w, o, "acme", now); c.Op != plan.OK {
 		t.Fatalf("subscriber ordering caused drift: %+v", c)
 	}
 	o.Alerts[80] = []string{w.Notify}
-	if c := Diff(w, o, "acme", now); c.Op != plan.Update || len(c.ResubAlert) != 1 || c.UpdateAction {
+	if c := Diff(w, o, "acme", now); c.Op != plan.Update || len(c.ResubAlert) != 1 || !c.SyncNotifications {
 		t.Fatalf("alert-only drift: %+v", c)
 	}
 	o.Alerts[80] = []string{"finance@example.com", w.Notify, "ops@example.com"}
 	w.AdditionalNotifyEmails = nil
-	if c := Diff(w, o, "acme", now); c.Op != plan.Update || len(c.ResubAlert) != 1 || !c.UpdateAction || c.Rearm {
+	if c := Diff(w, o, "acme", now); c.Op != plan.Update || len(c.ResubAlert) != 1 || !c.SyncNotifications || c.Rearm {
 		t.Fatalf("removing additional recipients: %+v", c)
 	}
 }
@@ -154,33 +153,40 @@ func TestRecipientCaseDifferences(t *testing.T) {
 	w.AdditionalNotifyEmails = []string{"ops@example.com", "finance@example.com"}
 	o := observed(50, 100, 0, pause.Armed)
 	o.Alerts[80] = []string{"OPS@example.com", "FINANCE@example.com", "DAVE@acme.com"}
-	o.ActionSubscribers = []string{"DAVE@acme.com", "OPS@example.com", "FINANCE@example.com"}
 	if c := Diff(w, o, "acme", now); c.Op != plan.OK {
 		t.Fatalf("case-only recipient differences caused drift: %+v", c)
 	}
 	o.Alerts[80] = []string{"OPS@example.com", "DAVE@acme.com"}
-	if c := Diff(w, o, "acme", now); c.Op != plan.Update || len(c.ResubAlert) != 1 || c.UpdateAction {
+	if c := Diff(w, o, "acme", now); c.Op != plan.Update || len(c.ResubAlert) != 1 || !c.SyncNotifications {
 		t.Fatalf("missing recipient not detected: %+v", c)
 	}
-	o.ActionSubscribers = append(o.ActionSubscribers, "arn:aws:sns:us-east-1:111122223333:alerts")
-	if c := Diff(w, o, "acme", now); !c.UpdateAction {
+	o.Alerts[80] = append(o.Alerts[80], "arn:aws:sns:us-east-1:111122223333:alerts")
+	if c := Diff(w, o, "acme", now); !c.SyncNotifications {
 		t.Fatalf("SNS subscriber not detected: %+v", c)
 	}
 }
 
-func TestRecreateNeedsYes(t *testing.T) {
-	o := observed(50, 100, 0, pause.Armed)
-	o.ActionShapeOK = false
-	c := Diff(want(50, 100), o, "acme", now)
-	if !c.NeedsYes || !c.RecreateAction {
-		t.Fatalf("got %+v", c)
+func TestMigrateLegacyAction(t *testing.T) {
+	for _, st := range []pause.State{pause.Armed, pause.Paused, pause.Off} {
+		t.Run(string(st), func(t *testing.T) {
+			o := Observed{
+				RoleExists: true, RoleID: "acme", BudgetExists: true, BudgetID: "acme", Limit: 50, FilterOK: true,
+				Alerts: map[int][]string{80: {"dave@acme.com"}}, ActionExists: true, ActionID: "a1",
+				ActionShapeOK: true, ActionThreshold: 100, ActionSubscribers: []string{"dave@acme.com"},
+				Pause: pause.Status{State: st},
+			}
+			c := Diff(want(50, 100), o, "acme", now)
+			if c.Op != plan.Update || !c.MigrateAction || !c.SyncNotifications || c.NeedsYes {
+				t.Fatalf("got %+v", c)
+			}
+		})
 	}
 }
 
 func TestMissingBudget(t *testing.T) {
 	o := Observed{RoleExists: true, RoleID: "acme"}
 	c := Diff(want(50, 100), o, "acme", now)
-	if c.Op != plan.Update || !c.CreateBudget || !strings.Contains(line(c), "new pause action starts armed") {
+	if c.Op != plan.Update || !c.CreateBudget || !strings.Contains(line(c), "new pause starts armed") {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -271,17 +277,17 @@ func TestDiffActionIAMUsers(t *testing.T) {
 		line           string
 		pause, unpause []string
 	}{
-		{"added", w, iamOK, nil, pause.Armed, "pause action IAM users none → dave.dev", nil, nil},
-		{"added while paused", w, iamOK, nil, pause.Paused, "pause action IAM users none → dave.dev  (paused: the deny follows the IAM user change)", []string{"dave.dev"}, nil},
-		{"removed while paused by hand", want(50, 100), IAMUserState{}, []string{"dave.dev"}, pause.PausedByHand, "pause action IAM users dave.dev → none  (paused: the deny follows the IAM user change)", nil, []string{"dave.dev"}},
+		{"added", w, iamOK, nil, pause.Armed, "", nil, nil},
+		{"added while paused", w, iamOK, nil, pause.Paused, "  (paused: the deny follows the IAM user change)", []string{"dave.dev"}, nil},
+		{"removed while paused by hand", want(50, 100), IAMUserState{}, []string{"dave.dev"}, pause.PausedByHand, "  (paused: the deny follows the IAM user change)", nil, []string{"dave.dev"}},
 		{"IAM user missing", w, IAMUserState{}, nil, pause.Armed, "", nil, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			o := observed(50, 100, 0, tc.st)
-			o.IAM, o.ActionUsers = tc.iam, tc.have
+			o.IAM, o.RoleIAMUsers = tc.iam, tc.have
 			c := Diff(tc.want, o, "acme", now)
-			if got := line(c); got != tc.line || c.UpdateAction != (tc.line != "") ||
+			if got := line(c); got != tc.line ||
 				strings.Join(c.PauseIAMUsers, ",") != strings.Join(tc.pause, ",") || strings.Join(c.UnpauseIAMUsers, ",") != strings.Join(tc.unpause, ",") {
 				t.Fatalf("got %q %+v", got, c)
 			}

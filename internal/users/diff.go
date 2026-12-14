@@ -16,9 +16,10 @@ import (
 
 // Observed is a user's current state in AWS, in plain values so Diff can be tested.
 type Observed struct {
-	RoleExists bool
-	RoleID     string
-	RoleDrift  []string
+	RoleExists   bool
+	RoleID       string
+	RoleDrift    []string
+	RoleIAMUsers []string
 
 	BudgetExists  bool
 	BudgetID      string
@@ -26,15 +27,20 @@ type Observed struct {
 	FilterOK      bool
 	Spend         float64
 	Forecast      float64
-	Alerts        map[int][]string // alert threshold % → subscriber addresses
+	Alerts        map[int][]string // alert threshold % → non-pause subscriber addresses
 	ExtraNotified int              // notifications that aren't alerts bedrock-admin makes
 
+	PauseNotifyExists    bool  // SNS pause notification for bedrock-pause-<id> exists
+	PauseThreshold       int   // threshold % of the SNS pause notification
+	ExtraPauseThresholds []int // duplicate SNS pause notifications to clean up
+
+	// Legacy Budget Action fields (present only until the user is migrated to SNS pausing).
 	ActionExists      bool
 	ActionID          string
-	ActionShapeOK     bool // type, policy, role, execution role, approval, ACTUAL, PERCENTAGE
+	ActionShapeOK     bool
 	ActionThreshold   int
 	ActionSubscribers []string
-	ActionUsers       []string // IAM users the action denies
+	ActionUsers       []string // IAM users the legacy action denies
 
 	Pause pause.Status
 
@@ -50,15 +56,15 @@ type Change struct {
 	NeedsYes bool
 
 	FixIAMUser bool
-	// ActionUsers is the IAM users the pause action should deny.
+	// ActionUsers is the IAM users associated with this user's role.
 	ActionUsers []string
-	// PauseIAMUsers and UnpauseIAMUsers keep a paused user's IAM users in step with the action.
+	// PauseIAMUsers and UnpauseIAMUsers keep a paused user's IAM users in step with iam_user changes.
 	PauseIAMUsers, UnpauseIAMUsers []string
 
 	CreateRole, FixRole                 bool
 	CreateBudget, UpdateBudget          bool
-	CreateAction, UpdateAction          bool
-	RecreateAction                      bool
+	SyncNotifications                   bool
+	MigrateAction                       bool
 	AddAlerts, RemoveAlerts, ResubAlert []int
 	Rearm                               bool
 	RearmReason                         string
@@ -145,7 +151,7 @@ func diffRoleAndBudget(want config.Resolved, o Observed, id string, now time.Tim
 		c.Op, c.CreateRole = plan.Create, true
 		c.Details = []string{"onboard, limit " + USD(want.LimitUSD)}
 		if !o.BudgetExists {
-			c.CreateBudget, c.CreateAction = true, true
+			c.CreateBudget = true
 			return c
 		}
 	} else if len(o.RoleDrift) > 0 {
@@ -153,9 +159,9 @@ func diffRoleAndBudget(want config.Resolved, o Observed, id string, now time.Tim
 		c.Details = append(c.Details, o.RoleDrift...)
 	}
 	if !o.BudgetExists {
-		c.CreateBudget, c.CreateAction = true, true
+		c.CreateBudget = true
 		c.Details = append(c.Details, "budget missing, create it")
-		c.Notes = append(c.Notes, "new pause action starts armed")
+		c.Notes = append(c.Notes, "new pause starts armed")
 		c.Op = plan.Update
 		return c
 	}
@@ -191,8 +197,10 @@ func diffRoleAndBudget(want config.Resolved, o Observed, id string, now time.Tim
 		subs, ok := o.Alerts[p]
 		if !ok {
 			c.AddAlerts = append(c.AddAlerts, p)
+			c.SyncNotifications = true
 		} else if !sameSubscribers(subs, recipients) {
 			c.ResubAlert = append(c.ResubAlert, p)
+			c.SyncNotifications = true
 			addPrevious(subs)
 			notifyChanged = true
 		}
@@ -200,44 +208,57 @@ func diffRoleAndBudget(want config.Resolved, o Observed, id string, now time.Tim
 	for _, p := range have {
 		if !slices.Contains(want.AlertAtPercent, p) {
 			c.RemoveAlerts = append(c.RemoveAlerts, p)
+			c.SyncNotifications = true
 		}
 	}
 
 	thresholdChanged := false
 	switch {
-	case !o.ActionExists:
-		c.CreateAction = true
-		c.Details = append(c.Details, "pause action missing, create it")
-		c.Notes = append(c.Notes, "new pause action starts armed")
-	case !o.ActionShapeOK:
-		c.RecreateAction, c.NeedsYes = true, true
-		c.Details = append(c.Details, "pause action changed outside the file, recreate it")
-		c.Notes = append(c.Notes, "recreating re-arms it")
-	default:
+	case !o.PauseNotifyExists && o.ActionExists:
+		c.SyncNotifications = true
+		c.MigrateAction = true
 		if o.ActionThreshold != want.PauseAtPercent {
-			thresholdChanged, c.UpdateAction = true, true
+			thresholdChanged = true
 			c.Details = append(c.Details, fmt.Sprintf("pause_at %d%% → %d%%", o.ActionThreshold, want.PauseAtPercent))
 		}
-		if !sameSubscribers(o.ActionSubscribers, recipients) {
-			c.UpdateAction, notifyChanged = true, true
-			addPrevious(o.ActionSubscribers)
+		c.Details = append(c.Details, "migrate pause from Budget Action to SNS")
+	case !o.PauseNotifyExists:
+		c.SyncNotifications = true
+		c.Details = append(c.Details, "pause notification missing, create it")
+		c.Notes = append(c.Notes, "new pause starts armed")
+	default:
+		if o.PauseThreshold != want.PauseAtPercent {
+			thresholdChanged = true
+			c.SyncNotifications = true
+			c.Details = append(c.Details, fmt.Sprintf("pause_at %d%% → %d%%", o.PauseThreshold, want.PauseAtPercent))
 		}
-		if wantUsers := actionUsers(want, o.IAM, id); !slices.Equal(o.ActionUsers, wantUsers) {
-			c.UpdateAction = true
-			c.Details = append(c.Details, "pause action IAM users "+userList(o.ActionUsers)+" → "+userList(wantUsers))
-			if o.Pause.State == pause.Paused || o.Pause.State == pause.PausedByHand {
-				for _, u := range wantUsers {
-					if !slices.Contains(o.ActionUsers, u) {
-						c.PauseIAMUsers = append(c.PauseIAMUsers, u)
-					}
-				}
-				for _, u := range o.ActionUsers {
-					if !slices.Contains(wantUsers, u) {
-						c.UnpauseIAMUsers = append(c.UnpauseIAMUsers, u)
-					}
-				}
-				c.Notes = append(c.Notes, "paused: the deny follows the IAM user change")
+		if len(o.ExtraPauseThresholds) > 0 {
+			c.SyncNotifications = true
+			c.Details = append(c.Details, "remove duplicate pause notifications")
+		}
+		if o.ActionExists {
+			c.MigrateAction = true
+			c.Details = append(c.Details, "remove legacy budget action")
+		}
+	}
+
+	haveUsers := o.RoleIAMUsers
+	if len(haveUsers) == 0 {
+		haveUsers = o.ActionUsers
+	}
+	if wantUsers := actionUsers(want, o.IAM, id); !slices.Equal(haveUsers, wantUsers) && (o.Pause.State == pause.Paused || o.Pause.State == pause.PausedByHand) {
+		for _, u := range wantUsers {
+			if !slices.Contains(haveUsers, u) {
+				c.PauseIAMUsers = append(c.PauseIAMUsers, u)
 			}
+		}
+		for _, u := range haveUsers {
+			if !slices.Contains(wantUsers, u) {
+				c.UnpauseIAMUsers = append(c.UnpauseIAMUsers, u)
+			}
+		}
+		if len(c.PauseIAMUsers) > 0 || len(c.UnpauseIAMUsers) > 0 {
+			c.Notes = append(c.Notes, "paused: the deny follows the IAM user change")
 		}
 	}
 	if notifyChanged {
@@ -246,7 +267,7 @@ func diffRoleAndBudget(want config.Resolved, o Observed, id string, now time.Tim
 		}
 	}
 
-	if (limitChanged || thresholdChanged) && o.ActionExists && o.ActionShapeOK {
+	if (limitChanged || thresholdChanged) && (o.PauseNotifyExists || o.ActionExists) {
 		c.Notes = append(c.Notes, triggerNotes(&c, want, o, limitChanged, thresholdChanged, now)...)
 	}
 

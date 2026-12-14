@@ -14,6 +14,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/budgets"
 	btypes "github.com/aws/aws-sdk-go-v2/service/budgets/types"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
+	itypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 
 	"github.com/SUSE/bedrock-toolkit/internal/account"
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
@@ -168,6 +170,11 @@ func (e *Env) Observe(ctx context.Context, u config.Resolved) (Observed, error) 
 		return o, err
 	}
 	o.RoleExists, o.RoleID, o.RoleDrift = st.Exists, st.ID(), st.Drift
+	if o.RoleExists {
+		if o.RoleIAMUsers, err = e.Pause.RoleIAMUsers(ctx, u.RoleName); err != nil {
+			return o, fmt.Errorf("reading trust policy of %s: %w", u.RoleName, err)
+		}
+	}
 	if u.IAMUser != "" {
 		if o.IAM, err = e.observeIAMUser(ctx, u.IAMUser); err != nil {
 			return o, err
@@ -204,7 +211,29 @@ func (e *Env) Observe(ctx context.Context, u config.Resolved) (Observed, error) 
 		if err != nil {
 			return o, err
 		}
-		o.Alerts[int(n.Threshold)] = subscribers(s.Subscribers)
+		p := int(n.Threshold)
+		var other []string
+		hasPause := false
+		for _, sub := range s.Subscribers {
+			addr := aws.ToString(sub.Address)
+			if sub.SubscriptionType == btypes.SubscriptionTypeSns && pause.IsPauseTopicArn(addr, acct, e.Cfg.ID) {
+				hasPause = true
+				continue
+			}
+			other = append(other, addr)
+		}
+		sort.Strings(other)
+		if hasPause {
+			if !o.PauseNotifyExists {
+				o.PauseNotifyExists = true
+				o.PauseThreshold = p
+			} else {
+				o.ExtraPauseThresholds = append(o.ExtraPauseThresholds, p)
+			}
+		}
+		if len(other) > 0 {
+			o.Alerts[p] = other
+		}
 	}
 	a, err := e.Pause.Action(ctx, u.BudgetName)
 	if err != nil {
@@ -222,7 +251,7 @@ func (e *Env) Observe(ctx context.Context, u config.Resolved) (Observed, error) 
 		}
 	}
 	if o.RoleExists {
-		if o.Pause, err = e.Pause.StatusFor(ctx, u.RoleName, u.BudgetName, a); err != nil {
+		if o.Pause, err = e.Pause.StatusForNotify(ctx, u.RoleName, u.BudgetName, o.PauseNotifyExists, a); err != nil {
 			return o, err
 		}
 	}
@@ -260,12 +289,6 @@ func actionShapeOK(a btypes.Action, acct, id, role string) bool {
 		a.ActionThreshold != nil && a.ActionThreshold.ActionThresholdType == btypes.ThresholdTypePercentage &&
 		aws.ToString(a.ExecutionRoleArn) == policy.BudgetActionsRoleArn(acct, id) &&
 		slices.Equal(d.Roles, []string{role}) && len(d.Groups) == 0
-}
-
-// actionDefinition denies the personal role and the IAM users.
-func (e *Env) actionDefinition(u config.Resolved, iamUsers []string) *btypes.Definition {
-	return &btypes.Definition{IamActionDefinition: &btypes.IamActionDefinition{
-		PolicyArn: aws.String(policy.DenyPolicyArn(e.C.Account, e.Cfg.ID)), Roles: []string{u.RoleName}, Users: iamUsers}}
 }
 
 // Plan returns one item per configured user, then one per managed user to remove and per
@@ -333,7 +356,40 @@ func (e *Env) Plan(ctx context.Context, noDelete bool) ([]*plan.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, iamUsers...), nil
+	out = append(out, iamUsers...)
+	if legacy, err := e.planLegacyActionsRoleCleanup(ctx); err != nil {
+		return nil, err
+	} else if legacy != nil {
+		out = append(out, legacy)
+	}
+	return out, nil
+}
+
+// planLegacyActionsRoleCleanup plans removing the legacy bedrock-budget-actions-<id> role after
+// all users have migrated off AWS Budget Actions.
+func (e *Env) planLegacyActionsRoleCleanup(ctx context.Context) (*plan.Item, error) {
+	name := policy.BudgetActionsRole(e.Cfg.ID)
+	st, err := iamrole.Observe(ctx, e.C.IAM, iamrole.Spec{Name: name, Path: policy.Path})
+	if err != nil || !st.Exists || st.ID() != e.Cfg.ID {
+		return nil, err
+	}
+	return &plan.Item{
+		Section: "account",
+		Step:    "1.3",
+		Target:  "legacy budget actions role " + name,
+		Op:      plan.Delete,
+		Details: []string{"remove (replaced by SNS pause topic)"},
+		Apply: func(ctx context.Context) error {
+			rem, err := e.Pause.LegacyPauseActions(ctx)
+			if err != nil {
+				return fmt.Errorf("checking remaining legacy budget actions: %w", err)
+			}
+			if len(rem) > 0 {
+				return fmt.Errorf("cannot remove %s yet: %d legacy budget action(s) still remain", name, len(rem))
+			}
+			return iamrole.Delete(ctx, e.C.IAM, name)
+		},
+	}, nil
 }
 
 func (e *Env) wantBudget(u config.Resolved) *btypes.Budget {
@@ -360,10 +416,10 @@ func emailSubscriber(addr string) *btypes.Subscriber {
 	return &btypes.Subscriber{SubscriptionType: btypes.SubscriptionTypeEmail, Address: aws.String(addr)}
 }
 
-func emailSubscribers(addresses []string) []btypes.Subscriber {
+func subscribersFor(addresses []string) []btypes.Subscriber {
 	out := make([]btypes.Subscriber, 0, len(addresses))
 	for _, addr := range addresses {
-		out = append(out, *emailSubscriber(addr))
+		out = append(out, *subscriber(addr))
 	}
 	return out
 }
@@ -390,7 +446,7 @@ func (e *Env) reconcileSubscribers(ctx context.Context, budget string, p int, ha
 	})
 	for len(add) > 0 && len(remove) > 0 {
 		if _, err := e.C.Budgets.UpdateSubscriber(ctx, &budgets.UpdateSubscriberInput{AccountId: acct, BudgetName: bn,
-			Notification: n, OldSubscriber: subscriber(remove[0]), NewSubscriber: emailSubscriber(add[0])}); err != nil {
+			Notification: n, OldSubscriber: subscriber(remove[0]), NewSubscriber: subscriber(add[0])}); err != nil {
 			return err
 		}
 		add, remove = add[1:], remove[1:]
@@ -401,7 +457,7 @@ func (e *Env) reconcileSubscribers(ctx context.Context, budget string, p int, ha
 			return err
 		}
 	}
-	for _, sub := range emailSubscribers(add) {
+	for _, sub := range subscribersFor(add) {
 		if _, err := e.C.Budgets.CreateSubscriber(ctx, &budgets.CreateSubscriberInput{AccountId: acct, BudgetName: bn,
 			Notification: n, Subscriber: &sub}); err != nil {
 			return err
@@ -410,16 +466,82 @@ func (e *Env) reconcileSubscribers(ctx context.Context, budget string, p int, ha
 	return nil
 }
 
-func retryable(err error) bool {
-	// A new role (or the budget actions role) can take a few seconds to be usable.
-	return strings.Contains(err.Error(), "role") || awsx.IsAccessDenied(err)
+// wantNotifications builds the merged map of threshold % -> subscriber addresses (EMAIL alerts
+// plus the setup's SNS pause topic at PauseAtPercent).
+func wantNotifications(u config.Resolved, topicArn string) map[int][]string {
+	out := map[int][]string{}
+	recipients := u.NotifyEmails()
+	for _, p := range u.AlertAtPercent {
+		out[p] = append(out[p], recipients...)
+	}
+	if u.PauseAtPercent > 0 && topicArn != "" {
+		out[u.PauseAtPercent] = append(out[u.PauseAtPercent], topicArn)
+	}
+	return out
+}
+
+// haveNotifications reconstructs the current threshold % -> subscriber addresses map from Observed.
+func haveNotifications(o Observed, topicArn string) map[int][]string {
+	out := map[int][]string{}
+	for p, subs := range o.Alerts {
+		out[p] = slices.Clone(subs)
+	}
+	if o.PauseNotifyExists && topicArn != "" {
+		out[o.PauseThreshold] = append(out[o.PauseThreshold], topicArn)
+		for _, p := range o.ExtraPauseThresholds {
+			out[p] = append(out[p], topicArn)
+		}
+	}
+	return out
+}
+
+func sortedThresholds(m map[int][]string) []int {
+	out := make([]int, 0, len(m))
+	for p := range m {
+		out = append(out, p)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func (e *Env) syncNotifications(ctx context.Context, u config.Resolved, o Observed, topicArn string) error {
+	acct, bn := aws.String(e.C.Account), aws.String(u.BudgetName)
+	have := haveNotifications(o, topicArn)
+	want := wantNotifications(u, topicArn)
+
+	// Create and update wanted notifications first (so the SNS pause subscriber is active before
+	// removing any old threshold or legacy Budget Action).
+	for _, p := range sortedThresholds(want) {
+		if _, exists := have[p]; !exists {
+			if _, err := e.C.Budgets.CreateNotification(ctx, &budgets.CreateNotificationInput{
+				AccountId: acct, BudgetName: bn,
+				Notification: alert(p), Subscribers: subscribersFor(want[p]),
+			}); err != nil {
+				return fmt.Errorf("adding the %d%% notification of %s: %w", p, u.BudgetName, err)
+			}
+			continue
+		}
+		if !sameSubscribers(have[p], want[p]) {
+			if err := e.reconcileSubscribers(ctx, u.BudgetName, p, have[p], want[p]); err != nil {
+				return fmt.Errorf("updating subscribers for the %d%% notification of %s: %w", p, u.BudgetName, err)
+			}
+		}
+	}
+	for _, p := range sortedThresholds(have) {
+		if _, needed := want[p]; !needed {
+			if _, err := e.C.Budgets.DeleteNotification(ctx, &budgets.DeleteNotificationInput{
+				AccountId: acct, BudgetName: bn, Notification: alert(p),
+			}); err != nil {
+				return fmt.Errorf("removing the %d%% notification of %s: %w", p, u.BudgetName, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (e *Env) apply(ctx context.Context, u config.Resolved, o Observed, c Change) error {
 	acct := aws.String(e.C.Account)
-	bn := aws.String(u.BudgetName)
-	recipients := u.NotifyEmails()
-	subs := emailSubscribers(recipients)
+	topicArn := policy.PauseTopicArn(e.Cfg.Region, e.C.Account, e.Cfg.ID)
 	spec := RoleSpec(e.Cfg, e.C.Account, u)
 	if c.CreateRole {
 		if err := iamrole.Create(ctx, e.C.IAM, spec); err != nil {
@@ -435,9 +557,13 @@ func (e *Env) apply(ctx context.Context, u config.Resolved, o Observed, c Change
 		}
 	}
 	if c.CreateBudget {
+		want := wantNotifications(u, topicArn)
 		var ns []btypes.NotificationWithSubscribers
-		for _, p := range u.AlertAtPercent {
-			ns = append(ns, btypes.NotificationWithSubscribers{Notification: alert(p), Subscribers: subs})
+		for _, p := range sortedThresholds(want) {
+			ns = append(ns, btypes.NotificationWithSubscribers{
+				Notification: alert(p),
+				Subscribers:  subscribersFor(want[p]),
+			})
 		}
 		if _, err := e.C.Budgets.CreateBudget(ctx, &budgets.CreateBudgetInput{AccountId: acct, Budget: e.wantBudget(u),
 			NotificationsWithSubscribers: ns,
@@ -450,45 +576,14 @@ func (e *Env) apply(ctx context.Context, u config.Resolved, o Observed, c Change
 			return fmt.Errorf("updating budget %s: %w", u.BudgetName, err)
 		}
 	}
-	for _, p := range c.RemoveAlerts {
-		if _, err := e.C.Budgets.DeleteNotification(ctx, &budgets.DeleteNotificationInput{AccountId: acct, BudgetName: bn, Notification: alert(p)}); err != nil {
-			return fmt.Errorf("removing the %d%% alert of %s: %w", p, u.BudgetName, err)
+	if c.SyncNotifications && !c.CreateBudget {
+		if err := e.syncNotifications(ctx, u, o, topicArn); err != nil {
+			return err
 		}
 	}
-	for _, p := range c.AddAlerts {
-		if _, err := e.C.Budgets.CreateNotification(ctx, &budgets.CreateNotificationInput{AccountId: acct, BudgetName: bn,
-			Notification: alert(p), Subscribers: subs}); err != nil {
-			return fmt.Errorf("adding the %d%% alert of %s: %w", p, u.BudgetName, err)
-		}
-	}
-	for _, p := range c.ResubAlert {
-		if err := e.reconcileSubscribers(ctx, u.BudgetName, p, o.Alerts[p], recipients); err != nil {
-			return fmt.Errorf("updating recipients for the %d%% alert of %s: %w", p, u.BudgetName, err)
-		}
-	}
-	threshold := &btypes.ActionThreshold{ActionThresholdValue: float64(u.PauseAtPercent), ActionThresholdType: btypes.ThresholdTypePercentage}
-	if c.RecreateAction {
-		if _, err := e.C.Budgets.DeleteBudgetAction(ctx, &budgets.DeleteBudgetActionInput{AccountId: acct, BudgetName: bn,
-			ActionId: aws.String(o.ActionID)}); err != nil {
-			return fmt.Errorf("removing the pause action of %s: %w", u.BudgetName, err)
-		}
-	}
-	if c.CreateAction || c.RecreateAction {
-		in := &budgets.CreateBudgetActionInput{AccountId: acct, BudgetName: bn, NotificationType: btypes.NotificationTypeActual,
-			ActionType: btypes.ActionTypeIam, ActionThreshold: threshold,
-			Definition:       e.actionDefinition(u, c.ActionUsers),
-			ExecutionRoleArn: aws.String(policy.BudgetActionsRoleArn(e.C.Account, e.Cfg.ID)), ApprovalModel: btypes.ApprovalModelAuto,
-			Subscribers: subs}
-		err := iamrole.Retry(ctx, 60*time.Second, retryable, func() error { _, err := e.C.Budgets.CreateBudgetAction(ctx, in); return err })
-		if err != nil {
-			return fmt.Errorf("creating the pause action of %s: %w", u.BudgetName, err)
-		}
-	}
-	if c.UpdateAction {
-		if _, err := e.C.Budgets.UpdateBudgetAction(ctx, &budgets.UpdateBudgetActionInput{AccountId: acct, BudgetName: bn,
-			ActionId: aws.String(o.ActionID), ActionThreshold: threshold, Subscribers: subs,
-			Definition: e.actionDefinition(u, c.ActionUsers)}); err != nil {
-			return fmt.Errorf("updating the pause action of %s: %w", u.BudgetName, err)
+	if c.MigrateAction && o.ActionExists {
+		if err := e.migrateLegacyAction(ctx, u, o, c); err != nil {
+			return err
 		}
 	}
 	if c.FixIAMUser {
@@ -503,9 +598,61 @@ func (e *Env) apply(ctx context.Context, u config.Resolved, o Observed, c Change
 		return err
 	}
 	if c.Rearm {
-		if err := e.Pause.UnpauseAndRearm(ctx, u.RoleName, u.BudgetName, o.ActionID, "bedrock-admin apply ("+
+		actionID := o.ActionID
+		if c.MigrateAction {
+			actionID = ""
+		}
+		if err := e.Pause.UnpauseAndRearm(ctx, u.RoleName, u.BudgetName, actionID, c.ActionUsers, "bedrock-admin apply ("+
 			awsx.Identity(e.C.CallerArn)+")", c.RearmReason); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// migrateLegacyAction stamps equivalent role tags for a paused or off legacy Budget Action before
+// deleting it, so migration has zero gap.
+func (e *Env) migrateLegacyAction(ctx context.Context, u config.Resolved, o Observed, c Change) error {
+	wasPaused := btypes.ActionStatus(o.Pause.ActionStatus) == btypes.ActionStatusExecutionSuccess
+	wasOff := btypes.ActionStatus(o.Pause.ActionStatus) == btypes.ActionStatusReverseSuccess
+	iamUsers := c.ActionUsers
+	if len(iamUsers) == 0 {
+		iamUsers = o.ActionUsers
+	}
+
+	var pausedAt time.Time
+	if wasPaused && !c.Rearm {
+		pausedAt = o.Pause.PausedAt
+		if pausedAt.IsZero() {
+			pausedAt = e.now()
+		}
+		if err := e.Pause.BudgetPause(ctx, u.RoleName, iamUsers, pausedAt); err != nil {
+			return fmt.Errorf("stamping budget pause tag before migrating %s: %w", u.BudgetName, err)
+		}
+	} else if wasOff {
+		if _, err := e.C.IAM.TagRole(ctx, &iam.TagRoleInput{
+			RoleName: aws.String(u.RoleName),
+			Tags: []itypes.Tag{{
+				Key:   aws.String(pause.TagUnpausedForMonth),
+				Value: aws.String(e.now().UTC().Format("2006-01")),
+			}},
+		}); err != nil {
+			return fmt.Errorf("stamping unpaused-for-month tag before migrating %s: %w", u.BudgetName, err)
+		}
+	}
+
+	if _, err := e.C.Budgets.DeleteBudgetAction(ctx, &budgets.DeleteBudgetActionInput{
+		AccountId:  aws.String(e.C.Account),
+		BudgetName: aws.String(u.BudgetName),
+		ActionId:   aws.String(o.ActionID),
+	}); err != nil {
+		return fmt.Errorf("removing legacy pause action of %s: %w", u.BudgetName, err)
+	}
+
+	// Belt-and-suspenders: ensure bedrock-deny stays attached if the user was paused.
+	if wasPaused && !c.Rearm {
+		if err := e.Pause.BudgetPause(ctx, u.RoleName, iamUsers, pausedAt); err != nil {
+			return fmt.Errorf("confirming pause policy after migrating %s: %w", u.BudgetName, err)
 		}
 	}
 	return nil

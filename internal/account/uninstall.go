@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
@@ -115,18 +116,42 @@ func (e *Env) Uninstall(ctx context.Context, deleteData bool) ([]*plan.Item, err
 	} else {
 		return nil, err
 	}
-	for _, r := range []struct{ step, label, name string }{
-		{"1.8", "web search role ", policy.WebSearchRole(e.Cfg.ID)},
-		{"1.4", "scheduler role ", policy.SchedulerRole(e.Cfg.ID)},
-		{"1.4", "Lambda role ", policy.LambdaRole(e.Cfg.ID)},
-		{"1.3", "budget actions role ", policy.BudgetActionsRole(e.Cfg.ID)},
+	topicName := policy.PauseTopicName(e.Cfg.ID)
+	topicArn := policy.PauseTopicArn(e.Cfg.Region, e.C.Account, e.Cfg.ID)
+	if _, err := e.C.SNS.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{TopicArn: aws.String(topicArn)}); err == nil {
+		tags, err := e.C.SNS.ListTagsForResource(ctx, &sns.ListTagsForResourceInput{ResourceArn: aws.String(topicArn)})
+		if err != nil {
+			return nil, err
+		}
+		var ownerID string
+		for _, t := range tags.Tags {
+			if aws.ToString(t.Key) == policy.IDTag {
+				ownerID = aws.ToString(t.Value)
+			}
+		}
+		del("1.3", "pause topic "+topicName, ownerID, func(ctx context.Context) error {
+			return deletePauseTopic(ctx, e.C.SNS, topicArn)
+		})
+	} else if awsx.IsNotFound(err) {
+		missing("1.3", "pause topic "+topicName)
+	} else {
+		return nil, err
+	}
+	for _, r := range []struct {
+		step, label, name string
+		optional          bool
+	}{
+		{"1.8", "web search role ", policy.WebSearchRole(e.Cfg.ID), !e.Cfg.WebSearch.Enabled},
+		{"1.4", "scheduler role ", policy.SchedulerRole(e.Cfg.ID), false},
+		{"1.4", "Lambda role ", policy.LambdaRole(e.Cfg.ID), false},
+		{"1.3", "legacy budget actions role ", policy.BudgetActionsRole(e.Cfg.ID), true},
 	} {
 		st, err := iamrole.Observe(ctx, e.C.IAM, iamrole.Spec{Name: r.name, Path: policy.Path})
 		if err != nil {
 			return nil, err
 		}
 		if !st.Exists {
-			if r.name != policy.WebSearchRole(e.Cfg.ID) || e.Cfg.WebSearch.Enabled {
+			if !r.optional {
 				missing(r.step, r.label+r.name)
 			}
 			continue

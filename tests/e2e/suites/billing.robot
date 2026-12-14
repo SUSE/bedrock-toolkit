@@ -47,8 +47,7 @@ Phase 2: Paused
     FOR    ${x}    IN    a    b    d
         ${role}=    Role Of    ${x}
         Deny Policy Should Be Attached    ${role}
-        ${budget}=    Budget Of    ${x}
-        Budget Action Should Be    ${budget}    status=EXECUTION_SUCCESS
+        Pause State Should Be    ${x}    paused
     END
     Model Call Should Be Denied    user:a    explicit=True
     Pause State Should Be    c    armed
@@ -75,7 +74,7 @@ Phase 2: Paused
     Apply
     Pause State Should Be    b    armed
     ${budget}=    Budget Of    b
-    Budget Action Should Be    ${budget}    threshold=200    status=STANDBY
+    Budget Pause Threshold Should Be    ${budget}    200
     Wait Until Keyword Succeeds    3 min    10 s    Model Call Should Work    user:b
 
     # The monthly Lambda re-arms everyone who is paused or off and saves the snapshot.

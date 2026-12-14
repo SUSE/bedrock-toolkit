@@ -1,5 +1,5 @@
 *** Settings ***
-Documentation       Personal roles, budgets and pause actions: onboarding, changes in place, offboarding,
+Documentation       Personal roles, budgets and SNS pause notifications: onboarding, changes in place, offboarding,
 ...                 manual pause and unpause, users, and the monthly Lambda. The run's own setup (id e2e<hex>).
 Resource            ../resources/common.resource
 Suite Setup         Start AWS Run
@@ -47,9 +47,7 @@ A User's Own Product Retags Only That Role
     Apply
     Role Tag Should Be    ${c}    product    ${PRODUCT}
 
-Changes Keep The Same Budget And Action
-    ${budget}=    Budget Of    b
-    ${before}=    Budget Action Id    ${budget}
+Changes Update Limit And Pause Threshold In Place
     Set User    b    limit_usd    5
     Set User    b    pause_at_percent    150
     Set User    b    alert_at_percent    [70, 90]
@@ -58,18 +56,6 @@ Changes Keep The Same Budget And Action
     Should Contain    ${details}    limit 3 → 5
     Should Contain    ${details}    pause_at 120% → 150%
     Should Not Be True    ${i.get("needs_yes", False)}
-    Apply
-    User Should Be Set Up    b    5    150    70    90
-    ${after}=    Budget Action Id    ${budget}
-    Should Be Equal    ${after}    ${before}    the pause action was recreated
-
-Plan Flags A Change That Recreates The Action
-    Change Budget Action Directly    b
-    ${i}=    User Plan Op Should Be    b    update
-    Should Contain    ${i}[details]    pause action changed outside the file, recreate it
-    Should Be Equal    ${i}[needs_yes]    ${True}
-    ${r}=    Admin    apply    rc=1    output=result
-    Should Contain    ${r.stderr}    need --yes
     Apply
     User Should Be Set Up    b    5    150    70    90
 

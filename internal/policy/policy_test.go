@@ -68,6 +68,27 @@ func TestWebSearchPolicies(t *testing.T) {
 			t.Fatalf("self-read %s missing: %s", want, off)
 		}
 	}
+	if !strings.Contains(off, "budgets:DescribeNotificationsForBudget") || !strings.Contains(off, "budgets:DescribeSubscribersForNotification") {
+		t.Fatalf("user budget notification read missing: %s", off)
+	}
+	tp := PauseTopicPolicy(PauseTopicArn("us-east-1", "123456789012", "t"), "123456789012", "t")
+	for _, want := range []string{"budgets.amazonaws.com", "sns:Publish", `"aws:SourceAccount":"123456789012"`, `"arn:aws:budgets::123456789012:budget/bedrock-t-*"`, PauseTopicArn("us-east-1", "123456789012", "t")} {
+		if !strings.Contains(tp, want) {
+			t.Fatalf("PauseTopicPolicy missing %s: %s", want, tp)
+		}
+	}
+	if got := UserTrustIAMUser(UserTrust("123456789012", "a@b.com", "alice.dev")); got != "alice.dev" {
+		t.Fatalf("UserTrustIAMUser = %q, want alice.dev", got)
+	}
+	if got := UserTrustIAMUser(UserTrust("123456789012", "a@b.com", "")); got != "" {
+		t.Fatalf("UserTrustIAMUser without IAM user = %q", got)
+	}
+	lp := LambdaPermissions("us-east-1", "123456789012", "t", "bkt", "bedrock-admin/snapshots/", "bedrock-admin/cur", "")
+	for _, want := range []string{"iam:ListRoles", "iam:TagRole", "iam:UntagRole", "iam:AttachRolePolicy", "iam:DetachRolePolicy", "budgets:DescribeNotificationsForBudget"} {
+		if !strings.Contains(lp, want) {
+			t.Fatalf("LambdaPermissions missing %s: %s", want, lp)
+		}
+	}
 	if !strings.Contains(on, `"arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/bedrock-web-search-t-*"`) || !strings.Contains(on, "bedrock-agentcore:ListGateways") || !strings.Contains(on, "bedrock-agentcore:GetGateway") {
 		t.Fatalf("web search on: %s", on)
 	}
@@ -157,7 +178,7 @@ func TestUserInvokePartnerModels(t *testing.T) {
 
 func TestNames(t *testing.T) {
 	id := strings.Repeat("x", 20)
-	for _, n := range []string{DenyPolicyName(id), BudgetActionsRole(id), LambdaRole(id), SchedulerRole(id), WebSearchRole(id),
+	for _, n := range []string{DenyPolicyName(id), BudgetActionsRole(id), PauseTopicName(id), LambdaRole(id), SchedulerRole(id), WebSearchRole(id),
 		UserRoleName(id, strings.Repeat("n", 30))} {
 		if len(n) > 64 {
 			t.Errorf("%s: %d characters, IAM allows 64", n, len(n))

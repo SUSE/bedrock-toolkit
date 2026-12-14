@@ -1,7 +1,7 @@
 *** Settings ***
 Documentation       A user who signs in with an IAM user's access key instead of SSO: apply tags the IAM
 ...                 user owner like the personal role (so the budget counts its spend), attaches
-...                 bedrock-iam-users-<id> (Step 1.9) and adds it to the pause action; bedrock setup
+...                 bedrock-iam-users-<id> (Step 1.9) and admits it in the role's trust policy; bedrock setup
 ...                 --source-profile reads the email from the owner tag and writes a working profile;
 ...                 the access key itself can't call models, even with its own Bedrock Allow; a pause denies the IAM user and its personal role; and taking
 ...                 iam_user out of the file releases the IAM user.
@@ -20,12 +20,12 @@ ${PROFILE}      bedrock
 *** Test Cases ***
 Apply Onboards The IAM User
     [Documentation]    The IAM user gets the owner, product and bedrock-admin:id tags and the setup's IAM
-    ...    user policy, the pause action denies it with the role, and the setup command starts with
-    ...    bedrock configure access-key.
+    ...    user policy, is admitted by the personal role's trust policy (so pause denies it with the role),
+    ...    and the setup command starts with bedrock configure access-key.
     Iam Users Policy Should Exist
     ${email}=    User Email    iam
     Iam User Should Be Onboarded    ${IAM_USER}    ${email}
-    Budget Action Iam Users Should Be    iam    ${IAM_USER}
+    Role Trust Iam Users Should Be    iam    ${IAM_USER}
     Should Start With    ${SETUP_COMMAND}    bedrock configure access-key &&
     Plan Should Show No Changes
 
@@ -75,7 +75,7 @@ A Pause Denies The IAM User Too
     Deny Policy Should Not Be Attached To Iam User    ${IAM_USER}
 
 Removing iam_user Releases The IAM User
-    [Documentation]    The IAM user is detached, untagged and taken out of the pause action, but kept
+    [Documentation]    The IAM user is detached, untagged and removed from the role's trust policy, but kept
     ...    (it may be used for other things); the policy goes with the last IAM user, and the role
     ...    no longer admits the key.
     Unset User    iam    iam_user
@@ -85,7 +85,7 @@ Removing iam_user Releases The IAM User
     Should Be Equal    ${i}[needs_yes]    ${True}
     Apply
     Iam User Should Be Released    ${IAM_USER}
-    Budget Action Iam Users Should Be    iam
+    Role Trust Iam Users Should Be    iam
     Iam Users Policy Should Not Exist
     Plan Should Show No Changes
     Wait Until Keyword Succeeds    3 min    10 s    Doctor Should Fail To Use The Role

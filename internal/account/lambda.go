@@ -180,6 +180,14 @@ func (e *Env) monthlyLambda(ctx context.Context) ([]*plan.Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	perm, err := e.lambdaSNSPermission(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := e.snsSubscription(ctx)
+	if err != nil {
+		return nil, err
+	}
 	sch, err := e.schedule(ctx, e.monthlySchedule())
 	if err != nil {
 		return nil, err
@@ -192,7 +200,7 @@ func (e *Env) monthlyLambda(ctx context.Context) ([]*plan.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []*plan.Item{lr, sr, fn, sch, daily}
+	out := []*plan.Item{lr, sr, fn, perm, sub, sch, daily}
 	if old != nil {
 		out = append(out, old)
 	}
@@ -340,7 +348,7 @@ func (e *Env) monthlySchedule() scheduleSpec {
 		When:        policy.ScheduleExpression + " UTC"}
 }
 
-const lambdaDescription = "Unpauses and re-arms Bedrock users on the 1st and saves the monthly snapshot; daily, writes each user's usage file and the central report (bedrock-admin)"
+const lambdaDescription = "Pauses Bedrock users on SNS budget notifications, unpauses/re-arms on the 1st and saves the monthly snapshot; daily, enforces limits and writes usage files and the central report (bedrock-admin)"
 
 func (e *Env) dailySchedule() scheduleSpec {
 	when := "daily 07:00 UTC, users' usage files"

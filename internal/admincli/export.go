@@ -302,14 +302,19 @@ func (a *App) export(ctx context.Context, c *awsx.Clients, base *config.Config, 
 			continue
 		}
 		r, o, email := rd.r, rd.o, rd.r.Email
-		g := exportedUser{r: r, limit: o.Limit, pause: o.ActionThreshold, alerts: []int{}, product: r.Product}
+		pausePct := o.PauseThreshold
+		if pausePct == 0 {
+			pausePct = o.ActionThreshold
+		}
+		g := exportedUser{r: r, limit: o.Limit, pause: pausePct, alerts: []int{}, product: r.Product}
 		for p := range o.Alerts {
 			g.alerts = append(g.alerts, p)
 		}
 		sort.Ints(g.alerts)
-		g.emails = o.ActionSubscribers
-		if !o.ActionExists && len(g.alerts) > 0 {
+		if len(g.alerts) > 0 {
 			g.emails = o.Alerts[g.alerts[0]]
+		} else if o.ActionExists {
+			g.emails = o.ActionSubscribers
 		}
 		nonEmail = append(nonEmail, nonEmailSubscribers(o, r.BudgetName)...)
 		if m := mixedRecipients(o, r.BudgetName); m != "" {

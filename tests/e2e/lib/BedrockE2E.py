@@ -41,6 +41,8 @@ STATE_DIR = HERE / "results" / "billing"
 ID_TAG = "bedrock-admin:id"
 OWNER_TAG = "owner"
 PAUSED_BY_TAG = "bedrock:paused-by"
+BUDGET_PAUSED_AT_TAG = "bedrock:budget-paused-at"
+UNPAUSED_FOR_MONTH_TAG = "bedrock:unpaused-for-month"
 PAUSE_REASON_TAG = "bedrock:pause-reason"
 WEB_SEARCH_TARGET = "web-search"
 WEB_SEARCH_TOOL = "web-search___WebSearch"
@@ -98,7 +100,7 @@ def setup_names(account, id_):
     """The account-level resource names of setup id_ (internal/policy)."""
     return {
         "deny": f"bedrock-deny-{id_}",
-        "budget_actions_role": f"bedrock-budget-actions-{id_}",
+        "pause_topic": f"bedrock-pause-{id_}",
         "lambda": f"bedrock-monthly-unpause-{id_}",
         "lambda_role": f"bedrock-monthly-unpause-{id_}",
         "scheduler_role": f"bedrock-monthly-unpause-scheduler-{id_}",
@@ -581,38 +583,75 @@ class BedrockE2E:
         if abs(got - float(usd)) > 0.001:
             raise Failure(f"{name}: limit {got}, expected {usd}")
 
+    def _pause_topic_suffix(self, id_=None):
+        return f":{self.names(id_)['pause_topic']}"
+
+    def _pause_topic_exists(self, id_=None):
+        arn = f"arn:aws:sns:{self._settings()['REGION']}:{self.account}:{self.names(id_)['pause_topic']}"
+        try:
+            self._session("admin").client("sns").get_topic_attributes(TopicArn=arn)
+            return True
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "NotFound":
+                return False
+            raise
+
+    def pause_topic_should_exist(self, id_=None):
+        if not self._pause_topic_exists(id_):
+            raise Failure(f"pause SNS topic {self.names(id_)['pause_topic']} does not exist")
+
+    def pause_topic_should_not_exist(self, id_=None):
+        if self._pause_topic_exists(id_):
+            raise Failure(f"pause SNS topic {self.names(id_)['pause_topic']} still exists")
+
+    def _budget_notifications_with_subs(self, name):
+        b = self._budgets()
+        ns = b.describe_notifications_for_budget(AccountId=self.account, BudgetName=name)["Notifications"]
+        out = []
+        for n in ns:
+            subs = b.describe_subscribers_for_notification(
+                AccountId=self.account, BudgetName=name, Notification=n)["Subscribers"]
+            out.append((n, subs))
+        return out
+
     def budget_alerts_should_be(self, name, *percents):
-        ns = self._budgets().describe_notifications_for_budget(AccountId=self.account, BudgetName=name)["Notifications"]
-        got = sorted(int(n["Threshold"]) for n in ns)
+        suffix = self._pause_topic_suffix()
+        got = sorted(
+            int(n["Threshold"])
+            for n, subs in self._budget_notifications_with_subs(name)
+            if any(not (s.get("SubscriptionType") == "SNS" and s.get("Address", "").endswith(suffix)) for s in subs)
+        )
         want = sorted(int(p) for p in percents)
         if got != want:
             raise Failure(f"{name}: alerts at {got}%, expected {want}%")
 
-    def budget_action(self, name):
-        acts = self._budgets().describe_budget_actions_for_budget(AccountId=self.account, BudgetName=name)["Actions"]
-        if len(acts) != 1:
-            raise Failure(f"{name}: {len(acts)} budget actions, expected 1")
-        return acts[0]
-
-    def budget_action_should_be(self, name, threshold=None, status=None):
-        a = self.budget_action(name)
-        got_t = int(a["ActionThreshold"]["ActionThresholdValue"])
-        if threshold is not None and got_t != int(threshold):
-            raise Failure(f"{name}: action threshold {got_t}%, expected {threshold}%")
-        if status is not None and a["Status"] != status:
-            raise Failure(f"{name}: action status {a['Status']}, expected {status}")
-        return a
-
-    def budget_action_id(self, name):
-        return self.budget_action(name)["ActionId"]
+    def budget_pause_threshold_should_be(self, name, threshold):
+        suffix = self._pause_topic_suffix()
+        got = [
+            int(n["Threshold"])
+            for n, subs in self._budget_notifications_with_subs(name)
+            if any(s.get("SubscriptionType") == "SNS" and s.get("Address", "").endswith(suffix) for s in subs)
+        ]
+        if got != [int(threshold)]:
+            raise Failure(f"{name}: pause SNS thresholds {got}, expected [{int(threshold)}]")
 
     def pause_state(self, x):
-        """The user's pause state, read from the role's tags and the budget action (not the CLI)."""
-        if PAUSED_BY_TAG in self.role_tags(self.role_of(x)):
+        """The user's pause state, read from the role's tags and budget pause notification (not the CLI)."""
+        tags = self.role_tags(self.role_of(x))
+        if PAUSED_BY_TAG in tags:
             return "paused-by-hand"
-        st = self.budget_action(self.budget_of(x))["Status"]
-        return {"STANDBY": "armed", "PENDING": "armed", "EXECUTION_SUCCESS": "paused",
-                "REVERSE_SUCCESS": "off"}.get(st, st)
+        if BUDGET_PAUSED_AT_TAG in tags:
+            return "paused"
+        month = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+        if tags.get(UNPAUSED_FOR_MONTH_TAG) == month:
+            return "off"
+        suffix = self._pause_topic_suffix()
+        has_pause = any(
+            s.get("SubscriptionType") == "SNS" and s.get("Address", "").endswith(suffix)
+            for _, subs in self._budget_notifications_with_subs(self.budget_of(x))
+            for s in subs
+        )
+        return "armed" if has_pause else "off"
 
     def pause_states(self, *xs):
         return {x: self.pause_state(x) for x in xs}
@@ -640,13 +679,6 @@ class BedrockE2E:
 
     def remove_role_tag(self, role, key):
         self._iam().untag_role(RoleName=role, TagKeys=[key])
-
-    def change_budget_action_directly(self, x):
-        """Drift: switches the pause action to manual approval, outside the file."""
-        name = self.budget_of(x)
-        a = self.budget_action(name)
-        self._budgets().update_budget_action(AccountId=self.account, BudgetName=name, ActionId=a["ActionId"],
-                                             ApprovalModel="MANUAL")
 
     def _lambda(self, region=None):
         return self._session("admin").client("lambda", region_name=region) if region else self._session("admin").client("lambda")
@@ -1577,12 +1609,22 @@ class BedrockE2E:
         if self.deny_attached_to_iam_user(name):
             raise Failure(f"{self.names()['deny']} is attached to IAM user {name}")
 
-    def budget_action_iam_users_should_be(self, x, *names):
-        """The IAM users the user's pause action denies, besides the personal role."""
-        d = self.budget_action(self.budget_of(x))["Definition"]["IamActionDefinition"]
-        got = sorted(d.get("Users") or [])
+    def role_trust_iam_users_should_be(self, x, *names):
+        """The IAM users admitted by the user's personal role trust policy (and paused alongside it)."""
+        role = self._iam().get_role(RoleName=self.role_of(x))["Role"]
+        doc = role["AssumeRolePolicyDocument"]
+        stmts = doc.get("Statement", [])
+        if isinstance(stmts, dict):
+            stmts = [stmts]
+        got = []
+        for s in stmts:
+            if s.get("Sid") != "IAMUser":
+                continue
+            v = s.get("Condition", {}).get("StringEquals", {}).get("aws:username", [])
+            got += [v] if isinstance(v, str) else list(v)
+        got = sorted(got)
         if got != sorted(names):
-            raise Failure(f"{self.budget_of(x)}: pause action IAM users {got}, expected {sorted(names)}")
+            raise Failure(f"{self.role_of(x)}: trust IAM users {got}, expected {sorted(names)}")
 
     def _iam_users_policy_exists(self, id_=None):
         try:

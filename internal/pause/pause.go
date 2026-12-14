@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -21,12 +22,14 @@ import (
 
 // Tags on a personal role that record runtime actions.
 const (
-	TagPausedBy      = "bedrock:paused-by"
-	TagPausedAt      = "bedrock:paused-at"
-	TagPauseReason   = "bedrock:pause-reason"
-	TagUnpausedBy    = "bedrock:unpaused-by"
-	TagUnpausedAt    = "bedrock:unpaused-at"
-	TagUnpauseReason = "bedrock:unpause-reason"
+	TagPausedBy         = "bedrock:paused-by"
+	TagPausedAt         = "bedrock:paused-at"
+	TagPauseReason      = "bedrock:pause-reason"
+	TagUnpausedBy       = "bedrock:unpaused-by"
+	TagUnpausedAt       = "bedrock:unpaused-at"
+	TagUnpauseReason    = "bedrock:unpause-reason"
+	TagBudgetPausedAt   = "bedrock:budget-paused-at"
+	TagUnpausedForMonth = "bedrock:unpaused-for-month"
 )
 
 type State string
@@ -72,9 +75,33 @@ func FromAction(status string) State {
 	return Failed
 }
 
-// Derive combines the action status and the role tags. A pause by hand wins over the action.
+// Derive combines a legacy action status and the role tags. A pause by hand wins over the budget
+// pause state.
 func Derive(actionStatus string, tags map[string]string) Status {
-	s := Status{State: FromAction(actionStatus), ActionStatus: actionStatus}
+	return DeriveAt(actionStatus, tags, false, time.Now())
+}
+
+// DeriveAt combines tag-based budget pause state, an optional legacy Budget Action status, whether
+// SNS pause notifications are configured, and manual pause tags at now. Manual pause tags always
+// win over budget pause state.
+func DeriveAt(actionStatus string, tags map[string]string, hasPauseNotify bool, now time.Time) Status {
+	var s Status
+	s.ActionStatus = actionStatus
+	switch {
+	case tags[TagBudgetPausedAt] != "":
+		s.State = Paused
+		if t, err := time.Parse(time.RFC3339, tags[TagBudgetPausedAt]); err == nil {
+			s.PausedAt = t
+		}
+	case tags[TagUnpausedForMonth] != "" && tags[TagUnpausedForMonth] == now.UTC().Format("2006-01"):
+		s.State = Off
+	case actionStatus != "":
+		s.State = FromAction(actionStatus)
+	case hasPauseNotify:
+		s.State = Armed
+	default:
+		s.State = NoAction
+	}
 	if by, ok := tags[TagPausedBy]; ok {
 		s.Underlying = s.State
 		s.State = PausedByHand
@@ -129,16 +156,22 @@ func (s Status) Text(now time.Time) string {
 
 // BudgetsAPI is the part of the AWS Budgets client this package uses.
 type BudgetsAPI interface {
+	DescribeBudget(context.Context, *budgets.DescribeBudgetInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetOutput, error)
+	DescribeBudgets(context.Context, *budgets.DescribeBudgetsInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetsOutput, error)
+	DescribeNotificationsForBudget(context.Context, *budgets.DescribeNotificationsForBudgetInput, ...func(*budgets.Options)) (*budgets.DescribeNotificationsForBudgetOutput, error)
+	DescribeSubscribersForNotification(context.Context, *budgets.DescribeSubscribersForNotificationInput, ...func(*budgets.Options)) (*budgets.DescribeSubscribersForNotificationOutput, error)
+	// Legacy Budget Actions APIs retained for migrating unmigrated users cleanly.
 	DescribeBudgetAction(context.Context, *budgets.DescribeBudgetActionInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetActionOutput, error)
 	ExecuteBudgetAction(context.Context, *budgets.ExecuteBudgetActionInput, ...func(*budgets.Options)) (*budgets.ExecuteBudgetActionOutput, error)
 	DescribeBudgetActionsForBudget(context.Context, *budgets.DescribeBudgetActionsForBudgetInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetActionsForBudgetOutput, error)
 	DescribeBudgetActionsForAccount(context.Context, *budgets.DescribeBudgetActionsForAccountInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetActionsForAccountOutput, error)
 	DescribeBudgetActionHistories(context.Context, *budgets.DescribeBudgetActionHistoriesInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetActionHistoriesOutput, error)
-	DescribeBudgets(context.Context, *budgets.DescribeBudgetsInput, ...func(*budgets.Options)) (*budgets.DescribeBudgetsOutput, error)
 }
 
 // IAMAPI is the part of the IAM client this package uses.
 type IAMAPI interface {
+	ListRoles(context.Context, *iam.ListRolesInput, ...func(*iam.Options)) (*iam.ListRolesOutput, error)
+	GetRole(context.Context, *iam.GetRoleInput, ...func(*iam.Options)) (*iam.GetRoleOutput, error)
 	ListRoleTags(context.Context, *iam.ListRoleTagsInput, ...func(*iam.Options)) (*iam.ListRoleTagsOutput, error)
 	TagRole(context.Context, *iam.TagRoleInput, ...func(*iam.Options)) (*iam.TagRoleOutput, error)
 	UntagRole(context.Context, *iam.UntagRoleInput, ...func(*iam.Options)) (*iam.UntagRoleOutput, error)
@@ -221,17 +254,83 @@ func IsPauseAction(a btypes.Action, account, id string) bool {
 		aws.ToString(a.Definition.IamActionDefinition.PolicyArn) == policy.DenyPolicyArn(account, id)
 }
 
-// Status reads a user's current pause state.
+// IsPauseTopicArn reports whether arn is this setup's pause SNS topic in account (in any region).
+func IsPauseTopicArn(arn, account, id string) bool {
+	parts := strings.Split(arn, ":")
+	return len(parts) == 6 && parts[0] == "arn" && parts[1] == "aws" && parts[2] == "sns" &&
+		parts[3] != "" && parts[4] == account && parts[5] == policy.PauseTopicName(id)
+}
+
+// PauseThreshold returns the pause_at_percent threshold of the budget's SNS pause notification,
+// and whether such a notification exists.
+func (m *Manager) PauseThreshold(ctx context.Context, budget string) (int, bool, error) {
+	var token *string
+	for {
+		nr, err := m.Budgets.DescribeNotificationsForBudget(ctx, &budgets.DescribeNotificationsForBudgetInput{
+			AccountId: aws.String(m.Account), BudgetName: aws.String(budget), NextToken: token})
+		if err != nil {
+			var nf *btypes.NotFoundException
+			if errors.As(err, &nf) {
+				return 0, false, nil
+			}
+			return 0, false, err
+		}
+		for _, n := range nr.Notifications {
+			if n.NotificationType != btypes.NotificationTypeActual ||
+				n.ComparisonOperator != btypes.ComparisonOperatorGreaterThan ||
+				n.ThresholdType != btypes.ThresholdTypePercentage {
+				continue
+			}
+			var stoken *string
+			for {
+				sr, err := m.Budgets.DescribeSubscribersForNotification(ctx, &budgets.DescribeSubscribersForNotificationInput{
+					AccountId: aws.String(m.Account), BudgetName: aws.String(budget),
+					Notification: &n, NextToken: stoken})
+				if err != nil {
+					return 0, false, err
+				}
+				for _, s := range sr.Subscribers {
+					if s.SubscriptionType == btypes.SubscriptionTypeSns && IsPauseTopicArn(aws.ToString(s.Address), m.Account, m.ID) {
+						return int(math.Round(n.Threshold)), true, nil
+					}
+				}
+				if sr.NextToken == nil {
+					break
+				}
+				stoken = sr.NextToken
+			}
+		}
+		if nr.NextToken == nil {
+			return 0, false, nil
+		}
+		token = nr.NextToken
+	}
+}
+
+// Status reads a user's current pause state, preferring SNS pause notifications and tag-based state
+// and falling back to any legacy Budget Action during migration.
 func (m *Manager) Status(ctx context.Context, role, budget string) (Status, error) {
-	a, err := m.Action(ctx, budget)
+	_, hasSNS, err := m.PauseThreshold(ctx, budget)
 	if err != nil {
 		return Status{}, err
 	}
-	return m.StatusFor(ctx, role, budget, a)
+	var a *btypes.Action
+	if !hasSNS {
+		if a, err = m.Action(ctx, budget); err != nil {
+			return Status{}, err
+		}
+	}
+	return m.StatusForNotify(ctx, role, budget, hasSNS, a)
 }
 
-// StatusFor is Status for a caller that already read the budget's pause action (nil for none).
+// StatusFor is Status for a caller that already read a legacy Budget Action (nil for none).
 func (m *Manager) StatusFor(ctx context.Context, role, budget string, a *btypes.Action) (Status, error) {
+	return m.StatusForNotify(ctx, role, budget, false, a)
+}
+
+// StatusForNotify is Status for a caller that already observed the budget's SNS pause notification
+// and/or legacy Budget Action.
+func (m *Manager) StatusForNotify(ctx context.Context, role, budget string, hasPauseNotify bool, a *btypes.Action) (Status, error) {
 	tags, err := m.RoleTags(ctx, role)
 	if err != nil {
 		return Status{}, err
@@ -241,9 +340,9 @@ func (m *Manager) StatusFor(ctx context.Context, role, budget string, a *btypes.
 	if a != nil {
 		st, id = string(a.Status), aws.ToString(a.ActionId)
 	}
-	s := Derive(st, tags)
+	s := DeriveAt(st, tags, hasPauseNotify, m.now())
 	s.ActionID = id
-	if s.State == Paused {
+	if s.State == Paused && s.PausedAt.IsZero() && id != "" {
 		s.PausedAt = m.lastExecution(ctx, budget, id)
 	}
 	return s, nil
@@ -294,8 +393,51 @@ func (m *Manager) Pause(ctx context.Context, role string, iamUsers []string, by,
 	return err
 }
 
-// ActionUsers is the IAM users a budget's pause action denies.
+// BudgetPause pauses a user for exceeding their budget threshold: attaches bedrock-deny to the
+// role and the user's IAM users and stamps bedrock:budget-paused-at on the role. Idempotent.
+func (m *Manager) BudgetPause(ctx context.Context, role string, iamUsers []string, at time.Time) error {
+	if _, err := m.IAM.AttachRolePolicy(ctx, &iam.AttachRolePolicyInput{RoleName: aws.String(role),
+		PolicyArn: aws.String(policy.DenyPolicyArn(m.Account, m.ID))}); err != nil {
+		return fmt.Errorf("attaching %s to %s: %w", policy.DenyPolicyName(m.ID), role, err)
+	}
+	if err := m.AttachToUsers(ctx, iamUsers); err != nil {
+		return err
+	}
+	if at.IsZero() {
+		at = m.now()
+	}
+	_, err := m.IAM.TagRole(ctx, &iam.TagRoleInput{RoleName: aws.String(role), Tags: []itypes.Tag{
+		{Key: aws.String(TagBudgetPausedAt), Value: aws.String(at.UTC().Format(time.RFC3339))},
+	}})
+	return err
+}
+
+// RoleIAMUsers returns the managed IAM user name(s) allowed by role's trust policy.
+func (m *Manager) RoleIAMUsers(ctx context.Context, role string) ([]string, error) {
+	r, err := m.IAM.GetRole(ctx, &iam.GetRoleInput{RoleName: aws.String(role)})
+	if err != nil {
+		if isNoSuchEntity(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if r.Role == nil {
+		return nil, nil
+	}
+	if u := policy.UserTrustIAMUser(policy.Decode(aws.ToString(r.Role.AssumeRolePolicyDocument))); u != "" {
+		return []string{u}, nil
+	}
+	return nil, nil
+}
+
+// ActionUsers returns the IAM users associated with a user's personal role, reading the role's
+// trust policy and falling back to any legacy Budget Action.
 func (m *Manager) ActionUsers(ctx context.Context, budget string) ([]string, error) {
+	if us, err := m.RoleIAMUsers(ctx, policy.RoleForBudget(budget)); err != nil {
+		return nil, err
+	} else if len(us) > 0 {
+		return us, nil
+	}
 	a, err := m.Action(ctx, budget)
 	if err != nil || a == nil || a.Definition == nil || a.Definition.IamActionDefinition == nil {
 		return nil, err
@@ -367,23 +509,62 @@ func (m *Manager) Unpause(ctx context.Context, role, budget string, iamUsers []s
 		}
 		return RemovedManual, nil
 	case Paused:
-		if err := m.ReverseAndWait(ctx, budget, s.ActionID); err != nil {
+		if s.ActionID != "" && btypes.ActionStatus(s.ActionStatus) == btypes.ActionStatusExecutionSuccess {
+			if err := m.ReverseAndWait(ctx, budget, s.ActionID); err != nil {
+				return "", err
+			}
+			// Also clear any budget-paused-at tag if present during migration.
+			if _, err := m.IAM.UntagRole(ctx, &iam.UntagRoleInput{RoleName: aws.String(role),
+				TagKeys: []string{TagBudgetPausedAt}}); err != nil {
+				return "", err
+			}
+			return TurnedOff, m.record(ctx, role, by, reason)
+		}
+		if _, err := m.IAM.DetachRolePolicy(ctx, &iam.DetachRolePolicyInput{RoleName: aws.String(role),
+			PolicyArn: aws.String(policy.DenyPolicyArn(m.Account, m.ID))}); err != nil && !isNoSuchEntity(err) {
+			return "", fmt.Errorf("detaching %s from %s: %w", policy.DenyPolicyName(m.ID), role, err)
+		}
+		if err := m.DetachFromUsers(ctx, iamUsers); err != nil {
+			return "", err
+		}
+		if _, err := m.IAM.UntagRole(ctx, &iam.UntagRoleInput{RoleName: aws.String(role),
+			TagKeys: []string{TagBudgetPausedAt}}); err != nil {
+			return "", err
+		}
+		if _, err := m.IAM.TagRole(ctx, &iam.TagRoleInput{RoleName: aws.String(role), Tags: []itypes.Tag{
+			{Key: aws.String(TagUnpausedForMonth), Value: aws.String(m.now().UTC().Format("2006-01"))},
+		}}); err != nil {
 			return "", err
 		}
 		return TurnedOff, m.record(ctx, role, by, reason)
 	case Busy, Failed, NoAction:
-		return "", fmt.Errorf("pause action is %s; check it in the AWS Budgets console", s.Text(m.now()))
+		return "", fmt.Errorf("pause state is %s; run bedrock-admin apply or check the role", s.Text(m.now()))
 	}
 	return NotPaused, nil
 }
 
-// UnpauseAndRearm reverses an AWS Budgets pause and re-arms it at the budget's current threshold.
-// apply uses it when a raised limit puts the trigger above spend.
-func (m *Manager) UnpauseAndRearm(ctx context.Context, role, budget, actionID, by, reason string) error {
-	if err := m.ReverseAndWait(ctx, budget, actionID); err != nil {
-		return err
+// UnpauseAndRearm reverses a budget pause (tag-based or legacy Budget Action) and leaves the user
+// armed at the budget's current threshold. apply uses it when a raised limit puts the trigger above
+// spend.
+func (m *Manager) UnpauseAndRearm(ctx context.Context, role, budget, actionID string, iamUsers []string, by, reason string) error {
+	if actionID != "" {
+		if err := m.ReverseAndWait(ctx, budget, actionID); err != nil {
+			return err
+		}
+		if err := m.Reset(ctx, budget, actionID); err != nil {
+			return err
+		}
+	} else {
+		if _, err := m.IAM.DetachRolePolicy(ctx, &iam.DetachRolePolicyInput{RoleName: aws.String(role),
+			PolicyArn: aws.String(policy.DenyPolicyArn(m.Account, m.ID))}); err != nil && !isNoSuchEntity(err) {
+			return fmt.Errorf("detaching %s from %s: %w", policy.DenyPolicyName(m.ID), role, err)
+		}
+		if err := m.DetachFromUsers(ctx, iamUsers); err != nil {
+			return err
+		}
 	}
-	if err := m.Reset(ctx, budget, actionID); err != nil {
+	if _, err := m.IAM.UntagRole(ctx, &iam.UntagRoleInput{RoleName: aws.String(role),
+		TagKeys: []string{TagBudgetPausedAt, TagUnpausedForMonth}}); err != nil {
 		return err
 	}
 	return m.record(ctx, role, by, reason)

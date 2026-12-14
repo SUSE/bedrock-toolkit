@@ -311,16 +311,26 @@ func (sdkAWS) Budget(ctx context.Context, profile, account, role, budget string)
 	if r.Budget.LastUpdatedTime != nil {
 		out.Updated = *r.Budget.LastUpdatedTime
 	}
-	m := &pause.Manager{Budgets: bc, IAM: iam.NewFromConfig(cfg), Account: account}
-	act, err := m.Action(ctx, budget)
+	id, _, _ := policy.SplitUserRole(role)
+	m := &pause.Manager{Budgets: bc, IAM: iam.NewFromConfig(cfg), Account: account, ID: id}
+	pct, hasNotify, err := m.PauseThreshold(ctx, budget)
 	if err != nil {
 		return Budget{}, err
 	}
-	if act != nil && act.ActionThreshold != nil {
-		out.PauseAt = act.ActionThreshold.ActionThresholdValue
-		out.PauseAtUSD = act.ActionThreshold.ActionThresholdType == btypes.ThresholdTypeAbsoluteValue
+	var act *btypes.Action
+	if hasNotify {
+		out.PauseAt = float64(pct)
+	} else {
+		act, err = m.Action(ctx, budget)
+		if err != nil {
+			return Budget{}, err
+		}
+		if act != nil && act.ActionThreshold != nil {
+			out.PauseAt = act.ActionThreshold.ActionThresholdValue
+			out.PauseAtUSD = act.ActionThreshold.ActionThresholdType == btypes.ThresholdTypeAbsoluteValue
+		}
 	}
-	out.Pause, err = m.Status(ctx, role, budget)
+	out.Pause, err = m.StatusForNotify(ctx, role, budget, hasNotify, act)
 	return out, err
 }
 

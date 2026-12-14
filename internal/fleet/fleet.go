@@ -9,20 +9,17 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/budgets"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/pause"
-	"github.com/SUSE/bedrock-toolkit/internal/policy"
 )
 
 // Kinds of user.
@@ -79,27 +76,22 @@ const concurrency = 5
 
 // Collect reads every onboarded user of the manager's id, sorted by email.
 func Collect(ctx context.Context, m *pause.Manager, roles RoleGetter) ([]User, error) {
-	snap, actions, _, err := m.TakeSnapshot(ctx, "")
+	snap, discovered, err := m.TakeSnapshot(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	iamUsers := map[string][]string{}
-	for _, a := range actions {
-		if a.Definition != nil && a.Definition.IamActionDefinition != nil {
-			iamUsers[aws.ToString(a.BudgetName)] = a.Definition.IamActionDefinition.Users
-		}
-	}
-	spend, err := budgetSpend(ctx, m)
-	if err != nil {
-		return nil, fmt.Errorf("listing budgets: %w", err)
+	byBudget := map[string]pause.DiscoveredUser{}
+	for _, d := range discovered {
+		byBudget[d.User.Budget] = d
 	}
 	out := make([]User, len(snap.Users))
 	errs := make([]error, len(snap.Users))
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	for i, s := range snap.Users {
-		u := User{Email: s.Email, Role: s.Role, Budget: s.Budget, Kind: KindSSO, Product: s.Product, IAMUsers: iamUsers[s.Budget],
-			State: s.State, LimitUSD: s.LimitUSD, SpendUSD: spend[s.Budget]}
+		d := byBudget[s.Budget]
+		u := User{Email: s.Email, Role: s.Role, Budget: s.Budget, Kind: KindSSO, Product: s.Product, IAMUsers: d.IAMUsers,
+			State: s.State, LimitUSD: s.LimitUSD, SpendUSD: d.SpendUSD}
 		if len(u.IAMUsers) > 0 {
 			u.Kind = KindIAMUser
 		}
@@ -127,30 +119,6 @@ func Collect(ctx context.Context, m *pause.Manager, roles RoleGetter) ([]User, e
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
 	return out, nil
-}
-
-// budgetSpend is this month's actual spend of every budget of the id.
-func budgetSpend(ctx context.Context, m *pause.Manager) (map[string]float64, error) {
-	out := map[string]float64{}
-	prefix := policy.BudgetName(m.ID, "")
-	var token *string
-	for {
-		r, err := m.Budgets.DescribeBudgets(ctx, &budgets.DescribeBudgetsInput{AccountId: aws.String(m.Account), NextToken: token})
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range r.Budgets {
-			name := aws.ToString(b.BudgetName)
-			if strings.HasPrefix(name, prefix) && b.CalculatedSpend != nil && b.CalculatedSpend.ActualSpend != nil {
-				v, _ := strconv.ParseFloat(aws.ToString(b.CalculatedSpend.ActualSpend.Amount), 64)
-				out[name] = v
-			}
-		}
-		if r.NextToken == nil {
-			return out, nil
-		}
-		token = r.NextToken
-	}
 }
 
 // Counts summarizes users.

@@ -486,6 +486,8 @@ Web search is not counted here: the account pays for it.
   over 2 days old, a warning under the days says the daily run may have stopped. `--json` has
   `budget_stale`, `usage_updated_at` and `usage_stale`.
 - `bedrock usage --month 2026-04` shows one past month's days and models, without the budget.
+- If `bedrock usage` reports no pause threshold after your admin upgrades the setup, upgrade your
+  `bedrock` CLI to the latest release so it reads the SNS pause notification.
 
 | Message | What to do |
 | --- | --- |

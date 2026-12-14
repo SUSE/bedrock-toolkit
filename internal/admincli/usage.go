@@ -335,7 +335,10 @@ func (a *App) liveUsers(ctx context.Context, cfg *config.Config, c *awsx.Clients
 			if !o.BudgetExists {
 				return
 			}
-			pct := o.ActionThreshold
+			pct := o.PauseThreshold
+			if pct == 0 {
+				pct = o.ActionThreshold
+			}
 			if pct == 0 {
 				pct = r.PauseAtPercent
 			}

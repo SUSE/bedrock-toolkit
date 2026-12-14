@@ -106,8 +106,8 @@ func TestExportNotifyDefaults(t *testing.T) {
 	u := cfg.ResolveUser(alice)
 	o := users.Observed{
 		RoleExists: true, RoleID: "acme", BudgetExists: true, BudgetID: "acme", Limit: 50, FilterOK: true,
-		Alerts: map[int][]string{80: {"alice@example.com", "OPS@example.com", "finance@example.com"}}, ActionExists: true,
-		ActionShapeOK: true, ActionThreshold: 100, ActionSubscribers: []string{"alice@example.com", "OPS@example.com", "finance@example.com"},
+		Alerts:            map[int][]string{80: {"alice@example.com", "OPS@example.com", "finance@example.com"}},
+		PauseNotifyExists: true, PauseThreshold: 100,
 		Pause: pause.Status{State: pause.Armed},
 	}
 	if change := users.Diff(u, o, cfg.ID, time.Time{}); change.Op != plan.OK {
@@ -115,7 +115,6 @@ func TestExportNotifyDefaults(t *testing.T) {
 	}
 	u = cfg.ResolveUser(bob)
 	o.Alerts[80] = []string{"Ops@example.com"}
-	o.ActionSubscribers = []string{"Ops@example.com"}
 	if change := users.Diff(u, o, cfg.ID, time.Time{}); change.Op != plan.OK {
 		t.Fatalf("primary matching default caused drift after export: %+v", change)
 	}
