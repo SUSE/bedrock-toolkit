@@ -14,6 +14,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import pty
 import re
 import secrets
 import shutil
@@ -332,6 +333,12 @@ class BedrockE2E:
         path.write_text(text)
         return str(path)
 
+    def write_aws_config(self, text, name="aws-config"):
+        """Writes a temporary AWS config file in the run work directory and returns its path."""
+        path = self.work / name
+        path.write_text(text)
+        return str(path)
+
     def write_config_with_id(self, id_, *xs, name=None, shared_with=None, region=None):
         """Writes a copy of the config with another id (a second setup in the account) and users xs;
         with shared_with, the setup reads that id's cost export; with region, the setup is in that
@@ -356,6 +363,32 @@ class BedrockE2E:
         _console(f"    {label} → exit {p.returncode} ({time.time() - start:.0f}s)")
         return Result(p.returncode, p.stdout, p.stderr)
 
+    def _exec_pty(self, cmd, env, pty_input, label):
+        """Runs cmd with stdin attached to a PTY while capturing stdout and stderr separately."""
+        logger.info("$ (pty) " + " ".join(cmd))
+        start = time.time()
+        master, slave = pty.openpty()
+        try:
+            proc = subprocess.Popen(
+                cmd, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=env, cwd=self.cwd, close_fds=True,
+            )
+            os.close(slave)
+            slave = -1
+            if pty_input:
+                os.write(master, pty_input.encode())
+            out, err = proc.communicate(timeout=60)
+            stdout = out.decode("utf-8", errors="replace")
+            stderr = err.decode("utf-8", errors="replace")
+            rc = proc.returncode
+        finally:
+            if slave >= 0:
+                os.close(slave)
+            os.close(master)
+        logger.info(f"exit {rc} after {time.time() - start:.0f}s\n--- stdout\n{stdout}\n--- stderr\n{stderr}")
+        _console(f"    {label} (pty) → exit {rc} ({time.time() - start:.0f}s)")
+        return Result(rc, stdout, stderr)
+
     def _env(self):
         """The CLIs' environment. Offline (the cli suite) it has no AWS credentials at all."""
         env = dict(os.environ)
@@ -373,7 +406,8 @@ class BedrockE2E:
         if str(rc) != "any" and r.rc != int(rc):
             raise Failure(f"{cmd}: exit {r.rc}, expected {rc}\n{r.stdout}\n{r.stderr}")
 
-    def admin(self, *args, rc=0, config="", stdin="", output="stdout", binary="bedrock-admin"):
+    def admin(self, *args, rc=0, config="", stdin="", output="stdout", binary="bedrock-admin",
+              aws_config=None, pty_input=None):
         """Runs bedrock-admin -f <run config> args. Checks the exit code (rc=any to skip).
 
         config=none runs it without -f. Returns stdout, parsed JSON when --json is given, or the
@@ -381,13 +415,16 @@ class BedrockE2E:
         env = self._env()
         if not self.offline:
             env["AWS_PROFILE"] = self._settings()["ADMIN_PROFILE"]
+        if aws_config:
+            env["AWS_CONFIG_FILE"] = str(aws_config)
+            env.pop("AWS_PROFILE", None)
         env.pop("BEDROCK_ADMIN_CONFIG", None)
         cmd = [str(BIN / binary)]
         if config is not None and str(config).lower() != "none":
             cmd += ["-f", config or self.write_config()]
         cmd += [str(a) for a in args]
         label = binary + " " + " ".join(str(a) for a in args)
-        r = self._exec(cmd, env, stdin, label)
+        r = self._exec_pty(cmd, env, pty_input, label) if pty_input is not None else self._exec(cmd, env, stdin, label)
         self._check_rc(r, rc, label)
         if output == "result":
             return r
@@ -398,14 +435,18 @@ class BedrockE2E:
                 raise Failure(f"not JSON: {e}\n{r.stdout}")
         return r.stdout
 
-    def bedrock(self, *args, rc=0, stdin="", output="stdout"):
+    def bedrock(self, *args, rc=0, stdin="", output="stdout", aws_config=None, pty_input=None):
         """Runs the user CLI with the run's own AWS config file (see Start SSO)."""
         env = self._env()
         env.pop("AWS_PROFILE", None)
-        if self.user_aws_config:
+        if aws_config:
+            env["AWS_CONFIG_FILE"] = str(aws_config)
+        elif self.user_aws_config:
             env["AWS_CONFIG_FILE"] = str(self.user_aws_config)
-        r = self._exec([str(BIN / "bedrock")] + [str(a) for a in args], env, stdin, "bedrock " + " ".join(args))
-        self._check_rc(r, rc, "bedrock " + " ".join(args))
+        cmd = [str(BIN / "bedrock")] + [str(a) for a in args]
+        label = "bedrock " + " ".join(str(a) for a in args)
+        r = self._exec_pty(cmd, env, pty_input, label) if pty_input is not None else self._exec(cmd, env, stdin, label)
+        self._check_rc(r, rc, label)
         if output == "result":
             return r
         if "--json" in args:
@@ -1177,9 +1218,12 @@ class BedrockE2E:
                     raise Failure(f"can't assume {arn}: {e}")
                 time.sleep(5)
 
-    def fleet(self, *args, rc=0, config="", stdin="", output="stdout"):
+    def fleet(self, *args, rc=0, config="", stdin="", output="stdout", aws_config=None, pty_input=None):
         """Runs bedrock-fleet -f <run config> args, like admin."""
-        return self.admin(*args, rc=rc, config=config, stdin=stdin, output=output, binary="bedrock-fleet")
+        return self.admin(
+            *args, rc=rc, config=config, stdin=stdin, output=output,
+            binary="bedrock-fleet", aws_config=aws_config, pty_input=pty_input,
+        )
 
     def fleet_as(self, kind, *args, rc=0, output="stdout"):
         """Runs bedrock-fleet (without -f) as the fleet role of kind, with its own empty home, so
