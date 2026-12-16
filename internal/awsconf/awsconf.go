@@ -126,6 +126,139 @@ func (f *File) SSOProfiles() []string {
 	return out
 }
 
+// ProfileInfo describes one configured AWS profile across config and credentials files.
+type ProfileInfo struct {
+	Name       string
+	Account    string // from sso_account_id or role_arn
+	Region     string
+	Kind       string // "SSO", "role", "access key", "credential process", or ""
+	RoleArn    string
+	Source     string
+	SSOSession string
+}
+
+// Summary returns concise display metadata (for example "SSO, account 111122223333, us-east-1").
+func (p ProfileInfo) Summary() string {
+	var parts []string
+	if p.Kind != "" {
+		parts = append(parts, p.Kind)
+	}
+	if p.Account != "" {
+		parts = append(parts, "account "+p.Account)
+	}
+	if p.Region != "" {
+		parts = append(parts, p.Region)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Discover reads the AWS config and shared credentials files and returns all configured profiles,
+// deduplicated and sorted by name.
+func Discover() ([]ProfileInfo, error) {
+	cfgPath, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := Read(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	credsPath, err := CredentialsPath()
+	if err != nil {
+		return nil, err
+	}
+	creds, err := Read(credsPath)
+	if err != nil {
+		return nil, err
+	}
+	return Profiles(cfg, creds), nil
+}
+
+// Profiles merges profiles from a parsed config file and shared credentials file, deduplicated and
+// sorted by name. Either file may be nil.
+func Profiles(cfg, creds *File) []ProfileInfo {
+	byName := map[string]*ProfileInfo{}
+	if cfg != nil {
+		for _, s := range cfg.Sections {
+			name := s.Profile()
+			if name == "" {
+				continue
+			}
+			info := byName[name]
+			if info == nil {
+				info = &ProfileInfo{Name: name}
+				byName[name] = info
+			}
+			if r := s.Keys["region"]; r != "" {
+				info.Region = r
+			} else if r := s.Keys["sso_region"]; r != "" && info.Region == "" {
+				info.Region = r
+			} else if sess := s.Keys["sso_session"]; sess != "" && info.Region == "" {
+				if sec := cfg.Section("sso-session " + sess); sec != nil && sec.Keys["sso_region"] != "" {
+					info.Region = sec.Keys["sso_region"]
+				}
+			}
+			if acct := s.Keys["sso_account_id"]; acct != "" {
+				info.Account = acct
+			} else if acct := arnAccount(s.Keys["role_arn"]); acct != "" && info.Account == "" {
+				info.Account = acct
+			}
+			if s.Keys["role_arn"] != "" {
+				info.RoleArn = s.Keys["role_arn"]
+			}
+			if s.Keys["source_profile"] != "" {
+				info.Source = s.Keys["source_profile"]
+			}
+			if s.Keys["sso_session"] != "" {
+				info.SSOSession = s.Keys["sso_session"]
+			}
+			switch {
+			case s.IsSSO():
+				info.Kind = "SSO"
+			case s.Keys["role_arn"] != "":
+				info.Kind = "role"
+			case s.Keys["credential_process"] != "":
+				info.Kind = "credential process"
+			case s.Keys["aws_access_key_id"] != "" && info.Kind == "":
+				info.Kind = "access key"
+			}
+		}
+	}
+	if creds != nil {
+		for _, s := range creds.Sections {
+			name := strings.TrimSpace(s.Header)
+			if name == "" {
+				continue
+			}
+			info := byName[name]
+			if info == nil {
+				info = &ProfileInfo{Name: name}
+				byName[name] = info
+			}
+			if info.Kind == "" && s.Keys["aws_access_key_id"] != "" {
+				info.Kind = "access key"
+			}
+			if info.Region == "" && s.Keys["region"] != "" {
+				info.Region = s.Keys["region"]
+			}
+		}
+	}
+	out := make([]ProfileInfo, 0, len(byName))
+	for _, info := range byName {
+		out = append(out, *info)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func arnAccount(arn string) string {
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) == 6 && parts[0] == "arn" && parts[4] != "" {
+		return parts[4]
+	}
+	return ""
+}
+
 // KV is one key = value line.
 type KV struct{ Key, Value string }
 

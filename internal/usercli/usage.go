@@ -79,6 +79,11 @@ or the usage file over two days. Web search is not counted: the account pays for
 			if days < 1 || days > 62 {
 				return fmt.Errorf("--days must be 1 to 62 (got %d)", days)
 			}
+			p, err := a.resolveBedrockProfile(profile, cmd.Flags().Changed("profile-name"))
+			if err != nil {
+				return err
+			}
+			profile = p
 			if month != "" {
 				if _, err := time.Parse("2006-01", month); err != nil {
 					return fmt.Errorf("--month must be YYYY-MM (got %q)", month)

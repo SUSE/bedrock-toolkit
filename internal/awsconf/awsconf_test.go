@@ -93,3 +93,72 @@ func TestWriteKeepsBackup(t *testing.T) {
 		t.Fatalf("mode = %v", st.Mode())
 	}
 }
+
+func TestProfilesAndDiscover(t *testing.T) {
+	cfg := Parse(`
+[sso-session corp]
+sso_start_url = https://example.awsapps.com/start
+sso_region = us-east-1
+
+[profile admin]
+sso_session = corp
+sso_account_id = 111122223333
+region = us-west-2
+
+[profile bedrock]
+role_arn = arn:aws:iam::222233334444:role/bedrock-users/acme/bedrock-user-acme-achen
+source_profile = admin
+region = eu-central-1
+
+[profile keys]
+region = us-east-1
+
+[profile proc]
+credential_process = /usr/local/bin/creds
+`)
+	creds := Parse(`
+[keys]
+aws_access_key_id = AKIAEXAMPLE
+aws_secret_access_key = secret
+
+[only-creds]
+aws_access_key_id = AKIAEXAMPLE2
+aws_secret_access_key = secret2
+`)
+	got := Profiles(cfg, creds)
+	want := []ProfileInfo{
+		{Name: "admin", Account: "111122223333", Region: "us-west-2", Kind: "SSO", SSOSession: "corp"},
+		{Name: "bedrock", Account: "222233334444", Region: "eu-central-1", Kind: "role", RoleArn: "arn:aws:iam::222233334444:role/bedrock-users/acme/bedrock-user-acme-achen", Source: "admin"},
+		{Name: "keys", Region: "us-east-1", Kind: "access key"},
+		{Name: "only-creds", Kind: "access key"},
+		{Name: "proc", Kind: "credential process"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Profiles =\n%+v\nwant\n%+v", got, want)
+	}
+	if s := got[0].Summary(); s != "SSO, account 111122223333, us-west-2" {
+		t.Errorf("admin summary = %q", s)
+	}
+	if s := got[3].Summary(); s != "access key" {
+		t.Errorf("only-creds summary = %q", s)
+	}
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config")
+	credsPath := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(cfgPath, []byte(cfg.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credsPath, []byte(creds.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", cfgPath)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credsPath)
+	discovered, err := Discover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(discovered, want) {
+		t.Fatalf("Discover = %+v, want %+v", discovered, want)
+	}
+}

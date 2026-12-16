@@ -16,6 +16,9 @@ func (a *App) loginCmd() *cobra.Command {
 	if l == nil {
 		l = &sso.Login{}
 	}
+	if l.Interactive == nil {
+		l.Interactive = a.Interactive
+	}
 	return sso.Command(l, func() string { return a.Profile }, func() []string {
 		defaults := []string{os.Getenv("AWS_PROFILE")}
 		if path, err := config.Find(a.File); err == nil {

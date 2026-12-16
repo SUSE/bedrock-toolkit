@@ -14,6 +14,9 @@ func (a *App) loginCmd() *cobra.Command {
 	if l == nil {
 		l = &sso.Login{}
 	}
+	if l.Interactive == nil {
+		l.Interactive = a.terminal
+	}
 	cmd := sso.Command(l, func() string { return profile }, func() []string {
 		return []string{os.Getenv("AWS_PROFILE"), DefaultProfile}
 	}, "$AWS_PROFILE, else the\nbedrock profile bedrock setup wrote", "bedrock configure sso (in the commands your admin sent you)")

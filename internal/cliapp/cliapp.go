@@ -11,8 +11,11 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/SUSE/bedrock-toolkit/internal/awsconf"
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
+	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
+	"github.com/SUSE/bedrock-toolkit/internal/policy"
 )
 
 // Base holds the global flags and the streams.
@@ -28,9 +31,14 @@ type Base struct {
 	Out, Err io.Writer
 	Now      func() time.Time
 	Version  string
+	// Terminal reports whether In is interactive; nil checks In.
+	Terminal func() bool
 
 	// FileCfg is the file given with -f once ProfileClients read it, for its profile and region.
 	FileCfg *config.Config
+
+	// pickedProfile remembers an interactively chosen profile for the rest of the command.
+	pickedProfile string
 }
 
 // New returns a Base on the process's streams.
@@ -38,10 +46,23 @@ func New(version string) *Base {
 	return &Base{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, Now: time.Now, Version: version}
 }
 
+// IsTerminal reports whether In is an interactive terminal.
+func (a *Base) IsTerminal() bool {
+	if a.Terminal != nil {
+		return a.Terminal()
+	}
+	return cli.IsTerminal(a.In)
+}
+
+// Interactive reports whether the CLI may prompt the user on a terminal.
+func (a *Base) Interactive() bool {
+	return !a.JSON && !a.Yes && a.IsTerminal()
+}
+
 // AddFlags adds the global flags; fileUsage describes -f.
 func (a *Base) AddFlags(f *pflag.FlagSet, fileUsage string) {
 	f.StringVarP(&a.File, "file", "f", "", fileUsage)
-	f.StringVar(&a.Profile, "profile", "", "AWS profile (default: $AWS_PROFILE, then profile: in the file)")
+	f.StringVar(&a.Profile, "profile", "", "AWS profile (default: $AWS_PROFILE, then profile: in the file; prompts on a terminal when unset)")
 	f.BoolVar(&a.JSON, "json", false, "print JSON")
 	f.BoolVar(&a.Yes, "yes", false, "don't ask; allow removals")
 	f.BoolVar(&a.DryRun, "dry-run", false, "show what would change and change nothing")
@@ -81,15 +102,81 @@ func (a *Base) Load() (*config.Config, error) {
 	return cfg, err
 }
 
-// ProfileFor picks the AWS profile: --profile, then $AWS_PROFILE (left to the SDK), then the file.
+// ProfileFor picks the AWS profile: --profile, then $AWS_PROFILE (left to the SDK), then the file,
+// then any profile already selected interactively during this command.
 func (a *Base) ProfileFor(cfg *config.Config) string {
 	if a.Profile != "" {
 		return a.Profile
 	}
-	if os.Getenv("AWS_PROFILE") != "" || cfg == nil {
+	if os.Getenv("AWS_PROFILE") != "" {
 		return ""
 	}
-	return cfg.Profile
+	if cfg != nil && cfg.Profile != "" {
+		return cfg.Profile
+	}
+	return a.pickedProfile
+}
+
+// ResolveProfile resolves the AWS profile for a command. When --profile, $AWS_PROFILE, profile: in
+// cfg, ambient environment credentials and [default] are all absent and configured profiles exist,
+// it prompts on Err in interactive mode (caching the choice for subsequent calls in the same
+// command) or returns an error listing the configured profiles in non-interactive mode.
+func (a *Base) ResolveProfile(cfg *config.Config) (string, error) {
+	if p := a.ProfileFor(cfg); p != "" {
+		return p, nil
+	}
+	if os.Getenv("AWS_PROFILE") != "" || cli.HasAmbientCredentials() {
+		return "", nil
+	}
+	profiles, err := awsconf.Discover()
+	if err != nil {
+		return "", err
+	}
+	if len(profiles) == 0 || cli.HasDefaultProfile(profiles) {
+		return "", nil
+	}
+	chosen, err := cli.PickProfile(cli.ProfilePicker{
+		In:          a.In,
+		Err:         a.Err,
+		Interactive: a.Interactive(),
+	}, adminProfileOptions(profiles))
+	if err != nil {
+		return "", err
+	}
+	a.pickedProfile = chosen
+	return chosen, nil
+}
+
+// adminProfileOptions formats profiles for admin/fleet selection, placing non-personal profiles
+// first and marking personal Bedrock user role profiles clearly.
+func adminProfileOptions(profiles []awsconf.ProfileInfo) []cli.ProfileOption {
+	var normal, personal []cli.ProfileOption
+	for _, p := range profiles {
+		label := p.Summary()
+		if isPersonalBedrockRole(p.RoleArn) {
+			if label != "" {
+				label += ", personal Bedrock role"
+			} else {
+				label = "personal Bedrock role"
+			}
+			personal = append(personal, cli.ProfileOption{Name: p.Name, Label: label})
+		} else {
+			normal = append(normal, cli.ProfileOption{Name: p.Name, Label: label})
+		}
+	}
+	return append(normal, personal...)
+}
+
+func isPersonalBedrockRole(roleArn string) bool {
+	if roleArn == "" {
+		return false
+	}
+	kind, name := callerName(roleArn)
+	if kind != "role" {
+		return false
+	}
+	_, _, ok := policy.SplitUserRole(name)
+	return ok
 }
 
 // ProfileRegion is the admin profile's own region.
@@ -111,6 +198,9 @@ func (a *Base) ProfileClients(ctx context.Context, region string) (*awsx.Clients
 			return nil, err
 		}
 		a.FileCfg = cfg
+	}
+	if _, err := a.ResolveProfile(a.FileCfg); err != nil {
+		return nil, err
 	}
 	return a.Connect(ctx, a.FileCfg, a.ClientRegion(ctx, region), "")
 }

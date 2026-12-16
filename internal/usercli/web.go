@@ -7,7 +7,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/spf13/cobra"
 
+	"github.com/SUSE/bedrock-toolkit/internal/awsconf"
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
+	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/sso"
 	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
@@ -24,14 +26,36 @@ func (a *App) webCmd() *cobra.Command {
 		}
 	}
 	c.ProfileHelp = "$AWS_PROFILE, else the bedrock profile"
-	c.Profile = func() string {
+	c.ResolveProfile = func() (string, error) {
 		if profile != "" {
-			return profile
+			return profile, nil
 		}
 		if p := os.Getenv("AWS_PROFILE"); p != "" {
-			return p
+			return p, nil
 		}
-		return DefaultProfile
+		if path, err := awsconf.Path(); err == nil {
+			if file, err := awsconf.Read(path); err == nil && file.Profile(DefaultProfile) != nil {
+				return DefaultProfile, nil
+			}
+		}
+		if cli.HasAmbientCredentials() {
+			return "", nil
+		}
+		profiles, err := awsconf.Discover()
+		if err != nil {
+			return "", err
+		}
+		if len(profiles) == 0 {
+			return DefaultProfile, nil
+		}
+		if cli.HasDefaultProfile(profiles) {
+			return "", nil
+		}
+		return cli.PickProfile(cli.ProfilePicker{
+			In:          a.In,
+			Err:         a.Err,
+			Interactive: a.terminal(),
+		}, cli.ProfileOptions(profiles))
 	}
 	return c.Cobra(a.Out, &profile)
 }

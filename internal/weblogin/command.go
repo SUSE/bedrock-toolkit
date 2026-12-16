@@ -15,6 +15,8 @@ import (
 type Command struct {
 	// Profile returns the AWS profile to sign in with; "" means the SDK's default chain.
 	Profile func() string
+	// ResolveProfile, when set, resolves the AWS profile and may prompt or return an error.
+	ResolveProfile func() (string, error)
 	// ProfileHelp describes the default profile for --profile.
 	ProfileHelp string
 	// Load reads the credentials of a profile.
@@ -58,7 +60,15 @@ The app then gives a one-time link, valid for 60 seconds, that signs the browser
 			if err != nil {
 				return err
 			}
-			cfg, err := c.Load(cmd.Context(), c.Profile())
+			var prof string
+			if c.ResolveProfile != nil {
+				if prof, err = c.ResolveProfile(); err != nil {
+					return err
+				}
+			} else if c.Profile != nil {
+				prof = c.Profile()
+			}
+			cfg, err := c.Load(cmd.Context(), prof)
 			if err != nil {
 				return fmt.Errorf("loading AWS credentials: %w", err)
 			}

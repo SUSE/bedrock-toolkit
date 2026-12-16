@@ -54,6 +54,9 @@ that). To remove a leftover setup:
 			} else if a.File != "" {
 				return err
 			}
+			if _, err := a.ResolveProfile(base); err != nil {
+				return err
+			}
 			if base.Region == "" {
 				// setups calls only global services (STS, IAM, Budgets): any region works.
 				if l, err := awsx.Load(ctx, a.ProfileFor(base), ""); err == nil && l.Region == "" {

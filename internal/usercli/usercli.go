@@ -365,30 +365,108 @@ func (a *App) writeAccessKey(name string, p *cli.Prompter) (string, error) {
 	return name, nil
 }
 
-func (a *App) signInProfile(file *awsconf.File, path string, f setupFlags, p *cli.Prompter) (string, error) {
+func (a *App) signInProfile(file *awsconf.File, path string, f setupFlags, _ *cli.Prompter) (string, error) {
 	if f.srcProfile != "" {
 		// An access key profile may be only in the credentials file; reading the identity checks it.
 		return f.srcProfile, nil
 	}
 	cands := slices.DeleteFunc(file.SSOProfiles(), func(s string) bool { return s == f.profile })
-	switch {
-	case len(cands) == 1:
+	if len(cands) == 1 {
 		return cands[0], nil
-	case len(cands) == 0:
-		return "", fmt.Errorf("no SSO profile in %s: create it with bedrock configure sso (in the commands your admin sent), or pass --source-profile", path)
-	case !a.terminal():
-		return "", fmt.Errorf("several SSO profiles in %s (%s): pass --source-profile", path, strings.Join(cands, ", "))
 	}
-	for {
-		ans, err := p.Ask("Profile you sign in with ("+strings.Join(cands, ", ")+")", cands[0])
-		if err != nil {
-			return "", err
-		}
-		if slices.Contains(cands, ans) {
-			return ans, nil
-		}
-		a.printf("Not one of: %s\n", strings.Join(cands, ", "))
+	all, _ := awsconf.Discover()
+	byName := map[string]awsconf.ProfileInfo{}
+	for _, info := range all {
+		byName[info.Name] = info
 	}
+	interactive := a.terminal() && !f.yes
+	if len(cands) > 1 {
+		if !interactive {
+			return "", fmt.Errorf("several SSO profiles in %s (%s): pass --source-profile", path, strings.Join(cands, ", "))
+		}
+		opts := make([]cli.ProfileOption, len(cands))
+		for i, name := range cands {
+			opts[i] = cli.ProfileOption{Name: name, Label: byName[name].Summary()}
+		}
+		return cli.PickProfile(cli.ProfilePicker{
+			In:          a.In,
+			Err:         a.Err,
+			Interactive: true,
+			Heading:     "Configured SSO profiles:",
+			Question:    "Profile you sign in with (number or name)",
+			Flag:        "--source-profile",
+		}, opts)
+	}
+	if interactive {
+		var sourceOpts []cli.ProfileOption
+		for _, info := range all {
+			if info.Name == f.profile || isPersonalBedrockRole(info.RoleArn) {
+				continue
+			}
+			sourceOpts = append(sourceOpts, cli.ProfileOption{Name: info.Name, Label: info.Summary()})
+		}
+		if len(sourceOpts) > 0 {
+			return cli.PickProfile(cli.ProfilePicker{
+				In:          a.In,
+				Err:         a.Err,
+				Interactive: true,
+				Heading:     "Configured AWS profiles:",
+				Question:    "Profile you sign in with (number or name)",
+				Flag:        "--source-profile",
+			}, sourceOpts)
+		}
+	}
+	return "", fmt.Errorf("no SSO profile in %s: create it with bedrock configure sso (in the commands your admin sent), or pass --source-profile", path)
+}
+
+// resolveBedrockProfile preserves the default "bedrock" profile when it exists (or when the user
+// passed --profile-name). If "bedrock" does not exist but other personal Bedrock role profiles are
+// configured, it lets the user pick one on a terminal (or lists them when non-interactive). If no
+// personal Bedrock profiles exist at all, it returns profile unchanged so commands show the normal
+// bedrock setup guidance.
+func (a *App) resolveBedrockProfile(profile string, flagChanged bool) (string, error) {
+	if flagChanged {
+		return profile, nil
+	}
+	path, err := awsconf.Path()
+	if err != nil {
+		return profile, nil
+	}
+	file, err := awsconf.Read(path)
+	if err != nil || file.Profile(profile) != nil {
+		return profile, nil
+	}
+	var opts []cli.ProfileOption
+	for _, info := range awsconf.Profiles(file, nil) {
+		if isPersonalBedrockRole(info.RoleArn) {
+			opts = append(opts, cli.ProfileOption{Name: info.Name, Label: info.Summary()})
+		}
+	}
+	if len(opts) == 0 {
+		return profile, nil
+	}
+	return cli.PickProfile(cli.ProfilePicker{
+		In:          a.In,
+		Err:         a.Err,
+		Interactive: a.terminal() && !a.JSON,
+		Heading:     "Configured Bedrock profiles:",
+		Question:    "Select Bedrock profile (number or name)",
+		Flag:        "--profile-name",
+	}, opts)
+}
+
+func isPersonalBedrockRole(roleArn string) bool {
+	if roleArn == "" {
+		return false
+	}
+	parts := strings.SplitN(roleArn, ":", 6)
+	if len(parts) != 6 || parts[2] != "iam" {
+		return false
+	}
+	res := strings.TrimPrefix(parts[5], "role")
+	role := res[strings.LastIndex(res, "/")+1:]
+	id, _, ok := policy.SplitUserRole(role)
+	return ok && res == policy.UserPath(id)+role
 }
 
 func same(s *awsconf.Section, kvs []awsconf.KV) bool {

@@ -46,8 +46,8 @@ teams' accounts. The bucket is in your account, and you choose who may write to 
   [README](README.md#install)). It needs no `bedrock.yaml`; if you are also a team admin,
   `-f bedrock.yaml` lends it the file's `profile:`, and its `region:` when the profile has none.
   These commands used to be under `bedrock-admin`, which no longer has them.
-- A profile of the account that should hold the bucket (`--profile`, `AWS_PROFILE` or the default
-  profile), allowed to:
+- A profile of the account that should hold the bucket (`--profile`, `AWS_PROFILE`, the default
+  profile, or selected interactively on a terminal when none of those are set), allowed to:
   - create and configure the bucket: `s3:CreateBucket`, `s3:PutBucketPolicy`,
     `s3:PutBucketVersioning`, `s3:PutEncryptionConfiguration`, `s3:PutBucketOwnershipControls`,
     `s3:PutBucketPublicAccessBlock`, `s3:PutBucketTagging` and the matching reads; list and read

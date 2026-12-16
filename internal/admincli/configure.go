@@ -113,7 +113,14 @@ func (a *App) configure(cmd *cobra.Command, f configureFlags) error {
 		cur.Defaults.LimitUSD = &f.limit
 	}
 	cur.LegacyBlock = nil
-	interactive := !a.Yes && cli.IsTerminal(a.In)
+	interactive := !a.Yes && a.IsTerminal()
+	if interactive && a.ProfileFor(cur) == "" {
+		if chosen, err := a.ResolveProfile(cur); err != nil {
+			return err
+		} else if chosen != "" {
+			cur.Profile = chosen
+		}
+	}
 	a.profileHint(cur)
 	a.fillFromAWS(ctx, cur)
 	if !cmd.Flags().Changed("sso-start-url") && doc.Kind == 0 {

@@ -38,3 +38,31 @@ func TestWhoami(t *testing.T) {
 		t.Fatalf("other account: code %d\n%s", code, out)
 	}
 }
+
+func TestWhoamiSelectsProfileInteractively(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config")
+	credsPath := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(cfgPath, []byte("[profile admin-a]\nsso_account_id = 111122223333\nregion = us-east-1\n\n[profile admin-b]\nsso_account_id = 222233334444\nregion = us-west-2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", cfgPath)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credsPath)
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("BEDROCK_ADMIN_CONFIG", filepath.Join(dir, "missing.yaml"))
+
+	var out, errb bytes.Buffer
+	var gotProfile string
+	a := New("test")
+	a.In, a.Out, a.Err = strings.NewReader("2\n"), &out, &errb
+	a.Terminal = func() bool { return true }
+	a.Identity = func(_ context.Context, profile string) (string, error) {
+		gotProfile = profile
+		return "arn:aws:sts::222233334444:assumed-role/AWSReservedSSO_Admin_1234/achen@example.com", nil
+	}
+	code := a.Main(context.Background(), []string{"whoami"})
+	if code != 0 || gotProfile != "admin-b" || !strings.Contains(out.String(), "Profile:  admin-b\n") {
+		t.Fatalf("code %d profile %q\nout:\n%s\nerr:\n%s", code, gotProfile, out.String(), errb.String())
+	}
+}

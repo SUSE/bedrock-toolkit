@@ -262,8 +262,12 @@ func TestSetupChoosesSignInProfile(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	code, out, path := run(t, newFake(), two, "nope\nsso\n", "setup", "--id", "bedrock")
-	if code != cli.OK || !strings.Contains(read(t, path), "source_profile = sso\n") || !strings.Contains(out, "Not one of") {
+	if code != cli.OK || !strings.Contains(read(t, path), "source_profile = sso\n") || !strings.Contains(out, "Enter a number from 1 to 2") {
 		t.Fatalf("exit %d\n%s", code, out)
+	}
+	code, out, path = run(t, newFake(), two, "1\n", "setup", "--id", "bedrock")
+	if code != cli.OK || !strings.Contains(read(t, path), "source_profile = sso\n") {
+		t.Fatalf("by number: exit %d\n%s", code, out)
 	}
 	code, out, _ = run(t, newFake(), "[default]\nregion = us-west-2\n", "", "setup", "--id", "bedrock")
 	if code != cli.Error || !strings.Contains(out, "no SSO profile") {
@@ -644,6 +648,28 @@ func TestWhoami(t *testing.T) {
 	code, out, _ = run(t, newFake(), wantBlock, "", "whoami", "--profile", "sso")
 	if code != cli.OK || !strings.Contains(out, "Identity: SSO user "+email+", permission set Dev\n") {
 		t.Fatalf("--profile sso: exit %d\n%s", code, out)
+	}
+	// When no [profile bedrock] or [default] exists, interactive whoami prompts to select.
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+	code, out, _ = run(t, newFake(), ssoConfig, "1\n", "whoami")
+	if code != cli.OK || !strings.Contains(out, "Profile:  sso\n") {
+		t.Fatalf("interactive whoami: exit %d\n%s", code, out)
+	}
+}
+
+func TestDoctorSelectsCustomBedrockProfile(t *testing.T) {
+	custom := ssoConfig + "\n" + strings.Replace(wantBlock, "[profile bedrock]", "[profile bedrock-qa]", 1)
+	f := newFake()
+	f.identity["bedrock-qa"] = f.identity["bedrock"]
+	code, out, _ := run(t, f, custom, "1\n", "doctor")
+	if code != cli.OK || !strings.Contains(out, "bedrock-qa") {
+		t.Fatalf("interactive doctor: exit %d\n%s", code, out)
+	}
+	// Non-interactive lists the configured Bedrock profile and asks for --profile-name.
+	code, out, _ = run(t, f, custom, "", "doctor")
+	if code != cli.Error || !strings.Contains(out, "--profile-name") || !strings.Contains(out, "bedrock-qa") {
+		t.Fatalf("non-interactive doctor: exit %d\n%s", code, out)
 	}
 }
 

@@ -21,13 +21,13 @@ func (a *App) webCmd() *cobra.Command {
 			Open: sso.OpenBrowser,
 		}
 	}
-	c.Profile = func() string {
+	c.ResolveProfile = func() (string, error) {
 		if a.File != "" && a.FileCfg == nil {
 			if cfg, err := a.Load(); err == nil {
 				a.FileCfg = cfg
 			}
 		}
-		return a.ProfileFor(a.FileCfg)
+		return a.ResolveProfile(a.FileCfg)
 	}
 	return c.Cobra(a.Out, nil)
 }

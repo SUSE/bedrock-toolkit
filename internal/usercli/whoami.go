@@ -7,6 +7,7 @@ import (
 
 	"github.com/SUSE/bedrock-toolkit/internal/awsconf"
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
+	"github.com/SUSE/bedrock-toolkit/internal/cli"
 )
 
 func (a *App) whoamiCmd() *cobra.Command {
@@ -20,6 +21,23 @@ func (a *App) whoamiCmd() *cobra.Command {
 				if path, err := awsconf.Path(); err == nil {
 					if file, err := awsconf.Read(path); err == nil && file.Profile(DefaultProfile) != nil {
 						profile = DefaultProfile
+					}
+				}
+				if profile == "" && !cli.HasAmbientCredentials() {
+					profiles, err := awsconf.Discover()
+					if err != nil {
+						return err
+					}
+					if len(profiles) > 0 && !cli.HasDefaultProfile(profiles) {
+						chosen, err := cli.PickProfile(cli.ProfilePicker{
+							In:          a.In,
+							Err:         a.Err,
+							Interactive: a.terminal(),
+						}, cli.ProfileOptions(profiles))
+						if err != nil {
+							return err
+						}
+						profile = chosen
 					}
 				}
 			}

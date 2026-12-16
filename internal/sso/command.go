@@ -26,8 +26,8 @@ you approve, then writes the token to ~/.aws/sso/cache, where the AWS CLI and SD
 
 Without --profile it signs in to ` + defaultsHelp + `.
 Failing those, it signs in to the only SSO sign-in in the file: its one SSO profile, or several
-that share one sso-session. A profile that assumes a role signs in to the SSO profile behind its
-source_profile.
+that share one sso-session. When there are several distinct SSO sign-ins, it asks which one to use
+on a terminal. A profile that assumes a role signs in to the SSO profile behind its source_profile.
 
 Where no browser can open (an SSH session), it prints the URL and the code to enter.
 
@@ -50,7 +50,17 @@ login only signs in again: ` + createHelp + ` creates the profile.`,
 		if profile() == "" && len(file.SSOProfiles()) == 0 {
 			return fmt.Errorf("no SSO profile in %s: %s creates it", path, createHelp)
 		}
-		s, err := Resolve(file, path, profile(), defaults()...)
+		choose := l.Choose
+		if choose == nil {
+			interactive := cli.IsTerminal(cmd.InOrStdin())
+			if l.Interactive != nil {
+				interactive = l.Interactive()
+			}
+			if interactive {
+				choose = Chooser(cmd.InOrStdin(), cmd.ErrOrStderr())
+			}
+		}
+		s, err := resolve(file, path, profile(), choose, defaults()...)
 		if err != nil {
 			return err
 		}

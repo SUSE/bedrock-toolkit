@@ -42,7 +42,13 @@ admin always allows and enables; other Claude models work once your admin has en
 account.
 A paused role still lists its models: run bedrock usage to see whether you are paused.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.models(cmd.Context(), profile) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := a.resolveBedrockProfile(profile, cmd.Flags().Changed("profile-name"))
+			if err != nil {
+				return err
+			}
+			return a.models(cmd.Context(), p)
+		},
 	}
 	cmd.Flags().StringVar(&profile, "profile-name", DefaultProfile, "profile of your personal role")
 	cmd.Flags().BoolVar(&a.JSON, "json", false, "print as JSON")

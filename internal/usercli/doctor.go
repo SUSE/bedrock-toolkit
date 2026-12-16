@@ -39,7 +39,13 @@ models lists them: the models your admin listed and the built-in models, us. in 
 the EU; with --model, only those).
 It prints the fix for each failed check and exits 2 when one failed.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.runDoctor(cmd.Context(), profile, models) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := a.resolveBedrockProfile(profile, cmd.Flags().Changed("profile-name"))
+			if err != nil {
+				return err
+			}
+			return a.runDoctor(cmd.Context(), p, models)
+		},
 	}
 	cmd.Flags().StringVar(&profile, "profile-name", DefaultProfile, "profile to check")
 	cmd.Flags().StringArrayVar(&models, "model", nil, "model to test (repeatable)")

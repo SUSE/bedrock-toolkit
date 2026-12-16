@@ -15,7 +15,11 @@ import (
 
 // Connect is awsx.New for the admin CLIs: it refuses a Bedrock user's own credentials.
 func (a *Base) Connect(ctx context.Context, cfg *config.Config, region, account string) (*awsx.Clients, error) {
-	c, err := awsx.New(ctx, a.ProfileFor(cfg), region, account)
+	profile, err := a.ResolveProfile(cfg)
+	if err != nil {
+		return nil, err
+	}
+	c, err := awsx.New(ctx, profile, region, account)
 	if err != nil {
 		return nil, err
 	}

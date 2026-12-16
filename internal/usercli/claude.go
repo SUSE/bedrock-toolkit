@@ -63,7 +63,14 @@ settings. It exits 2 when the test fails.
 When your admin enabled web search, it also runs one search through the web search gateway (less
 than $0.01; skip it with --no-search-test) and prints the MCP server to add to Claude Code.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.claude(cmd.Context(), f) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			p, err := a.resolveBedrockProfile(f.profile, cmd.Flags().Changed("profile-name"))
+			if err != nil {
+				return err
+			}
+			f.profile = p
+			return a.claude(cmd.Context(), f)
+		},
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&f.profile, "profile-name", DefaultProfile, "profile Claude Code should use")

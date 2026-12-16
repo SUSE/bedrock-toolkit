@@ -50,6 +50,8 @@ type Login struct {
 	// Choose picks one of options (each "value  description") and returns its value; nil means
 	// there is no one to ask, so Create fails and lists them.
 	Choose func(question string, options []string) (string, error)
+	// Interactive reports whether login may prompt the user on a terminal; nil checks stdin.
+	Interactive func() bool
 	// Now and After are the clock; nil means the real one.
 	Now   func() time.Time
 	After func(time.Duration) <-chan time.Time
@@ -71,6 +73,16 @@ type Settings struct {
 // that exists in the file, else the only SSO sign-in in the file: one SSO profile, or several that
 // share one sso-session. A profile that assumes a role leads to its SSO profile through source_profile.
 func Resolve(file *awsconf.File, path, profile string, defaults ...string) (Settings, error) {
+	return resolve(file, path, profile, nil, defaults...)
+}
+
+// Resolve picks the SSO sign-in like the package-level Resolve, and when several distinct SSO
+// sessions exist and l.Choose is set, asks the user to pick one (deduplicated by sso-session).
+func (l *Login) Resolve(file *awsconf.File, path, profile string, defaults ...string) (Settings, error) {
+	return resolve(file, path, profile, l.Choose, defaults...)
+}
+
+func resolve(file *awsconf.File, path, profile string, choose func(string, []string) (string, error), defaults ...string) (Settings, error) {
 	if profile != "" {
 		return resolveChain(file, path, profile)
 	}
@@ -83,22 +95,63 @@ func Resolve(file *awsconf.File, path, profile string, defaults ...string) (Sett
 	if len(ps) == 0 {
 		return Settings{}, fmt.Errorf("no SSO profile in %s: add one as the user guide shows, then pass --profile", path)
 	}
-	var first Settings
-	for i, name := range ps {
+	type sessionGroup struct {
+		settings Settings
+		profiles []string
+	}
+	var groups []sessionGroup
+	byKey := map[string]int{}
+	for _, name := range ps {
 		s, err := resolveSSO(file, path, name)
 		if err != nil {
 			return Settings{}, err
 		}
-		if i == 0 {
-			first = s
-		} else if s.CacheKey != first.CacheKey || s.StartURL != first.StartURL || s.Region != first.Region {
-			return Settings{}, fmt.Errorf("several SSO profiles in %s (%s): pass --profile", path, strings.Join(ps, ", "))
+		key := s.CacheKey + "\x00" + s.StartURL + "\x00" + s.Region
+		if idx, ok := byKey[key]; ok {
+			groups[idx].profiles = append(groups[idx].profiles, name)
+		} else {
+			byKey[key] = len(groups)
+			groups = append(groups, sessionGroup{settings: s, profiles: []string{name}})
 		}
 	}
-	if len(ps) > 1 {
-		first.Name = fmt.Sprintf("sso-session %s (profiles %s)", first.CacheKey, strings.Join(ps, ", "))
+	if len(groups) == 1 {
+		g := groups[0]
+		if len(g.profiles) > 1 {
+			g.settings.Name = fmt.Sprintf("sso-session %s (profiles %s)", g.settings.CacheKey, strings.Join(g.profiles, ", "))
+		}
+		return g.settings, nil
 	}
-	return first, nil
+	if choose == nil {
+		return Settings{}, fmt.Errorf("several SSO profiles in %s (%s): pass --profile", path, strings.Join(ps, ", "))
+	}
+	opts := make([]string, len(groups))
+	for i, g := range groups {
+		s := g.settings
+		if len(g.profiles) > 1 {
+			opts[i] = fmt.Sprintf("%s  sso-session %s (%s, %s; profiles: %s)", g.profiles[0], s.CacheKey, s.StartURL, s.Region, strings.Join(g.profiles, ", "))
+		} else if s.CacheKey != s.StartURL {
+			opts[i] = fmt.Sprintf("%s  sso-session %s (%s, %s)", g.profiles[0], s.CacheKey, s.StartURL, s.Region)
+		} else {
+			opts[i] = fmt.Sprintf("%s  (%s, %s)", g.profiles[0], s.StartURL, s.Region)
+		}
+	}
+	chosen, err := choose("Which SSO profile?", opts)
+	if err != nil {
+		return Settings{}, err
+	}
+	pick := strings.Fields(chosen)[0]
+	for _, g := range groups {
+		for _, p := range g.profiles {
+			if p == pick {
+				s := g.settings
+				if len(g.profiles) > 1 {
+					s.Name = fmt.Sprintf("sso-session %s (profiles %s)", s.CacheKey, strings.Join(g.profiles, ", "))
+				}
+				return s, nil
+			}
+		}
+	}
+	return Settings{}, fmt.Errorf("unknown SSO profile %q", pick)
 }
 
 // resolveChain follows source_profile from profile to the SSO profile it signs in with.

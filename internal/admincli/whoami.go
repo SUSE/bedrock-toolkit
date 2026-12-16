@@ -31,7 +31,10 @@ bedrock.yaml; with one, it warns when the profile is for another account.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, _ := a.Load()
-			profile := a.ProfileFor(cfg)
+			profile, err := a.ResolveProfile(cfg)
+			if err != nil {
+				return err
+			}
 			arn, err := a.callerArn(cmd.Context(), profile)
 			if err != nil {
 				return err

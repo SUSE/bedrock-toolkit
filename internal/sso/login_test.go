@@ -253,3 +253,53 @@ func TestLoginFailures(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveMultiSessionChoose(t *testing.T) {
+	cfg := sessionConfig + `
+[profile sso2]
+sso_session = corp
+sso_account_id = 222233334444
+sso_role_name = Admin
+
+[profile other]
+sso_start_url = https://other.awsapps.com/start
+sso_region = eu-west-1
+sso_account_id = 333344445555
+sso_role_name = Dev
+`
+	file := awsconf.Parse(cfg)
+
+	// Non-interactive (Choose == nil) still errors and lists all profiles.
+	if _, err := (&Login{}).Resolve(file, "config", ""); err == nil || !strings.Contains(err.Error(), "several SSO profiles") {
+		t.Fatalf("non-interactive err = %v", err)
+	}
+
+	// Interactive deduplicates sso + sso2 into one corp session option, plus other.
+	var seenOpts []string
+	var errOut strings.Builder
+	l := &Login{
+		Choose: func(q string, opts []string) (string, error) {
+			seenOpts = opts
+			return Chooser(strings.NewReader("2\n"), &errOut)(q, opts)
+		},
+	}
+	got, err := l.Resolve(file, "config", "")
+	if err != nil {
+		t.Fatalf("Resolve interactive: %v", err)
+	}
+	if len(seenOpts) != 2 {
+		t.Fatalf("expected 2 deduplicated session options, got %d: %v", len(seenOpts), seenOpts)
+	}
+	// Sorted profile order: "other" first, "sso" (corp: sso, sso2) second.
+	if got.CacheKey != "corp" || got.Name != "sso-session corp (profiles sso, sso2)" {
+		t.Fatalf("got %+v", got)
+	}
+
+	// Selecting by profile name also works.
+	errOut.Reset()
+	l.Choose = Chooser(strings.NewReader("other\n"), &errOut)
+	got, err = l.Resolve(file, "config", "")
+	if err != nil || got.Profile != "other" || got.Region != "eu-west-1" {
+		t.Fatalf("by name: got %+v, err %v", got, err)
+	}
+}

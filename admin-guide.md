@@ -398,7 +398,7 @@ users:                          # or: users: !include users.yaml
 | `id` | Required. Lowercase letters and digits with optional single `-` or `_` separators; see [choosing an id](#choosing-an-id). |
 | `account` | 12 digits, in quotes |
 | `region` | The Bedrock region of the setup. An opt-in region must be enabled in the account first. |
-| `profile` | Optional AWS profile; `--profile` and `$AWS_PROFILE` win over it. |
+| `profile` | Optional AWS profile; `--profile` and `$AWS_PROFILE` win over it. When none of these, ambient credentials, or `[default]` are set, commands prompt to select from configured profiles on a terminal. |
 | `product` | Required. The `product` tag on every personal role, to charge spend to a team or product, like `owner` charges it to a person. Billing only shows it once your org admin activates it as a cost allocation tag, as in Step 1.6. Letters, digits, spaces and `_.:/=+@-`, up to 128. A user's own `product:` overrides it for that user. `plan` warns about `bedrock`, the old default, which names no team. |
 | `models` | Optional. Inference profile (or foundation model) IDs users may call, besides the baseline models; Claude models other than Fable, or another provider's model only as its `us.` profile in the baseline. Empty: any Claude model except Fable, and the baseline. See [Choosing models](#choosing-models). |
 | `limit_usd` | More than 0, at most 1,000,000, at most 2 decimals. Each user needs one, or `defaults.limit_usd`. |
