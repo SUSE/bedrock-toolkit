@@ -24,7 +24,7 @@ func TestModels(t *testing.T) {
 				"  global.anthropic.claude-sonnet-4-5\n", "  us.anthropic.claude-haiku-5-5\n"},
 			[]string{"eu.", "global.anthropic.claude-haiku", "Other Claude models"}},
 		{"any claude", func(f *fakeAWS) { f.rolePolicy = policy.UserInvoke("111122223333", "bedrock", "r", "b", "", "", nil) },
-			[]string{"allows Anthropic Claude models except Fable, and amazon.ergo-1.0", "  us.anthropic.claude-haiku-5-5\n", "Other Claude models work once"},
+			[]string{"allows Anthropic Claude models except Fable, OpenAI models, and amazon.ergo-1.0", "  us.anthropic.claude-haiku-5-5\n", "  us.openai.gpt-6.3-astra\n", "  us.zai.glm-5.4\n", "Other Claude and OpenAI models work once"},
 			[]string{"eu.", "global."}},
 		{"old role", func(f *fakeAWS) {
 			f.policyErr = &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}
@@ -59,7 +59,7 @@ func TestModelsJSONAndErrors(t *testing.T) {
 	code, out, _ := run(t, f, ssoConfig+"\n"+wantBlock, "", "models", "--json")
 	var got modelsJSON
 	if err := json.Unmarshal([]byte(out), &got); code != cli.OK || err != nil || !got.AnyClaude || got.Source != "role" ||
-		got.Region != "us-west-2" || len(got.Models) != 3+len(policy.PartnerModels()) {
+		got.Region != "us-west-2" || len(got.Models) != 3+5+len(policy.PartnerModels()) {
 		t.Fatalf("exit %d %v %+v\n%s", code, err, got, out)
 	}
 	if code, out, _ := run(t, newFake(), ssoConfig, "", "models"); code == cli.OK || !strings.Contains(out, "run bedrock setup") {

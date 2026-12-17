@@ -294,7 +294,7 @@ func (a *App) ask(c *config.Config, changed func(string) bool, newFile bool) err
 		if len(def) == 0 && newFile {
 			def = config.BaselineModels(c.Region)
 		}
-		v, err := p.Ask("models users may call (comma-separated inference profile IDs; the baseline models are always added; empty: any Claude model except Fable, and the baseline models)",
+		v, err := p.Ask("models users may call (comma-separated inference profile IDs; the baseline models are always added; empty: any Claude model except Fable, any OpenAI model, and the baseline models)",
 			strings.Join(def, ","))
 		if err != nil {
 			return err

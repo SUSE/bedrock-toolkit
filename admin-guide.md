@@ -60,7 +60,7 @@ bedrock-admin usage                               # spend per user, and spend ou
 
 - Each user gets a personal IAM role, `bedrock-user-<id>-<name>`, that can only call allowed models: the
   ones in `models:` plus the baseline models, or, when `models:` is empty, any Claude model except
-  Fable and the baseline models.
+  Fable, any OpenAI model, and the baseline models.
   They reach it from their SSO login.
 - The role is tagged with their SSO email. AWS bills each Bedrock call with that tag.
 - Each user has a monthly budget on that tag. At `alert_at_percent` they get an email. At
@@ -400,7 +400,7 @@ users:                          # or: users: !include users.yaml
 | `region` | The Bedrock region of the setup. An opt-in region must be enabled in the account first. |
 | `profile` | Optional AWS profile; `--profile` and `$AWS_PROFILE` win over it. When none of these, ambient credentials, or `[default]` are set, commands prompt to select from configured profiles on a terminal. |
 | `product` | Required. The `product` tag on every personal role, to charge spend to a team or product, like `owner` charges it to a person. Billing only shows it once your org admin activates it as a cost allocation tag, as in Step 1.6. Letters, digits, spaces and `_.:/=+@-`, up to 128. A user's own `product:` overrides it for that user. `plan` warns about `bedrock`, the old default, which names no team. |
-| `models` | Optional. Inference profile (or foundation model) IDs users may call, besides the baseline models; Claude models other than Fable, or another provider's model only as its `us.` profile in the baseline. Empty: any Claude model except Fable, and the baseline. See [Choosing models](#choosing-models). |
+| `models` | Optional. Inference profile (or foundation model) IDs users may call, besides the baseline models; Claude models other than Fable, OpenAI models, or another provider's model only as a version in the baseline. Empty: any Claude model except Fable, any OpenAI model, and the baseline. See [Choosing models](#choosing-models). |
 | `limit_usd` | More than 0, at most 1,000,000, at most 2 decimals. Each user needs one, or `defaults.limit_usd`. |
 | `pause_at_percent` | 1–200. The pause fires when spend reaches `limit_usd × pause_at_percent / 100` (the trigger). Default 100. |
 | `alert_at_percent` | Up to 4 values, each 1–200. Default `[80]`. |
@@ -430,13 +430,16 @@ Which file is used: `-f`, then `$BEDROCK_ADMIN_CONFIG`, then `./bedrock.yaml`, t
 
 ### Choosing models
 
-Leave `models:` empty to let users call any Claude model except Fable, or list the ones they may
-call. Users may always call the **baseline models** too (the list in [`models.toml`](models.toml),
-built into both CLIs), so the `bedrock` user CLI and Claude Code always work:
+Leave `models:` empty to let users call any Claude model except Fable and any OpenAI model, or list
+the ones they may call. Users may always call the **baseline models** too (the list in
+[`models.toml`](models.toml), built into both CLIs), so the `bedrock` user CLI and Claude Code
+always work:
 
 - Claude Opus, Sonnet and Haiku 5.5 through their `us.` and `eu.` inference profiles;
-- in the US, `us.amazon.ergo-1.0`, `us.moonshotai.kimi-k3.1`, `us.xai.grok-4.7` and `us.zai.glm-5.3`
-  (see [Models from other providers](#models-from-other-providers)).
+- in the US, `us.openai.gpt-6.3-astra`, `us.openai.gpt-6.2-sol`, `us.openai.gpt-6.1-sol`,
+  `us.openai.gpt-6.1-terra`, `us.openai.gpt-6-luna`, `us.amazon.ergo-1.0`,
+  `us.moonshotai.kimi-k3.1`, `us.xai.grok-4.7`, `us.zai.glm-5.3` and `us.zai.glm-5.4` (see
+  [Models from other providers](#models-from-other-providers)).
 
 There are no `global.` baseline models: outside the US and EU, list explicit models (pass
 `--model` or enter them in `configure`). In the US and EU, a new file from `configure` starts
@@ -449,7 +452,8 @@ bedrock-admin models --allowed          # only those personal roles may call
 ```
 
 - **USERS**: `allowed`, `not listed` (your `models:` lists others) or `never` (Claude Fable, or
-  another provider's model that isn't one of those four versions).
+  another provider's model that isn't an OpenAI model or one of the partner model versions in the
+  baseline).
 - **REGIONS**: where AWS processes calls to each allowed model, which is what matters for data
   residency (`any region (global)` for a `global.` profile). It is what AWS reports today; AWS can
   add regions later.
@@ -501,10 +505,14 @@ How the baseline's prefixes, regions and checks work:
 
 #### Models from other providers
 
-The baseline also includes `us.amazon.ergo-1.0`, `us.moonshotai.kimi-k3.1`, `us.xai.grok-4.7`
-and `us.zai.glm-5.3`. IAM treats these four versions like Claude models: `models:` may list them
-with any prefix (e.g. `global.xai.grok-4.7`) or none, and a listed profile allows its foundation
-model in every region it routes to. Other versions and other providers' models are config errors.
+Any OpenAI model (`openai.*`) is allowed like a Claude model, with any inference profile prefix or
+none, and the baseline includes `us.openai.gpt-6.3-astra`, `us.openai.gpt-6.2-sol`,
+`us.openai.gpt-6.1-sol`, `us.openai.gpt-6.1-terra` and `us.openai.gpt-6-luna`. The baseline also
+includes `us.amazon.ergo-1.0`, `us.moonshotai.kimi-k3.1`, `us.xai.grok-4.7`, `us.zai.glm-5.3` and
+`us.zai.glm-5.4`. IAM treats these five partner versions like Claude and OpenAI models: `models:`
+may list them with any prefix (e.g. `global.xai.grok-4.7`) or none, and a listed profile allows its
+foundation model in every region it routes to. Other versions of those partner models and other
+providers' models are config errors.
 
 - Every personal role may call them; every setup enables and test-calls them from us-east-1.
 - `bedrock models` and `bedrock doctor` show the baseline `us.` profiles only in US regions.

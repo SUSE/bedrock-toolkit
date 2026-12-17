@@ -133,21 +133,47 @@ func TestUserInvokeModels(t *testing.T) {
 
 func TestAllowedModel(t *testing.T) {
 	for m, want := range map[string]bool{
-		"us.anthropic.claude-opus-5-5": true, "anthropic.claude-haiku-5-5": true, "global.anthropic.claude-fable-5": false,
-		"us.amazon.ergo-1.0": true, "us.moonshotai.kimi-k3.1": true, "us.xai.grok-4.7": true, "us.zai.glm-5.3": true,
-		// Like Claude: any prefix or none, but only these versions.
-		"xai.grok-4.7": true, "global.xai.grok-4.7": true, "eu.zai.glm-5.3": true, "apac.amazon.ergo-1.0": true,
-		"us.xai.grok-4.6": false, "global.moonshotai.kimi-k3": false,
-		"us.amazon.nova-pro-v1:0": false,
+		"us.anthropic.claude-opus-5-5": true, "anthropic.claude-haiku-5-5": true,
+		"global.anthropic.claude-fable-5": false, "anthropic.claude-fable": false,
+		// Any OpenAI model with any inference profile prefix or foundation model ID.
+		"us.openai.gpt-6.3-astra": true, "us.openai.gpt-6.2-sol": true,
+		"us.openai.gpt-6.1-sol": true, "us.openai.gpt-6.1-terra": true, "us.openai.gpt-6-luna": true,
+		"us.openai.gpt-6.2-astra": true, "global.openai.gpt-5.5": true,
+		"eu.openai.gpt-6-luna": true, "openai.gpt-oss-120b-1:0": true,
+		"foo.openai.gpt-6-luna": false,
+		// Partner models: any prefix or none, but only the versions in models.toml.
+		"us.amazon.ergo-1.0": true, "us.moonshotai.kimi-k3.1": true, "us.xai.grok-4.7": true,
+		"us.zai.glm-5.3": true, "us.zai.glm-5.4": true,
+		"xai.grok-4.7": true, "global.xai.grok-4.7": true, "eu.zai.glm-5.3": true, "eu.zai.glm-5.4": true,
+		"apac.amazon.ergo-1.0": true,
+		"us.xai.grok-4.6":      false, "global.moonshotai.kimi-k3": false,
+		"us.amazon.nova-pro-v1:0": false, "us.meta.llama3-3-70b-instruct-v1:0": false,
 	} {
 		if AllowedModel(m) != want {
 			t.Errorf("AllowedModel(%s) = %v, want %v", m, !want, want)
+		}
+	}
+	for m, want := range map[string]bool{
+		"us.openai.gpt-6.3-astra": true, "global.openai.gpt-5.5": true, "openai.gpt-oss-120b-1:0": true,
+		"us.anthropic.claude-opus-5-5": false, "foo.openai.gpt-6-luna": false, "us.xai.grok-4.7": false,
+	} {
+		if IsOpenAI(m) != want {
+			t.Errorf("IsOpenAI(%s) = %v, want %v", m, !want, want)
 		}
 	}
 }
 
 func TestUserInvokePartnerModels(t *testing.T) {
 	any := UserInvoke("123456789012", "t", "r", "b", "", "", nil)
+	for _, want := range []string{
+		OpenAIModelsSid,
+		`"arn:aws:bedrock:*::foundation-model/openai.*"`,
+		`"arn:aws:bedrock:*:123456789012:inference-profile/*openai.*"`,
+	} {
+		if !strings.Contains(any, want) {
+			t.Fatalf("no models must allow OpenAI (%s): %s", want, any)
+		}
+	}
 	for _, m := range PartnerModels() {
 		fm := FoundationModelID(m)
 		for _, want := range []string{`"arn:aws:bedrock:*::foundation-model/` + fm + `"`,
@@ -160,15 +186,21 @@ func TestUserInvokePartnerModels(t *testing.T) {
 	if strings.Contains(any, "InferenceProfileArn") || strings.Contains(any, "us-*") || !strings.Contains(any, PartnerModelsSid) {
 		t.Fatalf("partner models must be allowed like Claude, in any region: %s", any)
 	}
-	models := []string{"us.anthropic.claude-haiku-5-5", "global.xai.grok-4.7", "zai.glm-5.3"}
+	models := []string{"us.anthropic.claude-haiku-5-5", "global.openai.gpt-6.2-sol", "global.xai.grok-4.7", "openai.gpt-oss-120b-1:0", "zai.glm-5.3"}
 	listed := UserInvoke("123456789012", "t", "r", "b", "", "", models)
-	for _, want := range []string{`"arn:aws:bedrock:*:123456789012:inference-profile/global.xai.grok-4.7"`,
-		`"arn:aws:bedrock:*::foundation-model/xai.grok-4.7"`, `"arn:aws:bedrock:*::foundation-model/zai.glm-5.3"`} {
+	for _, want := range []string{
+		`"arn:aws:bedrock:*:123456789012:inference-profile/global.openai.gpt-6.2-sol"`,
+		`"arn:aws:bedrock:*::foundation-model/openai.gpt-6.2-sol"`,
+		`"arn:aws:bedrock:*::foundation-model/openai.gpt-oss-120b-1:0"`,
+		`"arn:aws:bedrock:*:123456789012:inference-profile/global.xai.grok-4.7"`,
+		`"arn:aws:bedrock:*::foundation-model/xai.grok-4.7"`, `"arn:aws:bedrock:*::foundation-model/zai.glm-5.3"`,
+	} {
 		if !strings.Contains(listed, want) {
 			t.Fatalf("%s missing: %s", want, listed)
 		}
 	}
-	if strings.Contains(listed, "kimi") || strings.Contains(listed, "InferenceProfileArn") || strings.Contains(listed, PartnerModelsSid) {
+	if strings.Contains(listed, "kimi") || strings.Contains(listed, "InferenceProfileArn") ||
+		strings.Contains(listed, OpenAIModelsSid) || strings.Contains(listed, PartnerModelsSid) {
 		t.Fatalf("listed models must allow only the listed models: %s", listed)
 	}
 	if got, err := ListedModels(listed); err != nil || !slices.Equal(got, models) {
@@ -313,18 +345,28 @@ func TestGroupAccessPointPolicy(t *testing.T) {
 }
 
 func TestPartnerModels(t *testing.T) {
-	want := []string{"us.amazon.ergo-1.0", "us.moonshotai.kimi-k3.1", "us.xai.grok-4.7", "us.zai.glm-5.3"}
+	want := []string{"us.amazon.ergo-1.0", "us.moonshotai.kimi-k3.1", "us.xai.grok-4.7", "us.zai.glm-5.3", "us.zai.glm-5.4"}
 	if got := PartnerModels(); !slices.Equal(got, want) {
 		t.Fatalf("PartnerModels from models.toml = %v", got)
 	}
-	if !strings.Contains(AllowedModelsText(), "xai.grok-4.7") {
-		t.Fatal(AllowedModelsText())
+	text := AllowedModelsText()
+	for _, sub := range []string{"OpenAI models", "xai.grok-4.7", "zai.glm-5.4"} {
+		if !strings.Contains(text, sub) {
+			t.Fatalf("AllowedModelsText() lacks %q: %s", sub, text)
+		}
+	}
+	if strings.Contains(text, "openai.gpt-") {
+		t.Fatalf("AllowedModelsText() should not list individual OpenAI models: %s", text)
 	}
 }
 
 func TestTestCallTokens(t *testing.T) {
-	for m, want := range map[string]int32{"us.anthropic.claude-haiku-5-5": 1, "anthropic.claude-opus-5-5": 1,
-		"us.xai.grok-4.7": 16, "us.moonshotai.kimi-k3.1": 16, "us.amazon.ergo-1.0": 16, "us.zai.glm-5.3": 16} {
+	for m, want := range map[string]int32{
+		"us.anthropic.claude-haiku-5-5": 1, "anthropic.claude-opus-5-5": 1,
+		"us.openai.gpt-6.3-astra": 16, "openai.gpt-oss-120b-1:0": 16,
+		"us.xai.grok-4.7": 16, "us.moonshotai.kimi-k3.1": 16, "us.amazon.ergo-1.0": 16,
+		"us.zai.glm-5.3": 16, "us.zai.glm-5.4": 16,
+	} {
 		if got := TestCallTokens(m); got != want {
 			t.Errorf("TestCallTokens(%s) = %d, want %d", m, got, want)
 		}

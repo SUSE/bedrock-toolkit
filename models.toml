@@ -2,13 +2,13 @@
 #
 # - Personal roles may always call all of these: plan and apply add them to the personal role
 #   policy, whatever the setup's region, as each user's CLI picks the prefix from the user's own
-#   region. An empty models: allows them too, with any Claude model except Fable.
+#   region. An empty models: allows them too, with any Claude model except Fable and any OpenAI model.
 # - Step 1.5 enables all of them, calling us. and eu. ones from a region of that geography.
 # - configure, doctor, bedrock doctor and bedrock models use those the region can call: its us. or
 #   eu. entries. Other regions have no baseline models.
-# - Claude models (anthropic.claude-*, never Fable) may have any prefix. A model from another
-#   provider is allowed like a Claude model, but only the version listed here: through any
-#   inference profile prefix or its foundation model, in any region.
+# - Claude models (anthropic.claude-*, never Fable) and OpenAI models (openai.*) may have any
+#   prefix or none. A model from another provider is allowed like a Claude model, but only the
+#   version listed here: through any inference profile prefix or its foundation model, in any region.
 # - bedrock claude uses only the Claude ones.
 models = [
   "us.anthropic.claude-opus-5-5",
@@ -17,8 +17,14 @@ models = [
   "eu.anthropic.claude-opus-5-5",
   "eu.anthropic.claude-sonnet-5-5",
   "eu.anthropic.claude-haiku-5-5",
+  "us.openai.gpt-6.3-astra",
+  "us.openai.gpt-6.2-sol",
+  "us.openai.gpt-6.1-sol",
+  "us.openai.gpt-6.1-terra",
+  "us.openai.gpt-6-luna",
   "us.amazon.ergo-1.0",
   "us.moonshotai.kimi-k3.1",
   "us.xai.grok-4.7",
   "us.zai.glm-5.3",
+  "us.zai.glm-5.4",
 ]

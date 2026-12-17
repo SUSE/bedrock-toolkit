@@ -262,7 +262,7 @@ type Report struct {
 	Source     string    `json:"source"`
 	ReportedAt time.Time `json:"reported_at"`
 	Defaults   Defaults  `json:"defaults"`
-	// Models is models: of bedrock.yaml; empty means any allowed model (Claude and policy.PartnerModels).
+	// Models is models: of bedrock.yaml; empty means any allowed model (Claude, OpenAI, and policy.PartnerModels).
 	Models    []string `json:"models,omitempty"`
 	WebSearch bool     `json:"web_search"`
 	Users     Counts   `json:"users"`

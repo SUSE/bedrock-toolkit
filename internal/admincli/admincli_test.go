@@ -247,9 +247,13 @@ func TestShortAWSError(t *testing.T) {
 func TestEnableModels(t *testing.T) {
 	euBaseline := []string{"eu.anthropic.claude-opus-5-5", "eu.anthropic.claude-sonnet-5-5", "eu.anthropic.claude-haiku-5-5"}
 	usClaude := []string{"us.anthropic.claude-opus-5-5", "us.anthropic.claude-sonnet-5-5", "us.anthropic.claude-haiku-5-5"}
+	usOpenAI := []string{
+		"us.openai.gpt-6.3-astra", "us.openai.gpt-6.2-sol", "us.openai.gpt-6.1-sol",
+		"us.openai.gpt-6.1-terra", "us.openai.gpt-6-luna",
+	}
 	// Every setup enables and doctor test-calls the whole baseline, each model from a region of its
 	// geography, like the Claude models.
-	all := append(append(slices.Clone(usClaude), euBaseline...), policy.PartnerModels()...)
+	all := append(append(append(slices.Clone(usClaude), euBaseline...), usOpenAI...), policy.PartnerModels()...)
 	c := &config.Config{Region: "eu-west-1"}
 	if got := c.EnableModels(); !slices.Equal(got, all) {
 		t.Fatalf("EU, no models: %v", got)
@@ -272,7 +276,7 @@ func TestEnableModels(t *testing.T) {
 	// The policy allows the whole baseline with every prefix (users may pick another region), and no
 	// longer the global. Claude models unless listed.
 	allowed := c.AllowedModels()
-	for _, m := range append([]string{"us.anthropic.claude-haiku-5-5", "eu.anthropic.claude-haiku-5-5", "us.xai.grok-4.7"}, c.Models...) {
+	for _, m := range append([]string{"us.anthropic.claude-haiku-5-5", "eu.anthropic.claude-haiku-5-5", "us.openai.gpt-6.3-astra", "us.xai.grok-4.7", "us.zai.glm-5.4"}, c.Models...) {
 		if !slices.Contains(allowed, m) {
 			t.Fatalf("allowed lacks %s: %v", m, allowed)
 		}
@@ -291,7 +295,10 @@ func TestModelRows(t *testing.T) {
 	p := func(id string) btypes.InferenceProfileSummary {
 		return btypes.InferenceProfileSummary{InferenceProfileId: aws.String(id), InferenceProfileName: aws.String(id), Status: "ACTIVE"}
 	}
-	profiles := []btypes.InferenceProfileSummary{p("us.anthropic.claude-sonnet-5-5"), p("us.anthropic.claude-fable-1"), p("us.anthropic.claude-haiku-5-5"), p("us.amazon.nova-pro-v1:0")}
+	profiles := []btypes.InferenceProfileSummary{
+		p("us.anthropic.claude-sonnet-5-5"), p("us.anthropic.claude-fable-1"),
+		p("us.anthropic.claude-haiku-5-5"), p("us.openai.gpt-6.2-astra"), p("us.amazon.nova-pro-v1:0"),
+	}
 	users := func(rows []modelRow) string {
 		var s []string
 		for _, r := range rows {
@@ -299,10 +306,10 @@ func TestModelRows(t *testing.T) {
 		}
 		return strings.Join(s, ",")
 	}
-	if got := users(modelRows(profiles, nil, "")); got != "us.amazon.nova-pro-v1:0=never,us.anthropic.claude-fable-1=never,us.anthropic.claude-haiku-5-5=allowed,us.anthropic.claude-sonnet-5-5=allowed" {
+	if got := users(modelRows(profiles, nil, "")); got != "us.amazon.nova-pro-v1:0=never,us.anthropic.claude-fable-1=never,us.anthropic.claude-haiku-5-5=allowed,us.anthropic.claude-sonnet-5-5=allowed,us.openai.gpt-6.2-astra=allowed" {
 		t.Fatalf("no models: %s", got)
 	}
-	if got := users(modelRows(profiles, []string{"us.anthropic.claude-haiku-5-5"}, "")); got != "us.amazon.nova-pro-v1:0=never,us.anthropic.claude-fable-1=never,us.anthropic.claude-haiku-5-5=allowed,us.anthropic.claude-sonnet-5-5=not listed" {
+	if got := users(modelRows(profiles, []string{"us.anthropic.claude-haiku-5-5"}, "")); got != "us.amazon.nova-pro-v1:0=never,us.anthropic.claude-fable-1=never,us.anthropic.claude-haiku-5-5=allowed,us.anthropic.claude-sonnet-5-5=not listed,us.openai.gpt-6.2-astra=not listed" {
 		t.Fatalf("listed: %s", got)
 	}
 	if got := users(modelRows(profiles, nil, "HAIKU")); got != "us.anthropic.claude-haiku-5-5=allowed" {
@@ -357,7 +364,7 @@ func TestBaselineModels(t *testing.T) {
 	if got := config.BaselineAllGeos(); !slices.Equal(got, m) {
 		t.Fatalf("all geos: %v", got)
 	}
-	for region, want := range map[string]int{"us-east-1": 3 + len(policy.PartnerModels()), "eu-west-1": 3, "ap-northeast-1": 0} {
+	for region, want := range map[string]int{"us-east-1": 3 + 5 + len(policy.PartnerModels()), "eu-west-1": 3, "ap-northeast-1": 0} {
 		got := config.BaselineModels(region)
 		if len(got) != want {
 			t.Fatalf("%s: %v", region, got)
@@ -368,8 +375,8 @@ func TestBaselineModels(t *testing.T) {
 			}
 		}
 	}
-	got, err := config.ParseModelsTOML([]byte(`models = ["anthropic.claude-haiku-5-5", "us.anthropic.claude-opus-5-5", "anthropic.claude-fable-5", "meta.llama3"]`))
-	if err != nil || !slices.Equal(got, []string{"anthropic.claude-haiku-5-5", "us.anthropic.claude-opus-5-5"}) {
+	got, err := config.ParseModelsTOML([]byte(`models = ["anthropic.claude-haiku-5-5", "us.anthropic.claude-opus-5-5", "us.openai.gpt-6.2-astra", "anthropic.claude-fable-5", "meta.llama3"]`))
+	if err != nil || !slices.Equal(got, []string{"anthropic.claude-haiku-5-5", "us.anthropic.claude-opus-5-5", "us.openai.gpt-6.2-astra"}) {
 		t.Fatalf("parse: %v, %v", got, err)
 	}
 }

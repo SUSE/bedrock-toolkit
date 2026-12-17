@@ -89,9 +89,9 @@ func ModelRegion(region, model string) string {
 }
 
 // AllowedModels returns the models personal roles may call: nil when models: is empty (any Claude
-// model except Fable), else models: followed by the baseline models it doesn't list, with every
-// geography's prefix (BaselineAllGeos): each user's CLI picks the prefix from the user's own region,
-// which can differ from the setup's.
+// model except Fable, any OpenAI model, and PartnerModels), else models: followed by the baseline
+// models it doesn't list, with every geography's prefix (BaselineAllGeos): each user's CLI picks
+// the prefix from the user's own region, which can differ from the setup's.
 func (c *Config) AllowedModels() []string {
 	if len(c.Models) == 0 {
 		return nil

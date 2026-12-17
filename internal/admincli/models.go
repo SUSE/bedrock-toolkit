@@ -47,8 +47,8 @@ models: in bedrock.yaml takes. --filter keeps those whose ID or name contains th
 and --allowed only those personal roles may call.
 The USERS column says whether personal roles may call each one under the file: "allowed" (models:
 is empty, or it or the built-in baseline models list it), "not listed" (they list others) or
-"never" (personal roles may call only Claude models, never Fable, and the other providers' model
-versions among the baseline models, with any prefix).
+"never" (personal roles may call only Claude models, never Fable, OpenAI models, and the other
+providers' model versions among the baseline models, with any prefix).
 
 The REGIONS column shows the regions each allowed profile sends requests to, as AWS reports them
 now (they can change). A global. profile may go to any commercial region. This shows where
@@ -240,9 +240,9 @@ func (a *App) printModels(cfg *config.Config, rows []modelRow, filter string, al
 	}
 	if !a.Quiet {
 		if len(cfg.Models) == 0 {
-			fmt.Fprintf(a.Out, "\nmodels: is empty, so personal roles may call any Claude model except Fable, and the\n"+
-				"baseline models. List IDs under models: to allow only those plus the baseline models\n"+
-				"(%s), which apply enables and doctor test-calls either way.\n", strings.Join(config.BaselineModels(cfg.Region), ", "))
+			fmt.Fprintf(a.Out, "\nmodels: is empty, so personal roles may call any Claude model except Fable, any OpenAI\n"+
+				"model, and the baseline models. List IDs under models: to allow only those plus the baseline\n"+
+				"models (%s), which apply enables and doctor test-calls either way.\n", strings.Join(config.BaselineModels(cfg.Region), ", "))
 		}
 		if len(missing) > 0 {
 			fmt.Fprintf(a.Out, "\nNot inference profiles in %s (foundation model IDs, or typos): %s\n", cfg.Region, strings.Join(missing, ", "))

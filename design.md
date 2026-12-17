@@ -96,7 +96,7 @@ Marketplace charges too.
 | Identity | SSO | IAM users: long-lived keys, separate lifecycle, not covered by SSO offboarding |
 | Per-person cost attribution | IAM principal tag on a personal role | Application inference profiles per user: one per user per model, too many. SSO session tags: need IT changes, and billing support is unconfirmed. |
 | Per-person enforcement | Budget threshold SNS notifications trigger the setup's Lambda to attach a shared deny policy to the personal role | A deny on the shared SSO role: pauses everyone, or needs one conditional policy per user, and Identity Center may overwrite it |
-| Model access | Anthropic Claude models, or only those in `models:`, plus the built-in baseline models (which include four model versions from other providers); the Claude Fable family is always denied (not approved) | All models: less predictable spend, and most use is Claude. Per-model budgets: Budgets can't pause per model. |
+| Model access | Anthropic Claude models and OpenAI models, or only those in `models:`, plus the built-in baseline models (which include OpenAI and five partner model versions from other providers); the Claude Fable family is always denied (not approved) | All models: less predictable spend, and most use is Claude/OpenAI. Per-model budgets: Budgets can't pause per model. |
 | Getting into the personal role | SSO (or an IAM user's access key), then `sts:AssumeRole` (role chaining) | IAM account access manager: no chaining, but IT must enable it in the management account. See [Later](#15-later-and-open-items). |
 | Configuration | A desired-state file and `plan`/`apply` | Copy-paste commands and per-user scripts: easy to drift, no review |
 | Reading spend | The cost export's Parquet files, read directly | Cost Explorer: can't group by caller. A query engine (DuckDB): an extra install for four columns. |
@@ -178,8 +178,8 @@ users:
   - When listed, personal roles may call only those models and the baseline models
     (`Config.AllowedModels`): each inference profile and its foundation model in every region
     (cross-region profiles route to several).
-  - When empty, they may call any Claude model except Fable, and the baseline. `apply` still
-    enables the baseline (personal roles can't enable a model themselves).
+  - When empty, they may call any Claude model except Fable, any OpenAI model, and the baseline.
+    `apply` still enables the baseline (personal roles can't enable a model themselves).
   - The baseline is `models.toml` in the repository, built into `bedrock-admin` and `bedrock` with
     `go:embed` (each release pins its copy), so the models the user CLI and Claude Code use always
     stay allowed: Claude Opus, Sonnet and Haiku 5.5 as `us.` and `eu.` profiles (an ID without a
@@ -199,14 +199,18 @@ users:
     geography's baseline entries, and `configure` fills `models:` in a new file with the region's.
     `bedrock claude` uses only the Claude ones (`config.ClaudeModels`) and refuses a non-Claude
     `--model`.
-  - `policy.PartnerModels` (the non-Claude entries of `models.toml`) follow the Claude rules:
-    `policy.AllowedModel` accepts their foundation model IDs with any prefix or none; listed ones
-    go into `InvokeListedModelsOnly`, and an empty `models:` adds `InvokePartnerModels` allowing
-    `foundation-model/<fm>` and `inference-profile/*<fm>` in any region.
+  - OpenAI models (`policy.IsOpenAI`: any `openai.*` foundation model ID, with any prefix or none)
+    follow the Claude rules: listed ones go into `InvokeListedModelsOnly`, and an empty `models:`
+    adds `InvokeOpenAIModels` allowing `foundation-model/openai.*` and `inference-profile/*openai.*`
+    in any region.
+  - `policy.PartnerModels` (the non-Claude, non-OpenAI entries of `models.toml`) also follow the
+    Claude rules: `policy.AllowedModel` accepts their foundation model IDs with any prefix or none;
+    listed ones go into `InvokeListedModelsOnly`, and an empty `models:` adds `InvokePartnerModels`
+    allowing `foundation-model/<fm>` and `inference-profile/*<fm>` in any region.
   - A setup last applied by a bedrock-admin before v2.1.0, with `models:` listed and no `global.`
     IDs in it, gets a Step 1.5 warning that the `global.` Claude models leave its personal roles,
     with what users do (`account.NoGlobalBaselineVersion`, read from the Lambda's recorded version).
-  - Listing another non-Claude model, another version of a partner model, or Fable is a config error. `policy.AllowedModel` is the only rule on
+  - Listing another non-Claude/non-OpenAI model, another version of a partner model, or Fable is a config error. `policy.AllowedModel` is the only rule on
     what may be listed (its wording is `policy.AllowedModelsText`). The policy statements, budgets,
     usage and `Converse` test calls don't depend on the provider, so allowing other providers later
     means changing that rule.
@@ -399,7 +403,7 @@ Each user gets one role per setup, `bedrock-user-<id>-<name>`, under the path `/
 | Tag `owner` | The user's SSO email | Billing records it on every call as `iamPrincipal/owner`; the budget filters on it |
 | Tag `product` | The user's `product`, else `product` from the file | Charge spend to a team or product |
 | Tag `bedrock-admin:id` | The file's `id` | Ownership (see [section 10](#10-the-id-several-setups-in-one-account)) |
-| Inline policy `bedrock-invoke` | Call and stream the models in `models:` and the baseline, or any `anthropic.claude-*` foundation model and inference profile when empty; list and read models; deny the Claude Fable family; read the user's own budget (`ViewBudget`, notifications/subscribers, and legacy budget actions during migration), the role itself (`GetRole`, `ListRoleTags`, `GetRolePolicy`) and its own daily usage files (`s3:GetObject` on `<cost export bucket>/bedrock-admin/usage/<id>/<role>/*`, `s3:GetBucketLocation` on the bucket, `s3:ListBucket` limited to that prefix so a file not written yet is "not found" rather than "access denied") | Bedrock only, Claude only; `bedrock usage` sees nobody else's spend, `bedrock models` nobody else's models |
+| Inline policy `bedrock-invoke` | Call and stream the models in `models:` and the baseline, or any `anthropic.claude-*`, `openai.*` and partner baseline foundation model and inference profile when empty; list and read models; deny the Claude Fable family; read the user's own budget (`ViewBudget`, notifications/subscribers, and legacy budget actions during migration), the role itself (`GetRole`, `ListRoleTags`, `GetRolePolicy`) and its own daily usage files (`s3:GetObject` on `<cost export bucket>/bedrock-admin/usage/<id>/<role>/*`, `s3:GetBucketLocation` on the bucket, `s3:ListBucket` limited to that prefix so a file not written yet is "not found" rather than "access denied") | Bedrock only, allowed models only; `bedrock usage` sees nobody else's spend, `bedrock models` nobody else's models |
 | Tag `bedrock-admin:usage` | `s3://<cost export bucket>/bedrock-admin/usage/<id>/<role>/` | Where `bedrock usage` finds the daily usage files |
 | Max session | 1 hour | The limit for role chaining |
 
@@ -1313,7 +1317,7 @@ sets.
 | Control | Covers | Doesn't cover |
 | --- | --- | --- |
 | Trust policy | Who can use a personal role | Admins who edit trust policies or tags |
-| `bedrock-invoke` policy | Personal roles: Claude only, Fable denied | Calls from other roles |
+| `bedrock-invoke` policy | Personal roles: allowed models only (Claude, OpenAI, baseline partner versions), Fable denied | Calls from other roles |
 | Budget and pause | Spend through personal roles | Calls outside personal roles |
 | `block` deny | Model calls from SSO roles except the admin set | IAM users, other roles, API keys, the admin set |
 | Web search gateway role | The gateway may call only the Web Search tool | Who may call the gateway: that is the personal roles' `InvokeGateway` right on their setup's gateway |

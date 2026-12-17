@@ -155,8 +155,8 @@ func TestSetupWritesProfile(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	// doctor tests every model the role allows in the region: the US baseline, Claude and the others.
-	if len(f.invoked) != 7 || !strings.HasPrefix(f.invoked[0], "us-west-2 us.anthropic.") || f.invoked[6] != "us-west-2 us.zai.glm-5.3" {
+	// doctor tests every model the role allows in the region: the US baseline, Claude, OpenAI and the others.
+	if len(f.invoked) != 13 || !strings.HasPrefix(f.invoked[0], "us-west-2 us.anthropic.") || f.invoked[12] != "us-west-2 us.zai.glm-5.4" {
 		t.Fatalf("invoked %v", f.invoked)
 	}
 
@@ -715,7 +715,7 @@ func TestDoctorListedModels(t *testing.T) {
 	f.rolePolicy = policy.UserInvoke("111122223333", "bedrock", "r", "b", "", "", []string{"eu.anthropic.claude-opus-4-8", "us.anthropic.claude-opus-4-8"})
 	run(t, f, ssoConfig+"\n"+wantBlock, "", "doctor")
 	// The listed model the region can call, then the region's baseline; not the eu. one.
-	if len(f.invoked) != 8 || f.invoked[0] != "us-west-2 us.anthropic.claude-opus-4-8" || slices.Contains(f.invoked, "us-west-2 eu.anthropic.claude-opus-4-8") {
+	if len(f.invoked) != 14 || f.invoked[0] != "us-west-2 us.anthropic.claude-opus-4-8" || slices.Contains(f.invoked, "us-west-2 eu.anthropic.claude-opus-4-8") {
 		t.Fatalf("invoked %v", f.invoked)
 	}
 }

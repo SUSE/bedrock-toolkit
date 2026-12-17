@@ -17,9 +17,9 @@ import (
 
 type modelsJSON struct {
 	Region string `json:"region"`
-	// AnyClaude is true when the admin allows any Claude model except Fable (and the model versions
-	// in policy.PartnerModels); Models are then the
-	// built-in ones the admin has enabled for sure.
+	// AnyClaude is true when the admin allows any Claude model except Fable, any OpenAI model, and
+	// the model versions in policy.PartnerModels; Models are then the built-in ones the admin has
+	// enabled for sure.
 	AnyClaude bool     `json:"any_claude"`
 	Models    []string `json:"models"`
 	// Source is "role" when read from the personal role's policy, "built-in" when the role can't
@@ -37,9 +37,9 @@ allows for the profile's region: the us. or eu. baseline profiles in the US and 
 models your admin explicitly added under models: in other regions. Use these IDs as the model in
 Claude Code or the desktop app.
 
-When your admin allows any Claude model except Fable, it lists the built-in models, which your
-admin always allows and enables; other Claude models work once your admin has enabled them in the
-account.
+When your admin allows any Claude model except Fable and any OpenAI model, it lists the built-in
+models, which your admin always allows and enables; other Claude and OpenAI models work once your
+admin has enabled them in the account.
 A paused role still lists its models: run bedrock usage to see whether you are paused.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -117,7 +117,7 @@ func (a *App) models(ctx context.Context, profile string) error {
 		a.printf("  %s\n", m)
 	}
 	if out.AnyClaude {
-		a.printf("\nOther Claude models work once your admin has enabled them in the account.\n")
+		a.printf("\nOther Claude and OpenAI models work once your admin has enabled them in the account.\n")
 	}
 	return nil
 }

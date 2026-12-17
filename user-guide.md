@@ -43,10 +43,11 @@ expires, `bedrock login` signs you in again. Folded sections below hold sample o
 
 - You call Bedrock through a personal AWS role that only you can use, from your SSO login (or an
   IAM user's access key, if your admin gave you one).
-- You may use Anthropic Claude models except the Fable family, and Amazon Ergo 1.0, Moonshot AI
-  Kimi K3.1, xAI Grok 4.7 and Z.AI GLM 5.3 (with the Bedrock API). Your admin may allow only some, but the built-in models are always allowed:
-  Claude Opus, Sonnet and Haiku 5.5 (`us.` or `eu.`), and in the US those four. `bedrock models`
-  lists yours.
+- You may use Anthropic Claude models except the Fable family, OpenAI models, and Amazon Ergo 1.0,
+  Moonshot AI Kimi K3.1, xAI Grok 4.7, Z.AI GLM 5.3 and Z.AI GLM 5.4 (with the Bedrock API). Your
+  admin may allow only some, but the built-in models are always allowed: Claude Opus, Sonnet and
+  Haiku 5.5 (`us.` or `eu.`), and in the US the baseline OpenAI and partner profiles.
+  `bedrock models` lists yours.
 - Use a US or EU region for the built-in models; other regions only work with models your admin
   explicitly allows (such as `global.` profiles).
 - You have a monthly budget. AWS Budgets emails you at the alert threshold (usually 80%). At the
@@ -532,8 +533,9 @@ It reads your personal role's policy with the `bedrock` profile and lists the ID
 Code or the desktop app, for your profile's region: `us.` or `eu.` inference profiles (plus any
 `global.` model your admin lists). `--json` prints it as JSON.
 
-- If your admin allows any Claude model except Fable, it says so and lists the built-in models;
-  other Claude models work once your admin has enabled them in the account.
+- If your admin allows any Claude model except Fable and any OpenAI model, it says so and lists the
+  built-in models; other Claude and OpenAI models work once your admin has enabled them in the
+  account.
 - `can't read its policy yet`: your role predates `bedrock models`, so it lists only the built-in
   models. Ask your admin to run `bedrock-admin apply`.
 - A paused role still lists its models; `bedrock usage` shows whether you are paused.
@@ -561,7 +563,7 @@ the fix under it:
 | `model <id>` | `AccessDeniedException (AWS gave no reason)` | Your admin doesn't allow this model, or a policy denies it: ask your admin. For a `global.` ID, try the `us.` or `eu.` ID from `bedrock claude`. |
 | `model <id>` | `AccessDeniedException ... no identity-based policy allows` | Your admin doesn't allow this model. A `global.` ID works only when listed: run `bedrock claude` for the `us.` or `eu.` IDs. |
 | `model <id>` | `AccessDeniedException ... service control policy` | Your organization blocks the call: ask your admin |
-| `model <id>` | `AccessDeniedException`, on another model | Your role may only call Anthropic Claude models (not Fable) and Ergo 1.0, Kimi K3.1, Grok 4.7 and GLM 5.3, and only the ones your admin allows. Ask your admin if you need this one. |
+| `model <id>` | `AccessDeniedException`, on another model | Your role may only call Anthropic Claude models (not Fable), OpenAI models, and Ergo 1.0, Kimi K3.1, Grok 4.7, GLM 5.3 and GLM 5.4, and only the ones your admin allows. Ask your admin if you need this one. |
 | `model <id>` | `ValidationException` or not found | The model is not offered in your region. Use another model, or ask your admin for the right region. |
 | `uvx` (warning) | Not on your PATH (only when web search is on) | Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for web search in Claude Code |
 | `web search` | `gateway answered 401` | The gateway rejected the request's signature, most often because your computer's clock is more than 5 minutes off: turn on automatic time (Linux: `sudo timedatectl set-ntp true`) and run `bedrock doctor` again |

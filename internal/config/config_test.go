@@ -287,6 +287,7 @@ func TestValidation(t *testing.T) {
 		"dup name":   {base + "users: [{email: a@x.io}, {email: a@y.io}]\n", "also used"},
 		"non-claude": {strings.Replace(base, "models: [us.anthropic.claude-sonnet-4-5-20250929-v1:0]", "models: [us.meta.llama3-3-70b-instruct-v1:0]", 1), "can't be called from personal roles"},
 		"fable":      {strings.Replace(base, "models: [us.anthropic.claude-sonnet-4-5-20250929-v1:0]", "models: [us.anthropic.claude-fable-1-v1:0]", 1), "can't be called from personal roles"},
+		"fable bare": {strings.Replace(base, "models: [us.anthropic.claude-sonnet-4-5-20250929-v1:0]", "models: [anthropic.claude-fable]", 1), "can't be called from personal roles"},
 		"pause 0":    {base + "users: [{email: a@x.io, pause_at_percent: 0}]\n", "1-200"},
 		"pause 201":  {base + "users: [{email: a@x.io, pause_at_percent: 201}]\n", "1-200"},
 		"alert 300":  {base + "users: [{email: a@x.io, alert_at_percent: [300]}]\n", "1-200"},
@@ -327,6 +328,18 @@ func TestValidation(t *testing.T) {
 				t.Fatalf("want %q in %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestLoadAllowedModels(t *testing.T) {
+	body := strings.Replace(base, "models: [us.anthropic.claude-sonnet-4-5-20250929-v1:0]",
+		"models: [us.openai.gpt-6.2-astra, global.openai.gpt-5.5, openai.gpt-oss-120b-1:0, us.zai.glm-5.4]", 1)
+	c, err := Load(write(t, t.TempDir(), "bedrock.yaml", body))
+	if err != nil {
+		t.Fatalf("Load allowed OpenAI and partner models: %v", err)
+	}
+	if len(c.Models) != 4 {
+		t.Fatalf("Models = %v", c.Models)
 	}
 }
 
