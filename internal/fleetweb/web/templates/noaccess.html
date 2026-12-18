@@ -8,10 +8,11 @@
 {{else}}<p>Send the ARN above to a fleet admin, who can grant one of:</p>
 <ul>
 <li>every setup in account {{$n.Account}}, or one of them: <code>bedrock-fleet account set {{$n.Account}}[/&lt;id&gt;] <span class="nowrap">--role</span> {{$n.ARN}}</code></li>
+<li>every unmapped reporting account with a default role pattern: <code>bedrock-fleet account default <span class="nowrap">--role</span> &lt;role-pattern&gt;</code></li>
 <li>a fleet group: <code>bedrock-fleet group add &lt;name&gt; <span class="nowrap">--reader</span> {{$n.ARN}}</code></li>
 <li>the whole fleet: add it to the app's global admin roles</li>
 </ul>
-<p>Bedrock users sign in with their personal role instead: <code>bedrock web login {{.Origin}}</code>.</p>{{end}}
+<p>Account and setup admins sign in with <code>bedrock-admin web login {{.Origin}}</code> (or <code>bedrock-fleet web login {{.Origin}}</code>). Bedrock users sign in with their personal role instead: <code>bedrock web login {{.Origin}}</code>.</p>{{end}}
 <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="btn ghost">Sign out</button></form>
 </div>
 {{template "foot" .}}{{end}}

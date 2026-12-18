@@ -23,6 +23,104 @@ import (
 // _groups/, only the bucket's account writes there.
 const AccountsPrefix = "_accounts/"
 
+// AccountDefaultsKey is the object key of the central default account-admin role patterns.
+const AccountDefaultsKey = AccountsPrefix + "_default.json"
+
+// Deleter deletes objects from S3.
+type Deleter interface {
+	DeleteObject(ctx context.Context, params *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
+}
+
+// AccountDefaults holds IAM role name patterns (such as AWSReservedSSO_AWSAdministratorAccess_*)
+// that automatically grant account-admin access in the fleet web app to any reporting account
+// that has no explicit _accounts/<account>.json mapping.
+type AccountDefaults struct {
+	Schema    int       `json:"schema"`
+	Roles     []string  `json:"roles,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// CheckDefaultRole validates a default account-admin role name pattern: a role name only (not an
+// ARN or path), allowing * wildcards, rejecting empty strings, bare *, and invalid IAM role name
+// characters.
+func CheckDefaultRole(p string) error {
+	if p == "" || strings.Trim(p, "*") == "" || !nameRe.MatchString(strings.ReplaceAll(p, "*", "x")) {
+		return fmt.Errorf("default role %q: use an IAM role name (not an ARN; * matches any characters, bare * is not allowed)", p)
+	}
+	return nil
+}
+
+// Check validates the default account-admin role patterns.
+func (d AccountDefaults) Check() error {
+	if len(d.Roles) == 0 {
+		return fmt.Errorf("default account roles: no roles")
+	}
+	for _, r := range d.Roles {
+		if err := CheckDefaultRole(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Normalize sorts and deduplicates the default role patterns.
+func (d *AccountDefaults) Normalize() {
+	d.Roles = sortedUnique(d.Roles)
+}
+
+// MatchDefaultRole reports whether c is an IAM role whose name matches the default role pattern p.
+func MatchDefaultRole(p string, c Caller) bool {
+	if c.Kind != "role" || CheckDefaultRole(p) != nil {
+		return false
+	}
+	return glob(p, c.Name)
+}
+
+// MatchingRole returns the first default role pattern that matches c, or "".
+func (d AccountDefaults) MatchingRole(c Caller) string {
+	for _, p := range d.Roles {
+		if MatchDefaultRole(p, c) {
+			return p
+		}
+	}
+	return ""
+}
+
+// PutAccountDefaults writes the default account-admin role patterns to the bucket.
+func PutAccountDefaults(ctx context.Context, p Putter, bucket string, d AccountDefaults) error {
+	b, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return err
+	}
+	if _, err := p.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(AccountDefaultsKey),
+		Body: bytes.NewReader(b), ContentType: aws.String("application/json")}); err != nil {
+		return fmt.Errorf("writing s3://%s/%s: %w", bucket, AccountDefaultsKey, err)
+	}
+	return nil
+}
+
+// ReadAccountDefaults reads the default account-admin role patterns from the bucket.
+func ReadAccountDefaults(ctx context.Context, r Reader, bucket string) (AccountDefaults, error) {
+	var d AccountDefaults
+	o, err := r.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(AccountDefaultsKey)})
+	if err != nil {
+		return d, err
+	}
+	defer func() { _ = o.Body.Close() }()
+	if err := json.NewDecoder(o.Body).Decode(&d); err != nil {
+		return d, fmt.Errorf("%s: not default account roles: %w", AccountDefaultsKey, err)
+	}
+	return d, nil
+}
+
+// DeleteAccountDefaults deletes the default account-admin role patterns from the bucket.
+func DeleteAccountDefaults(ctx context.Context, d Deleter, bucket string) error {
+	if _, err := d.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(AccountDefaultsKey)}); err != nil {
+		return fmt.Errorf("deleting s3://%s/%s: %w", bucket, AccountDefaultsKey, err)
+	}
+	return nil
+}
+
 // AccountAdmin maps an account, or single setups in it, to the IAM roles whose callers may see
 // those setups and their users in the web app: the account's or the setup's own admins. Unlike a
 // group it has no access point and grants no S3 or CLI access; the CLI equivalent is
@@ -214,7 +312,11 @@ func ReadAccountAdmins(ctx context.Context, r Reader, bucket string) ([]AccountA
 			return nil, nil, fmt.Errorf("listing s3://%s/%s: %w", bucket, AccountsPrefix, err)
 		}
 		for _, o := range l.Contents {
-			if id, ok := strings.CutSuffix(strings.TrimPrefix(aws.ToString(o.Key), AccountsPrefix), ".json"); ok && !strings.Contains(id, "/") {
+			key := aws.ToString(o.Key)
+			if key == AccountDefaultsKey {
+				continue
+			}
+			if id, ok := strings.CutSuffix(strings.TrimPrefix(key, AccountsPrefix), ".json"); ok && !strings.Contains(id, "/") {
 				ids = append(ids, id)
 			}
 		}

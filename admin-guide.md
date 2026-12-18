@@ -94,6 +94,7 @@ bedrock-admin usage                               # spend per user, and spend ou
 | `bedrock-admin uninstall` | Removes the account setup. Refuses while users remain | [11](#11-remove-everything) |
 | `bedrock-admin move` | Replaces another setup in the account with this one: offboards its users and uninstalls it | [List, change or remove a setup](#list-change-or-remove-a-setup) |
 | `bedrock-admin block` | Blocks model calls outside personal roles: `policy` writes the file for your org admin, `status` checks, `apply` is for the org admin | [9](#9-block-direct-model-calls) |
+| `bedrock-admin web` | `web login` signs in to the fleet web app with your AWS identity and opens it in the browser | [Reporting to a central bucket](#reporting-to-a-central-bucket) |
 
 Common flags: `-f` (config file), `--profile`, `--json`, `--quiet`, `--dry-run` and `--yes`. Exit
 codes: 0 ok, 1 error, 2 ran fine but found a problem. Run `bedrock-admin <command> --help` for
@@ -1433,11 +1434,11 @@ whole account (`bedrock-fleet group add <name> --member <your account>`). See
 [For a group's admin](central-admin-guide.md#for-a-groups-admin).
 
 For the [fleet web app](fleet-web-guide.md)'s view of your account alone, its setups and their
-users, ask the central admin to make your IAM role (for example your Identity Center permission set's
-role) the account's admins (`bedrock-fleet account set`, see
-[Account admins](central-admin-guide.md#account-admins)). You then sign in with
-`bedrock-fleet web login <url>` using that role's credentials. Your Bedrock users can see their own
-spend there too, with `bedrock web login <url>`.
+users, sign in directly with `bedrock-admin web login <url>` (interchangeable with
+`bedrock-fleet web login <url>`) using your account-admin role's credentials. Access requires either
+a central default account-admin role (`bedrock-fleet account default`) or an explicit account/group
+mapping (`bedrock-fleet account set`, see [Account admins](central-admin-guide.md#account-admins)).
+Your Bedrock users can see their own spend there too, with `bedrock web login <url>`.
 
 The central admin's side (`bedrock-fleet`) is in the
 [central admin guide](central-admin-guide.md).

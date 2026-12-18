@@ -30,14 +30,15 @@ is for an admin of several accounts or setups. An account can have several setup
 The central admin (the profile of the report bucket's account) manages them:
 
   bedrock-fleet account set <target>      map IAM roles to the account or setup, or change them
-  bedrock-fleet account list              the bucket's account admins
+  bedrock-fleet account default           default IAM role patterns for reporting accounts without a mapping
+  bedrock-fleet account list              the bucket's account admins and defaults
   bedrock-fleet account remove <target>   stop the account's (or setup's) admins seeing it
 
 The mapping is one file per account in the bucket, _accounts/<account-id>.json, that the web app
-reads. It has no access point: in the CLI, an account's admin runs bedrock-admin usage in the
-account itself.`,
+reads, plus optional default role patterns in _accounts/_default.json. It has no access point: in
+the CLI, an account's admin runs bedrock-admin usage in the account itself.`,
 	}
-	cmd.AddCommand(a.fleetAccountSetCmd(), a.fleetAccountListCmd(), a.fleetAccountRemoveCmd())
+	cmd.AddCommand(a.fleetAccountSetCmd(), a.fleetAccountDefaultCmd(), a.fleetAccountListCmd(), a.fleetAccountRemoveCmd())
 	return cmd
 }
 
@@ -190,6 +191,189 @@ func readAccountIfAny(ctx context.Context, r fleet.Reader, bucket, id string) (*
 	return &m, nil
 }
 
+// readAccountDefaultsIfAny reads the default account-admin role patterns; nil when there is none.
+func readAccountDefaultsIfAny(ctx context.Context, r fleet.Reader, bucket string) (*fleet.AccountDefaults, error) {
+	d, err := fleet.ReadAccountDefaults(ctx, r, bucket)
+	if awsx.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := d.Check(); err != nil {
+		return nil, err
+	}
+	d.Normalize()
+	return &d, nil
+}
+
+// editAccountDefaults applies default's changes to old (nil: none yet). Returning (nil, nil) means
+// delete the defaults file.
+func editAccountDefaults(old *fleet.AccountDefaults, add, remove []string) (*fleet.AccountDefaults, error) {
+	var cur []string
+	if old != nil {
+		cur = slices.Clone(old.Roles)
+	}
+	var missing []string
+	for _, r := range remove {
+		if !slices.Contains(cur, r) {
+			missing = append(missing, r)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("default account roles have no role %s", strings.Join(missing, ", "))
+	}
+	roles := slices.DeleteFunc(append(cur, add...), func(g string) bool { return slices.Contains(remove, g) })
+	want := fleet.AccountDefaults{Schema: 1, Roles: roles}
+	want.Normalize()
+	if len(want.Roles) == 0 {
+		if old == nil {
+			return nil, errors.New("pass --role: no default account roles are set yet")
+		}
+		return nil, nil
+	}
+	return &want, want.Check()
+}
+
+// accountDefaultsDiff lists what changes from old to want.
+func accountDefaultsDiff(old, want *fleet.AccountDefaults) []string {
+	var o, w []string
+	if old != nil {
+		o = old.Roles
+	}
+	if want != nil {
+		w = want.Roles
+	}
+	var out []string
+	for _, r := range w {
+		if !slices.Contains(o, r) {
+			out = append(out, "roles: add "+r)
+		}
+	}
+	for _, r := range o {
+		if !slices.Contains(w, r) {
+			out = append(out, "roles: remove "+r)
+		}
+	}
+	return out
+}
+
+// accountDefaultItems is the plan that makes _accounts/_default.json match want (nil: delete it).
+func accountDefaultItems(store groupStore, bucket string, old, want *fleet.AccountDefaults, now func() time.Time) []*plan.Item {
+	target := "default account admins s3://" + bucket + "/" + fleet.AccountDefaultsKey
+	it := &plan.Item{Section: "accounts", Target: target, Op: plan.OK}
+	switch {
+	case want == nil && old == nil:
+		return nil
+	case want == nil:
+		it.Op, it.Details = plan.Delete, []string{"delete"}
+		it.Apply = func(ctx context.Context) error {
+			return fleet.DeleteAccountDefaults(ctx, store, bucket)
+		}
+		return []*plan.Item{it}
+	case old == nil:
+		it.Op, it.Details = plan.Create, accountDefaultsDiff(nil, want)
+	case len(accountDefaultsDiff(old, want)) > 0:
+		it.Op, it.Details = plan.Update, accountDefaultsDiff(old, want)
+	}
+	if it.Op.Pending() {
+		w := *want
+		it.Apply = func(ctx context.Context) error {
+			w.Schema, w.UpdatedAt = 1, now().UTC()
+			return fleet.PutAccountDefaults(ctx, store, bucket, w)
+		}
+	}
+	return []*plan.Item{it}
+}
+
+// FleetAccountDefaultsJSON is fleet account default --json (when showing current defaults).
+type FleetAccountDefaultsJSON struct {
+	Roles []string `json:"roles"`
+}
+
+func (a *App) fleetAccountDefaultCmd() *cobra.Command {
+	var bucket, region string
+	var add, remove []string
+	var clear bool
+	cmd := &cobra.Command{
+		Use:   "default",
+		Short: "Set or show default IAM role patterns for reporting accounts without an explicit mapping",
+		Long: `fleet account default configures IAM role name patterns (such as AWSReservedSSO_AWSAdministratorAccess_*)
+that automatically grant account-admin access in the fleet web app to any reporting account that
+does not have an explicit per-account mapping (_accounts/<account-id>.json).
+
+--role takes an IAM role name only (not an ARN; * matches any characters, bare * is not allowed).
+Callers match only for their own account and only when that account reports to the fleet and has no
+explicit account mapping. Run without flags to show the current default patterns.
+
+It writes _accounts/_default.json to the report bucket; the web app picks it up at its next sync.
+It asks before changing anything unless --yes is given; --dry-run only shows what it would do.`,
+		Example: `  bedrock-fleet account default
+  bedrock-fleet account default --role 'AWSReservedSSO_AWSAdministratorAccess_*' --role 'AWSReservedSSO_AdministratorAccess_*'
+  bedrock-fleet account default --remove-role 'AWSReservedSSO_AdministratorAccess_*'
+  bedrock-fleet account default --clear`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			if clear && (len(add) > 0 || len(remove) > 0) {
+				return errors.New("--clear can't be combined with --role or --remove-role")
+			}
+			for _, r := range append(slices.Clone(add), remove...) {
+				if err := fleet.CheckDefaultRole(r); err != nil {
+					return err
+				}
+			}
+			c, rb, err := a.ownerBucket(ctx, bucket, region)
+			if err != nil {
+				return err
+			}
+			s3c := c.S3In(rb.Region)
+			old, err := readAccountDefaultsIfAny(ctx, s3c, rb.Name)
+			if err != nil {
+				return fmt.Errorf("reading default account roles: %w", err)
+			}
+			if !clear && len(add) == 0 && len(remove) == 0 {
+				var roles []string
+				if old != nil {
+					roles = old.Roles
+				}
+				if a.JSON {
+					return a.writeJSON(FleetAccountDefaultsJSON{Roles: nonNil(roles)})
+				}
+				if len(roles) == 0 {
+					a.Printf("No default account admin roles in s3://%s: add them with bedrock-fleet account default --role <pattern>.\n", rb.Name)
+					return nil
+				}
+				a.Printf("Default account admin roles in s3://%s:\n", rb.Name)
+				for _, r := range roles {
+					a.Printf("  %s\n", r)
+				}
+				return nil
+			}
+			var want *fleet.AccountDefaults
+			if !clear {
+				want, err = editAccountDefaults(old, add, remove)
+				if err != nil {
+					return err
+				}
+			} else if old == nil {
+				return fmt.Errorf("no default account admin roles in s3://%s", rb.Name)
+			}
+			p := &plan.Plan{Header: fmt.Sprintf("Default account admins in s3://%s (account %s)", rb.Name, c.Account),
+				Items: accountDefaultItems(s3c, rb.Name, old, want, a.Now)}
+			_, err = a.applyPlan(ctx, p, "fleet account default")
+			return err
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVar(&bucket, "bucket", "", "name of the central report bucket (default: the one fleet init tagged)")
+	fl.StringVar(&region, "region", "", "region of the bucket (default: the bucket's own)")
+	fl.StringSliceVar(&add, "role", nil, "IAM role name pattern (* allowed, bare * disallowed) granting account-admin access to unmapped reporting accounts; repeat for more")
+	fl.StringSliceVar(&remove, "remove-role", nil, "default role pattern to remove; repeat for more")
+	fl.BoolVar(&clear, "clear", false, "remove all default account-admin role patterns")
+	return cmd
+}
+
 func (a *App) fleetAccountSetCmd() *cobra.Command {
 	var bucket, region, name string
 	var add, remove []string
@@ -304,8 +488,9 @@ would do.`,
 
 // FleetAccountsJSON is fleet account list --json.
 type FleetAccountsJSON struct {
-	Accounts []fleet.AccountAdmin `json:"accounts"`
-	Problems []string             `json:"problems,omitempty"`
+	DefaultRoles []string             `json:"default_roles,omitempty"`
+	Accounts     []fleet.AccountAdmin `json:"accounts"`
+	Problems     []string             `json:"problems,omitempty"`
 }
 
 func (a *App) fleetAccountListCmd() *cobra.Command {
@@ -313,8 +498,9 @@ func (a *App) fleetAccountListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the account admins of the report bucket",
-		Long: `fleet account list shows, for the central admin, each account with admins: its name, the roles
-that see the whole account, and those that see one setup (as <id>: <roles>).`,
+		Long: `fleet account list shows, for the central admin, any default account-admin role patterns and
+each account with explicit admins: its name, the roles that see the whole account, and those that
+see one setup (as <id>: <roles>).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -322,16 +508,31 @@ that see the whole account, and those that see one setup (as <id>: <roles>).`,
 			if err != nil {
 				return err
 			}
-			accounts, problems, err := fleet.ReadAccountAdmins(ctx, c.S3In(rb.Region), rb.Name)
+			s3c := c.S3In(rb.Region)
+			accounts, problems, err := fleet.ReadAccountAdmins(ctx, s3c, rb.Name)
 			if err != nil {
 				return err
 			}
+			var defaultRoles []string
+			if defs, err := readAccountDefaultsIfAny(ctx, s3c, rb.Name); err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", fleet.AccountDefaultsKey, err))
+			} else if defs != nil {
+				defaultRoles = defs.Roles
+			}
 			defer a.warnAll(problems)
 			if a.JSON {
-				return a.writeJSON(FleetAccountsJSON{Accounts: nonNil(accounts), Problems: problems})
+				return a.writeJSON(FleetAccountsJSON{DefaultRoles: defaultRoles, Accounts: nonNil(accounts), Problems: problems})
+			}
+			if len(defaultRoles) > 0 {
+				a.Printf("Default account admin roles (reporting accounts without an explicit mapping): %s\n", strings.Join(defaultRoles, ", "))
+				if len(accounts) > 0 {
+					a.Printf("\n")
+				}
 			}
 			if len(accounts) == 0 {
-				a.Printf("No account admins in s3://%s: add them with bedrock-fleet account set.\n", rb.Name)
+				if len(defaultRoles) == 0 {
+					a.Printf("No account admins in s3://%s: add them with bedrock-fleet account set or bedrock-fleet account default.\n", rb.Name)
+				}
 				return nil
 			}
 			writeTabs(a, []string{"ACCOUNT", "NAME", "ROLES", "SETUPS"}, accountRows(accounts))

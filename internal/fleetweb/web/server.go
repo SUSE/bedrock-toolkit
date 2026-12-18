@@ -234,7 +234,7 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, api bool) (*au
 		}
 		return nil, nil, data.Access{}, false
 	}
-	access := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports)
+	access := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
 	if p.ViewAsGroup != "" {
 		if access.Global && groupExists(snap.Groups, p.ViewAsGroup) {
 			access = data.Access{Groups: []string{p.ViewAsGroup}}
@@ -271,7 +271,7 @@ func (s *Server) viewAs(w http.ResponseWriter, r *http.Request) {
 		auth.ErrorTitled(w, http.StatusServiceUnavailable, "Still loading", "The app is still loading the reports. Try again in a minute.")
 		return
 	}
-	realAccess := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports)
+	realAccess := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
 	if !realAccess.Global {
 		auth.Error(w, http.StatusForbidden, "Only global admins can preview another group's view.")
 		return
@@ -571,7 +571,7 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems,
 		Setups: nSetups, NGroups: nGroups, NUsers: nUsers, SetupsTitle: setupsTitle, GroupsTitle: groupsTitle, UsersTitle: usersTitle, ViewAsGroup: p.ViewAsGroup}
 	if snap := s.Data.Current(); snap != nil {
-		if v.Access.Global || data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports).Global {
+		if v.Access.Global || data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles).Global {
 			pg.RealGlobal = true
 			for _, g := range snap.Groups {
 				pg.AllGroups = append(pg.AllGroups, g.Name)
@@ -721,7 +721,7 @@ func isNumber(s string) bool {
 }
 
 func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "signed-out.html", page{Title: "Signed out", Origin: s.Auth.Origin()})
+	s.render(w, r, http.StatusOK, "signed-out.html", page{Title: "Signed out", Origin: s.Auth.Origin(), Version: s.Version})
 }
 
 // login is the sign-in page: people sign in from a terminal, with their AWS credentials.
@@ -730,7 +730,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	s.render(w, r, http.StatusOK, "login.html", page{Title: "Sign in", Origin: s.Auth.Origin()})
+	s.render(w, r, http.StatusOK, "login.html", page{Title: "Sign in", Origin: s.Auth.Origin(), Version: s.Version})
 }
 
 // noAccessPage is who the person is signed in as, and the account their role is in.
@@ -744,7 +744,7 @@ type noAccessPage struct {
 // noAccess is the page of a person signed in without access: who they are and how to get access.
 func (s *Server) noAccess(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	c := p.Caller()
-	pg := page{Title: "No access", CSRF: p.CSRF, Origin: s.Auth.Origin(),
+	pg := page{Title: "No access", CSRF: p.CSRF, Origin: s.Auth.Origin(), Version: s.Version,
 		NoAccess: &noAccessPage{ARN: c.ARN, Account: c.Account, Personal: strings.HasPrefix(c.Name, "bedrock-user-")}}
 	s.render(w, r, http.StatusForbidden, "noaccess.html", pg)
 }

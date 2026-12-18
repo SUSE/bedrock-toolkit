@@ -463,14 +463,32 @@ bedrock-fleet account set 111122223333/dev --role arn:aws:iam::111122223333:role
 ```
 
 People using the account's `AWSReservedSSO_AdministratorAccess_…` role then sign in to the
-[web app](fleet-web-guide.md) with `bedrock-fleet web login <url>` as account admins of
-`111122223333`, and see nothing else; those using `dev-team` see only the setup `dev` and its
-users. `--role` is a role ARN of that account (`*` allowed in the name) or an IAM user ARN; repeat
-it for more. `--remove-role` takes one away, and `--name` sets the name shown next to the account
-ID (the web app's `account_names` setting wins).
+[web app](fleet-web-guide.md) with `bedrock-admin web login <url>` (or `bedrock-fleet web login <url>`)
+as account admins of `111122223333`, and see nothing else; those using `dev-team` see only the setup
+`dev` and its users. `--role` is a role ARN of that account (`*` allowed in the name) or an IAM user
+ARN; repeat it for more. `--remove-role` takes one away, and `--name` sets the name shown next to
+the account ID (the web app's `account_names` setting wins).
+
+To avoid adding a mapping for every reporting account that shares the same Identity Center admin
+permission set, configure default account-admin role name patterns:
+
+```bash
+bedrock-fleet account default --role 'AWSReservedSSO_AWSAdministratorAccess_*'
+bedrock-fleet account default
+bedrock-fleet account default --clear
+```
+
+Default patterns take role names only (with optional `*`, never full ARNs) and are stored as
+`_accounts/_default.json`. They automatically grant account-admin access to any **reporting
+account** that does **not** have an explicit `_accounts/<account-id>.json` mapping. Adding an
+explicit mapping with `bedrock-fleet account set` overrides the defaults for that account so
+per-setup or restricted-role scoping stays authoritative.
 
 ```text
 $ bedrock-fleet account list
+DEFAULT ACCOUNT ROLES
+AWSReservedSSO_AWSAdministratorAccess_*
+
 ACCOUNT       NAME    ROLES                                                                        SETUPS
 111122223333  team-a  arn:aws:iam::111122223333:role/AWSReservedSSO_AdministratorAccess_*  dev: arn:aws:iam::111122223333:role/dev-team
 $ bedrock-fleet account remove 111122223333/dev
@@ -651,8 +669,9 @@ delete the bucket in the S3 console or with the AWS CLI; `fleet` doesn't delete 
 | Delete a group | `bedrock-fleet group remove GROUP` |
 | See the groups | `bedrock-fleet group list`, `bedrock-fleet group show GROUP` |
 | Let an account's (or one setup's) admins see it in the web app | `bedrock-fleet account set ACCOUNT[/ID] --role ROLE_ARN` |
+| Set default account-admin role patterns for unmapped reporting accounts | `bedrock-fleet account default --role ROLE_PATTERN` (or `--clear`) |
 | Stop that, or see who may | `bedrock-fleet account remove ACCOUNT[/ID]`, `bedrock-fleet account list` |
-| Sign in to the web app | `bedrock-fleet web login URL` (or set `BEDROCK_FLEET_URL`) |
+| Sign in to the web app | `bedrock-fleet web login URL` or `bedrock-admin web login URL` (or set `BEDROCK_FLEET_URL`) |
 | Each group's setups, users and spend | `bedrock-fleet report --by group` |
 | What a group sees | `bedrock-fleet report --group GROUP` (any view) |
 | Group admin: save a group | `bedrock-fleet group use ACCESS_POINT_ARN` |

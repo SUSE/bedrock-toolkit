@@ -89,6 +89,28 @@ func TestDeleteKeepsNewerObject(t *testing.T) {
 	if ch, err := s.Delete(ctx, o.Key, t0.Add(-time.Second)); err != nil || ch {
 		t.Fatalf("stale delete: changed=%v err=%v", ch, err)
 	}
+
+	// KindAccountDefaults round-trips through Upsert, Load and Delete cleanly.
+	def := Object{Key: "_accounts/_default.json", Kind: KindAccountDefaults, ETag: `"d1"`, LastModified: t0, Body: []byte(`{"schema":1,"roles":["AWSReservedSSO_AWSAdministratorAccess_*"]}`)}
+	if ch, err := s.Upsert(ctx, def); err != nil || !ch {
+		t.Fatalf("upsert defaults: changed=%v err=%v", ch, err)
+	}
+	objs, err := s.Load(ctx, "2026-05")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, x := range objs {
+		if x.Key == def.Key && x.Kind == KindAccountDefaults && strings.Contains(string(x.Body), "AWSReservedSSO_AWSAdministratorAccess_*") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("defaults not loaded: %+v", objs)
+	}
+	if ch, err := s.Delete(ctx, def.Key, t0); err != nil || !ch {
+		t.Fatalf("delete defaults: changed=%v err=%v", ch, err)
+	}
 	if ch, err := s.Delete(ctx, o.Key, t0.Add(time.Second)); err != nil || !ch {
 		t.Fatalf("delete: changed=%v err=%v", ch, err)
 	}

@@ -54,7 +54,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now().UTC()
 	c := p.Caller()
-	pp := profileOf(p, c, data.Explain(c, s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports), s.names(), now)
+	pp := profileOf(p, c, data.Explain(c, s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles), s.names(), now)
 	var pg page
 	if access.Any() {
 		pg = s.page(p, snap.For(access), query{By: "setup"}, now)
@@ -62,7 +62,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 			pg.Setups, pg.Attention, pg.Problems = 0, nil, nil
 		}
 	} else {
-		pg = page{CSRF: p.CSRF, Origin: s.Auth.Origin()}
+		pg = page{CSRF: p.CSRF, Origin: s.Auth.Origin(), Version: s.Version}
 	}
 	pg.Title, pg.Nav = "Your profile", "profile"
 	pg.Crumbs = nil
@@ -102,8 +102,12 @@ func grantOf(g data.Grant, names map[string]string) grantRow {
 		return grantRow{Tier: "Group admin", Scope: "Group " + g.Scope, Href: "/?group=" + url.QueryEscape(g.Scope), Rule: g.Rule,
 			Where: "a reader of group " + g.Scope}
 	case data.TierAccount:
+		where := "an admin role of account " + g.Scope
+		if g.Default {
+			where = "a default account admin role"
+		}
 		return grantRow{Tier: "Account admin", Scope: "Every setup in " + accountLabel(names, g.Scope), Href: "/setups?account=" + url.QueryEscape(g.Scope),
-			Rule: g.Rule, Where: "an admin role of account " + g.Scope}
+			Rule: g.Rule, Where: where}
 	case data.TierSetup:
 		acct, id, _ := strings.Cut(g.Scope, "/")
 		return grantRow{Tier: "Setup admin", Scope: "Setup " + id + " in " + accountLabel(names, acct), Href: "/setups/" + acct + "/" + id,

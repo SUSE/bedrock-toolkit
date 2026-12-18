@@ -26,9 +26,10 @@ type Snapshot struct {
 	Generation int64
 	LoadedAt   time.Time
 	// Reports are sorted by account and ID, Groups by name, Accounts by account.
-	Reports  []fleet.Report
-	Groups   []fleet.Group
-	Accounts []fleet.AccountAdmin
+	Reports             []fleet.Report
+	Groups              []fleet.Group
+	Accounts            []fleet.AccountAdmin
+	DefaultAccountRoles []string
 	// Usage is month -> fleet.Key(account, id) -> the setup's usage file.
 	Usage map[string]map[string]*usage.FleetUsage
 	// Problems are the objects that aren't valid, as "key: why".
@@ -73,6 +74,18 @@ func Build(objs []store.Object, gen int64, now time.Time) *Snapshot {
 			}
 			a.Normalize()
 			s.Accounts = append(s.Accounts, a)
+		case store.KindAccountDefaults:
+			var d fleet.AccountDefaults
+			if err := json.Unmarshal(o.Body, &d); err != nil {
+				bad(o, err)
+				continue
+			}
+			if err := d.Check(); err != nil {
+				bad(o, err)
+				continue
+			}
+			d.Normalize()
+			s.DefaultAccountRoles = d.Roles
 		case store.KindUsage:
 			var u usage.FleetUsage
 			if err := json.Unmarshal(o.Body, &u); err != nil {
@@ -168,13 +181,14 @@ func (a Access) Roles() string {
 }
 
 // Resolve maps an AWS caller to access: global when it matches one of globalRoles, otherwise every
-// fleet group whose readers match it, every account (or single setup) whose admin roles match it,
+// fleet group whose readers match it, every account (or single setup) whose admin roles match it
+// (falling back to defaultAccountRoles for reporting accounts without an explicit account mapping),
 // and its own usage when it is a personal role of a reporting setup in its account. It is resolved
 // on every request against the current groups, accounts and reports, so a removed mapping takes
 // effect at once.
-func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report) Access {
+func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report, defaultAccountRoles []string) Access {
 	var a Access
-	for _, g := range Explain(c, globalRoles, groups, accounts, reports) {
+	for _, g := range Explain(c, globalRoles, groups, accounts, reports, defaultAccountRoles) {
 		switch g.Tier {
 		case TierGlobal:
 			return Access{Global: true}
@@ -213,13 +227,17 @@ type Grant struct {
 	// a Bedrock user's own setup, and "" for global.
 	Scope string
 	// Rule is the role mapping that matched: a global role, a group's reader, an account's or a
-	// setup's admin role; for a Bedrock user, the personal role name prefix (bedrock-user-<id>-).
+	// setup's admin role, a default account role pattern (when Default is true); for a Bedrock
+	// user, the personal role name prefix (bedrock-user-<id>-).
 	Rule string
+	// Default is true when TierAccount was granted via DefaultAccountRoles rather than an explicit
+	// per-account mapping.
+	Default bool
 }
 
 // Explain is why the caller has the access Resolve gives it, one Grant per group, account, setup
 // and own setup, in Resolve's order. A global admin has one Grant: it covers everything.
-func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report) []Grant {
+func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report, defaultAccountRoles []string) []Grant {
 	if r := fleet.MatchingRole(globalRoles, c); r != "" {
 		return []Grant{{Tier: TierGlobal, Rule: r}}
 	}
@@ -229,7 +247,11 @@ func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 			out = append(out, Grant{Tier: TierGroup, Scope: g.Name, Rule: r})
 		}
 	}
+	hasExplicit := false
 	for _, m := range accounts {
+		if m.Account == c.Account {
+			hasExplicit = true
+		}
 		for _, t := range m.Matches(c) {
 			tier := TierAccount
 			if strings.Contains(t.Target, "/") {
@@ -243,6 +265,11 @@ func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 		for _, r := range reports {
 			if r.Account == c.Account {
 				ids = append(ids, r.ID)
+			}
+		}
+		if !hasExplicit && len(ids) > 0 && len(defaultAccountRoles) > 0 {
+			if pat := (fleet.AccountDefaults{Roles: defaultAccountRoles}).MatchingRole(c); pat != "" {
+				out = append(out, Grant{Tier: TierAccount, Scope: c.Account, Rule: pat, Default: true})
 			}
 		}
 		if id := fleet.PersonalSetup(c.Name, ids); id != "" {
@@ -273,10 +300,12 @@ type View struct {
 	// Accounts are the account admin mappings: all of them for a global admin; otherwise only the
 	// account and name of those that grant the admin something (no roles, no other setups).
 	Accounts []fleet.AccountAdmin
-	Usage    map[string]map[string]*usage.FleetUsage
-	Problems []string
-	Updated  time.Time
-	LoadedAt time.Time
+	// DefaultAccountRoles are the central default account-admin role patterns (global admins only).
+	DefaultAccountRoles []string
+	Usage               map[string]map[string]*usage.FleetUsage
+	Problems            []string
+	Updated             time.Time
+	LoadedAt            time.Time
 }
 
 // For returns what a may see: everything for a global admin; otherwise the setups of their groups
@@ -285,7 +314,7 @@ type View struct {
 func (s *Snapshot) For(a Access) *View {
 	v := &View{Access: a, Updated: s.Updated, LoadedAt: s.LoadedAt}
 	if a.Global {
-		v.Reports, v.Groups, v.Accounts, v.Usage, v.Problems = s.Reports, s.Groups, s.Accounts, s.Usage, s.Problems
+		v.Reports, v.Groups, v.Accounts, v.DefaultAccountRoles, v.Usage, v.Problems = s.Reports, s.Groups, s.Accounts, s.DefaultAccountRoles, s.Usage, s.Problems
 		return v
 	}
 	seen := map[string]bool{}

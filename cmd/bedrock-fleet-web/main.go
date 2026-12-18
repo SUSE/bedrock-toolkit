@@ -247,7 +247,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		if snap == nil {
 			return ""
 		}
-		a := data.Resolve(c, cfg.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports)
+		a := data.Resolve(c, cfg.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
 		if !a.Any() {
 			return ""
 		}

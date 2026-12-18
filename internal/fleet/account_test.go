@@ -4,6 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 const (
@@ -78,11 +81,91 @@ func TestReadAccountAdmins(t *testing.T) {
 	s[AccountKey("777788889999")] = []byte(`{"account":"777788889999"}`)
 	s[AccountKey("222222222222")] = []byte(`{"account":"111122223333","roles":["arn:aws:iam::111122223333:role/x"]}`)
 	s["_accounts/sub/x.json"] = []byte(`{}`)
+	if err := PutAccountDefaults(ctx, s, "central", AccountDefaults{Schema: 1, Roles: []string{"AWSReservedSSO_AdministratorAccess_*"}}); err != nil {
+		t.Fatal(err)
+	}
 	got, problems, err := ReadAccountAdmins(ctx, s, "central")
 	if err != nil || len(got) != 2 || got[0].Account != "111122223333" || got[1].Account != "444455556666" {
 		t.Fatal(got, err)
 	}
 	if len(problems) != 2 {
 		t.Errorf("problems %v", problems)
+	}
+}
+
+func (s store) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	delete(s, aws.ToString(in.Key))
+	return &s3.DeleteObjectOutput{}, nil
+}
+
+func TestAccountDefaults(t *testing.T) {
+	for _, good := range []string{
+		"AWSReservedSSO_AWSAdministratorAccess_*",
+		"AWSReservedSSO_AdministratorAccess_*",
+		"AdminRole",
+		"team-*-admin",
+		"role_+=,.@-",
+	} {
+		if err := CheckDefaultRole(good); err != nil {
+			t.Errorf("CheckDefaultRole(%q) = %v, want nil", good, err)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"*",
+		"**",
+		"arn:aws:iam::111122223333:role/Admin",
+		"arn:aws:iam::111122223333:role/AWSReservedSSO_AdministratorAccess_*",
+		"path/Admin",
+		"role with space",
+		strings.Repeat("a", 129),
+	} {
+		if err := CheckDefaultRole(bad); err == nil {
+			t.Errorf("CheckDefaultRole(%q) = nil, want error", bad)
+		}
+	}
+
+	if err := (AccountDefaults{}).Check(); err == nil {
+		t.Error("empty AccountDefaults accepted")
+	}
+	d := AccountDefaults{Schema: 1, Roles: []string{"Admin*", "AWSReservedSSO_AdministratorAccess_*", "Admin*"}}
+	d.Normalize()
+	if err := d.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(d.Roles, ","); got != "AWSReservedSSO_AdministratorAccess_*,Admin*" {
+		t.Fatalf("Normalize: %s", got)
+	}
+
+	for arn, want := range map[string]string{
+		"arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_AdministratorAccess_0123456789abcdef/achen@example.com": "AWSReservedSSO_AdministratorAccess_*",
+		"arn:aws:sts::444455556666:assumed-role/AdminRole/s":                                                           "Admin*",
+		"arn:aws:sts::111122223333:assumed-role/bedrock-user-team-achen/s":                                             "",
+		"arn:aws:iam::111122223333:user/AdminRole":                                                                     "",
+		"arn:aws:iam::111122223333:root":                                                                               "",
+	} {
+		c, err := ParseCaller(arn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := d.MatchingRole(c); got != want {
+			t.Errorf("MatchingRole(%s) = %q, want %q", arn, got, want)
+		}
+	}
+
+	ctx := context.Background()
+	s := store{}
+	if err := PutAccountDefaults(ctx, s, "central", d); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ReadAccountDefaults(ctx, s, "central")
+	if err != nil || strings.Join(back.Roles, ",") != "AWSReservedSSO_AdministratorAccess_*,Admin*" {
+		t.Fatalf("ReadAccountDefaults: %+v %v", back, err)
+	}
+	if err := DeleteAccountDefaults(ctx, s, "central"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s[AccountDefaultsKey]; ok {
+		t.Fatal("DeleteAccountDefaults did not remove object")
 	}
 }

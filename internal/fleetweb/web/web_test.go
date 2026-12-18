@@ -140,7 +140,7 @@ func newAuth(t *testing.T, dev []string) *auth.Auth {
 		STS: &auth.Verifier{}, Tickets: &tickets{},
 		Authorize: func(c fleet.Caller) string {
 			snap := snapshot()
-			a := data.Resolve(c, globalRoles, snap.Groups, snap.Accounts, snap.Reports)
+			a := data.Resolve(c, globalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
 			if !a.Any() {
 				return ""
 			}
@@ -923,21 +923,46 @@ func TestAdminDoesNotImportTheWebApp(t *testing.T) {
 }
 
 func TestSignInPages(t *testing.T) {
-	a := newApp(t, func(s *Server) {
-		au, err := auth.New(auth.Config{BaseURL: "https://fleet.example.com", SessionSecret: secret, Log: quiet,
-			STS: &auth.Verifier{}, Tickets: &tickets{}, Authorize: func(fleet.Caller) string { return "" }})
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.Auth = au
-	})
-	for path, want := range map[string]string{
-		"/login":      "bedrock-fleet web login https://fleet.example.com",
-		"/signed-out": "bedrock web login https://fleet.example.com",
+	newUnauth := func(ver string) *app {
+		return newApp(t, func(s *Server) {
+			au, err := auth.New(auth.Config{BaseURL: "https://fleet.example.com", SessionSecret: secret, Log: quiet,
+				STS: &auth.Verifier{}, Tickets: &tickets{}, Authorize: func(fleet.Caller) string { return "" }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Auth = au
+			s.Version = ver
+		})
+	}
+	a := newUnauth("")
+	for path, wants := range map[string][]string{
+		"/login": {
+			"bedrock-fleet web login https://fleet.example.com",
+			"bedrock-admin web login https://fleet.example.com",
+			"Development build",
+		},
+		"/signed-out": {
+			"bedrock web login https://fleet.example.com",
+			"bedrock-admin web login https://fleet.example.com",
+			"Development build",
+		},
 	} {
 		code, body, h := a.get(t, path, nil)
-		if code != 200 || !strings.Contains(body, want) || !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'self';") {
-			t.Errorf("%s: %d, no %q\n%s", path, code, want, body)
+		if code != 200 || !strings.Contains(h.Get("Content-Security-Policy"), "form-action 'self';") {
+			t.Errorf("%s: %d, bad CSP\n%s", path, code, body)
+		}
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: no %q\n%s", path, want, body)
+			}
+		}
+	}
+	// When Version is set, /login and /signed-out render "Version <ver>" instead of "Development build".
+	b := newUnauth("v1.2.3")
+	for _, path := range []string{"/login", "/signed-out"} {
+		code, body, _ := b.get(t, path, nil)
+		if code != 200 || !strings.Contains(body, "Version v1.2.3") || strings.Contains(body, "Development build") {
+			t.Errorf("%s with version: code=%d\n%s", path, code, body)
 		}
 	}
 }
@@ -2266,5 +2291,74 @@ func TestDashboardBySetupCardAndLayoutTweaks(t *testing.T) {
 	}
 	if !strings.Contains(page, `id="region-collapsed"`) || !strings.Contains(page, "No setup splits its spend by region called from.") {
 		t.Errorf("unsplit /: missing compact #region-collapsed notice")
+	}
+}
+
+func TestDefaultAccountRolesWeb(t *testing.T) {
+	a := newApp(t)
+	snap := snapshot()
+	snap.DefaultAccountRoles = []string{"AWSReservedSSO_AWSAdministratorAccess_*"}
+	a.data.snap = snap
+
+	// Global admin sees configured default account admin roles on /access.
+	globalC := signIn(t, "idp-admins")
+	code, body, _ := a.get(t, "/access", globalC)
+	if code != http.StatusOK {
+		t.Fatalf("/access: %d", code)
+	}
+	for _, want := range []string{`id="access-default-accounts"`, "Default account admin roles", "AWSReservedSSO_AWSAdministratorAccess_*"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/access missing %q", want)
+		}
+	}
+
+	// Sign in as a default-matching SSO admin role in account 111122223333, which reports (a1)
+	// and has NO explicit AccountAdmin entry in snapshot().
+	signInAcct := func(acct, roleName string) *http.Cookie {
+		t.Helper()
+		au, err := auth.New(auth.Config{
+			BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet,
+			DevRole: "arn:aws:iam::" + acct + ":role/" + roleName,
+			STS:     &auth.Verifier{}, Tickets: &tickets{},
+			Authorize: func(c fleet.Caller) string {
+				ac := data.Resolve(c, globalRoles, a.data.snap.Groups, a.data.snap.Accounts, a.data.snap.Reports, a.data.snap.DefaultAccountRoles)
+				if !ac.Any() {
+					return ""
+				}
+				return ac.Roles()
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux := http.NewServeMux()
+		au.Routes(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/login", nil))
+		for _, ck := range rec.Result().Cookies() {
+			if ck.Name == "bedrock-fleet" && ck.Value != "" {
+				return ck
+			}
+		}
+		return nil
+	}
+
+	defC := signInAcct("111122223333", "AWSReservedSSO_AWSAdministratorAccess_0123456789abcdef")
+	if defC == nil {
+		t.Fatal("default account admin sign-in failed")
+	}
+	code, body, _ = a.get(t, "/", defC)
+	if code != http.StatusOK || !strings.Contains(body, "111122223333") || strings.Contains(body, "bsmith") {
+		t.Fatalf("default account admin /: code=%d\n%s", code, body)
+	}
+	code, body, _ = a.get(t, "/profile", defC)
+	if code != http.StatusOK || !strings.Contains(body, "a default account admin role") || !strings.Contains(body, "AWSReservedSSO_AWSAdministratorAccess_*") {
+		t.Fatalf("default account admin /profile: code=%d\n%s", code, body)
+	}
+
+	// Account 444455556666 HAS an explicit AccountAdmin entry in snapshot(): default role does NOT grant access.
+	ck4 := signInAcct("444455556666", "AWSReservedSSO_AWSAdministratorAccess_0123456789abcdef")
+	if code, body, _ := a.get(t, "/", ck4); code != http.StatusForbidden || !strings.Contains(body, "bedrock-fleet account default") {
+		t.Fatalf("explicit-mapped account should get 403, got %d\n%s", code, body)
 	}
 }

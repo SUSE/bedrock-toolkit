@@ -112,3 +112,90 @@ func TestAccountItems(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestEditAccountDefaults(t *testing.T) {
+	d, err := editAccountDefaults(nil, []string{"AWSReservedSSO_AdministratorAccess_*", "AWSReservedSSO_AWSAdministratorAccess_*", "AWSReservedSSO_AdministratorAccess_*"}, nil)
+	if err != nil || d == nil || strings.Join(d.Roles, ",") != "AWSReservedSSO_AWSAdministratorAccess_*,AWSReservedSSO_AdministratorAccess_*" {
+		t.Fatal(d, err)
+	}
+	d2, err := editAccountDefaults(d, []string{"CustomAdmin"}, []string{"AWSReservedSSO_AdministratorAccess_*"})
+	if err != nil || d2 == nil || strings.Join(d2.Roles, ",") != "AWSReservedSSO_AWSAdministratorAccess_*,CustomAdmin" {
+		t.Fatal(d2, err)
+	}
+	// Removing the last role returns nil (delete).
+	d3, err := editAccountDefaults(d2, nil, []string{"AWSReservedSSO_AWSAdministratorAccess_*", "CustomAdmin"})
+	if err != nil || d3 != nil {
+		t.Fatalf("removing last role: got %v %v, want nil nil", d3, err)
+	}
+	for _, c := range []struct {
+		old         *fleet.AccountDefaults
+		add, remove []string
+		want        string
+	}{
+		{nil, nil, nil, "pass --role"},
+		{d, nil, []string{"MissingRole"}, "has no role MissingRole"},
+		{d, []string{"*"}, nil, "bare *"},
+		{d, []string{"arn:aws:iam::111122223333:role/Admin"}, nil, "not an ARN"},
+	} {
+		// Check either "has no role" or "have no role".
+		_, err := editAccountDefaults(c.old, c.add, c.remove)
+		if err == nil {
+			t.Errorf("%v %v: got nil, want %q", c.add, c.remove, c.want)
+		} else if c.want == "has no role MissingRole" {
+			if !strings.Contains(err.Error(), "have no role MissingRole") {
+				t.Errorf("%v %v: %v", c.add, c.remove, err)
+			}
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v %v: %v, want %q", c.add, c.remove, err, c.want)
+		}
+	}
+}
+
+func TestAccountDefaultItems(t *testing.T) {
+	ctx := context.Background()
+	s3c := fakeS3{}
+	now := func() time.Time { return time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC) }
+	want := fleet.AccountDefaults{Schema: 1, Roles: []string{"AWSReservedSSO_AWSAdministratorAccess_*"}}
+	items := accountDefaultItems(s3c, "central", nil, &want, now)
+	if got := ops(items); got != "create default account admins s3://central/_accounts/_default.json" {
+		t.Fatal(got)
+	}
+	applyAll(t, items)
+	back, err := readAccountDefaultsIfAny(ctx, s3c, "central")
+	if err != nil || back == nil || !back.UpdatedAt.Equal(now()) || len(back.Roles) != 1 {
+		t.Fatal(back, err)
+	}
+	if items := accountDefaultItems(s3c, "central", back, &want, now); (&plan.Plan{Items: items}).Changes() != 0 {
+		t.Fatalf("not idempotent: %s", ops(items))
+	}
+	more := fleet.AccountDefaults{Schema: 1, Roles: []string{"AWSReservedSSO_AdministratorAccess_*"}}
+	items = accountDefaultItems(s3c, "central", back, &more, now)
+	if got := strings.Join(items[0].Details, "; "); got != "roles: add AWSReservedSSO_AdministratorAccess_*; roles: remove AWSReservedSSO_AWSAdministratorAccess_*" {
+		t.Fatal(got)
+	}
+	applyAll(t, items)
+	items = accountDefaultItems(s3c, "central", &more, nil, now)
+	if got := ops(items); got != "delete default account admins s3://central/_accounts/_default.json" {
+		t.Fatal(got)
+	}
+	applyAll(t, items)
+	if len(s3c) != 0 {
+		t.Fatal(s3c)
+	}
+	if got, err := readAccountDefaultsIfAny(ctx, s3c, "central"); got != nil || err != nil {
+		t.Fatal(got, err)
+	}
+}
+
+func TestAccountDefaultCmdValidation(t *testing.T) {
+	a := New("test")
+	var out strings.Builder
+	a.Out, a.Err = &out, &out
+	if code := a.Main(context.Background(), []string{"account", "default", "--clear", "--role", "Admin*"}); code != 1 || !strings.Contains(out.String(), "--clear can't be combined") {
+		t.Fatalf("clear+role: code %d out %q", code, out.String())
+	}
+	out.Reset()
+	if code := a.Main(context.Background(), []string{"account", "default", "--role", "arn:aws:iam::111122223333:role/Admin"}); code != 1 || !strings.Contains(out.String(), "not an ARN") {
+		t.Fatalf("arn role: code %d out %q", code, out.String())
+	}
+}

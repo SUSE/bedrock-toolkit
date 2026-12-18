@@ -2,14 +2,14 @@
 
 `bedrock-fleet-web` serves a dashboard of the fleet and the views of `bedrock-fleet report` on
 the web. People sign in with the AWS identity they already have (an IAM Identity Center
-permission set, a role or an IAM user): `bedrock-fleet web login <url>` for admins, `bedrock web
-login <url>` for Bedrock users. Each sees what the CLI would show them:
+permission set, a role or an IAM user): `bedrock-fleet web login <url>` or `bedrock-admin web login <url>`
+for admins, `bedrock web login <url>` for Bedrock users. Each sees what the CLI would show them:
 
 | Role | Who | Sees |
 | --- | --- | --- |
 | **Global admin** | An IAM role in `BEDROCK_FLEET_GLOBAL_ROLES` | The whole fleet |
 | **Group admin** | A reader of a [fleet group](central-admin-guide.md#4-let-team-admins-read-their-teams-groups) (`bedrock-fleet group add --reader`) | Their groups' setups |
-| **Account admin** | A role in an [account mapping](central-admin-guide.md#account-admins) (`bedrock-fleet account set --role`) | One account's setups, or one setup, and their users; not the Groups page |
+| **Account admin** | A role in an [account mapping](central-admin-guide.md#account-admins) (`bedrock-fleet account set --role`) or a default account role (`bedrock-fleet account default --role`) for an unmapped reporting account | One account's setups, or one setup, and their users; not the Groups page |
 | **Bedrock user** | Their personal `bedrock-user-<id>-<name>` role, from `bedrock setup` | [My usage](#my-usage) only |
 
 Someone with several grants sees all of them. Anyone else gets a "No access" page with the role
@@ -464,10 +464,10 @@ Signed in as arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_FleetAdmin_0a
 Access: global
 ```
 
-`web login` (in both `bedrock-fleet` and `bedrock`) takes the URL, or `$BEDROCK_FLEET_URL`, and
-the usual AWS credentials (`--profile` or `AWS_PROFILE`; for Identity Center, `aws sso login`
-first). It opens a signed-in browser; `--no-browser` prints the link instead, to open within 60
-seconds.
+`web login` (in `bedrock-fleet`, `bedrock-admin`, and `bedrock`) takes the URL, or
+`$BEDROCK_FLEET_URL`, and the usual AWS credentials (`--profile` or `AWS_PROFILE`; `bedrock-admin`
+also honors `-f` / `bedrock.yaml`; for Identity Center, `aws sso login` first). It opens a
+signed-in browser; `--no-browser` prints the link instead, to open within 60 seconds.
 
 The CLI signs an `sts:GetCallerIdentity` request for this app's URL only, without sending it, and
 the app asks STS who you are with it. Your AWS credentials never reach the app, and it can't act as
@@ -489,7 +489,8 @@ doesn't end their session; removing their role from a mapping does, on their nex
    `GlobalRoles` or `config.globalRoles`.
 4. Check: `curl https://fleet.example.com/healthz`, then, with that permission set's
    credentials, `bedrock-fleet web login https://fleet.example.com`. It prints `Access: global`.
-5. Add group readers (`bedrock-fleet group add --reader`) and account admins
+5. Add group readers (`bedrock-fleet group add --reader`), default account-admin roles
+   (`bedrock-fleet account default --role`) or explicit account admins
    (`bedrock-fleet account set --role`), and tell your Bedrock users about `bedrock web login`.
 
 ## Pages
@@ -509,7 +510,7 @@ Each report page matches a `bedrock-fleet report` view, with the same numbers:
 | `/groups` | Each group's members (linked), admins (readers), setups, users and spend. Always the current month (the previous one on the 1st), no Month picker. Global and group admins | `fleet report --by group` |
 | `/me` | [My usage](#my-usage) (Bedrock users only) | `bedrock usage` |
 | `/profile` | [Your profile](#your-profile) | |
-| `/access` | Who may see what: global admin roles, each group's members and readers, account admins of whole accounts and single setups, and each person's last sign-in with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
+| `/access` | Who may see what: global admin roles, default account-admin role patterns, each group's members and readers, account admins of whole accounts and single setups, and each person's last sign-in with a link to their sign-ins (global admins) | `fleet group list`, `fleet account list` |
 | `/audit` | Sign-ins, sign-outs, denials and [view-as](#view-as-group-admin) events, newest first, 100 a page (`page=`); filter by event, role, person (`person=`, the session name) and dates (`from=`, `to=`, inclusive) (global admins) | |
 
 Charts and the access and audit pages are web-only; changes (groups, account admins) stay in the

@@ -88,12 +88,13 @@ type accessGroup struct {
 }
 
 // accessPage is who may see what: the global admins' roles, each fleet group's readers, the
-// account admins' roles, and each person's last sign-in.
+// account admins' roles (including default patterns), and each person's last sign-in.
 type accessPage struct {
-	GlobalRoles []string
-	Groups      []accessGroup
-	Accounts    []fleet.AccountAdmin
-	People      []store.AuditEvent
+	GlobalRoles         []string
+	Groups              []accessGroup
+	DefaultAccountRoles []string
+	Accounts            []fleet.AccountAdmin
+	People              []store.AuditEvent
 }
 
 func (s *Server) access(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +109,7 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 	now := s.Now().UTC()
 	pg := s.page(p, v, query{By: "setup"}, now)
 	pg.Title, pg.Nav = "Access", "access"
-	a := &accessPage{GlobalRoles: s.GlobalRoles}
+	a := &accessPage{GlobalRoles: s.GlobalRoles, DefaultAccountRoles: v.DefaultAccountRoles}
 	for _, g := range v.Groups {
 		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, Readers: g.Readers})
 	}

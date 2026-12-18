@@ -27,6 +27,8 @@ const (
 	KindGroup  = "group"
 	// KindAccount is an account's admins, _accounts/<account>.json.
 	KindAccount = "account"
+	// KindAccountDefaults is the default account-admin role patterns, _accounts/_default.json.
+	KindAccountDefaults = "account_defaults"
 	// KindInvalid is an object at a report, usage, group or account key that isn't valid; its body is why.
 	KindInvalid = "invalid"
 )

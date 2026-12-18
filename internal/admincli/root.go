@@ -14,6 +14,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/sso"
 	"github.com/SUSE/bedrock-toolkit/internal/users"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 // App holds the global flags and the streams.
@@ -22,6 +23,8 @@ type App struct {
 
 	// Login signs in for the login command; nil means the real sign-in.
 	Login *sso.Login
+	// Web signs in to the fleet web app; nil means the real sign-in.
+	Web *weblogin.Command
 	// Identity returns the caller ARN of a profile for whoami; nil means STS.
 	Identity func(ctx context.Context, profile string) (string, error)
 }
@@ -55,7 +58,7 @@ usage found untracked spend).`,
 	root.SetOut(a.Out)
 	root.SetErr(a.Err)
 	root.AddCommand(a.planCmd(), a.applyCmd(), a.exportCmd(), a.configureCmd(), a.doctorCmd(), a.uninstallCmd(), a.moveCmd(),
-		a.pauseCmd(), a.unpauseCmd(), a.usageCmd(), a.usersCmd(), a.setupsCmd(), a.modelsCmd(), a.blockCmd(), a.loginCmd(), a.whoamiCmd())
+		a.pauseCmd(), a.unpauseCmd(), a.usageCmd(), a.usersCmd(), a.setupsCmd(), a.modelsCmd(), a.blockCmd(), a.loginCmd(), a.webCmd(), a.whoamiCmd())
 	return root
 }
 

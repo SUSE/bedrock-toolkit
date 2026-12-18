@@ -140,6 +140,7 @@ func TestClassify(t *testing.T) {
 		"111122223333/a/usage/2026-05.json": store.KindUsage,
 		"_groups/eng.json":                  store.KindGroup,
 		"_accounts/111122223333.json":       store.KindAccount,
+		"_accounts/_default.json":           store.KindAccountDefaults,
 		"_accounts/x/111122223333.json":     "",
 		"111122223333/a/usage/2026-5.json":  "",
 		"1111/a.json":                       "",
@@ -170,6 +171,10 @@ func TestCheck(t *testing.T) {
 		{"_accounts/111122223333.json", store.KindAccount, accountA, ""},
 		{"_accounts/444455556666.json", store.KindAccount, accountA, `account "111122223333"`},
 		{"_accounts/111122223333.json", store.KindAccount, `{"schema":1,"account":"111122223333"}`, "no roles"},
+		{"_accounts/_default.json", store.KindAccountDefaults, `{"schema":1,"roles":["AWSReservedSSO_AWSAdministratorAccess_*"]}`, ""},
+		{"_accounts/_default.json", store.KindAccountDefaults, `{"schema":1}`, "no roles"},
+		{"_accounts/_default.json", store.KindAccountDefaults, `{"schema":1,"roles":["*"]}`, "bare *"},
+		{"_accounts/_default.json", store.KindAccountDefaults, `{"schema":1,"roles":["arn:aws:iam::111122223333:role/Admin"]}`, "not an ARN"},
 	} {
 		err := Check(c.key, c.kind, []byte(c.body))
 		if (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {

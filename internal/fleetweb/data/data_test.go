@@ -126,7 +126,7 @@ func TestScope(t *testing.T) {
 		{"personal role name in another account", "444455556666/bedrock-user-b-alice", "none", nil, nil, nil, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			a := Resolve(caller(t, c.role), global, s.Groups, s.Accounts, s.Reports)
+			a := Resolve(caller(t, c.role), global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles)
 			if a.Roles() != c.roles || a.Any() != (c.roles != "none") {
 				t.Fatalf("access = %+v (%s)", a, a.Roles())
 			}
@@ -158,20 +158,20 @@ func TestScope(t *testing.T) {
 func TestResolveFollowsCurrentMappings(t *testing.T) {
 	s := Build(objects(), 1, time.Now())
 	eng := caller(t, "111122223333/eng")
-	if a := Resolve(eng, nil, s.Groups, s.Accounts, s.Reports); !slices.Equal(a.Groups, []string{"eng"}) {
+	if a := Resolve(eng, nil, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); !slices.Equal(a.Groups, []string{"eng"}) {
 		t.Fatalf("access = %+v", a)
 	}
 	// The role is removed from the group's readers: access ends at once.
 	objs := objects()
 	objs[7].Body = []byte(`{"name":"eng","members":["111122223333"],"readers":["arn:aws:iam::111122223333:role/other"]}`)
 	s = Build(objs, 2, time.Now())
-	if a := Resolve(eng, nil, s.Groups, s.Accounts, s.Reports); a.Any() {
+	if a := Resolve(eng, nil, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); a.Any() {
 		t.Fatalf("access = %+v", a)
 	}
 	// Likewise for an account's admins.
 	objs[len(objs)-2].Body = []byte(`{"account":"444455556666","roles":["arn:aws:iam::444455556666:role/other"]}`)
 	s = Build(objs, 3, time.Now())
-	if a := Resolve(caller(t, "444455556666/eu-dev"), nil, s.Groups, s.Accounts, s.Reports); a.Any() {
+	if a := Resolve(caller(t, "444455556666/eu-dev"), nil, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); a.Any() {
 		t.Fatalf("access = %+v", a)
 	}
 }
@@ -248,7 +248,7 @@ func TestMe(t *testing.T) {
 		o("111122223333/b/usage/2026-03.json", store.KindUsage, `{"account":"111122223333","id":"b","month":"2026-03","people":[{"role":"bedrock-user-b-alice","tracked_usd":3}]}`),
 	}, 1, t0)
 	now := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
-	a := Resolve(caller(t, "111122223333/bedrock-user-b-alice"), nil, s.Groups, s.Accounts, s.Reports)
+	a := Resolve(caller(t, "111122223333/bedrock-user-b-alice"), nil, s.Groups, s.Accounts, s.Reports, nil)
 	m := s.Me(a, "", now)
 	if m == nil || !m.Live || m.Month != "2026-05" || !m.Found || m.Status != "paused" || m.SpendUSD != 12 || m.LimitUSD != 50 || m.Region != "us-west-2" {
 		t.Fatalf("me = %+v", m)
@@ -317,26 +317,98 @@ func TestExplain(t *testing.T) {
 	s := Build(objects(), 1, time.Now())
 	global := []string{"arn:aws:iam::111122223333:role/fleet-*"}
 	for role, want := range map[string][]Grant{
-		"111122223333/fleet-admins": {{TierGlobal, "", "arn:aws:iam::111122223333:role/fleet-*"}},
+		"111122223333/fleet-admins": {{Tier: TierGlobal, Rule: "arn:aws:iam::111122223333:role/fleet-*"}},
 		// A reader of two groups.
-		"111122223333/shared": {{TierGroup, "ops", "arn:aws:iam::111122223333:role/shared"}, {TierGroup, "sec", "arn:aws:iam::111122223333:role/shared"}},
+		"111122223333/shared": {{Tier: TierGroup, Scope: "ops", Rule: "arn:aws:iam::111122223333:role/shared"}, {Tier: TierGroup, Scope: "sec", Rule: "arn:aws:iam::111122223333:role/shared"}},
 		// A group reader and a setup admin at once.
-		"111122223333/setup-b": {{TierGroup, "ops", "arn:aws:iam::111122223333:role/setup-b"}, {TierSetup, "111122223333/b", "arn:aws:iam::111122223333:role/setup-b"}},
+		"111122223333/setup-b": {{Tier: TierGroup, Scope: "ops", Rule: "arn:aws:iam::111122223333:role/setup-b"}, {Tier: TierSetup, Scope: "111122223333/b", Rule: "arn:aws:iam::111122223333:role/setup-b"}},
 		// One role for two setups; a glob for the account.
-		"111122223333/both":                 {{TierSetup, "111122223333/b", "arn:aws:iam::111122223333:role/both"}, {TierSetup, "111122223333/zz", "arn:aws:iam::111122223333:role/both"}},
-		"444455556666/eu-ops":               {{TierGroup, "ops", "arn:aws:iam::444455556666:role/eu-ops"}, {TierAccount, "444455556666", "arn:aws:iam::444455556666:role/eu-*"}},
-		"111122223333/bedrock-user-b-alice": {{TierUser, "111122223333/b", "bedrock-user-b-"}},
+		"111122223333/both":                 {{Tier: TierSetup, Scope: "111122223333/b", Rule: "arn:aws:iam::111122223333:role/both"}, {Tier: TierSetup, Scope: "111122223333/zz", Rule: "arn:aws:iam::111122223333:role/both"}},
+		"444455556666/eu-ops":               {{Tier: TierGroup, Scope: "ops", Rule: "arn:aws:iam::444455556666:role/eu-ops"}, {Tier: TierAccount, Scope: "444455556666", Rule: "arn:aws:iam::444455556666:role/eu-*"}},
+		"111122223333/bedrock-user-b-alice": {{Tier: TierUser, Scope: "111122223333/b", Rule: "bedrock-user-b-"}},
 		"111122223333/nobody":               nil,
 	} {
 		c := caller(t, role)
-		got := Explain(c, global, s.Groups, s.Accounts, s.Reports)
+		got := Explain(c, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %+v, want %+v", role, got, want)
 		}
 		// Resolve is built from Explain, so the page's reasons are the access.
-		a := Resolve(c, global, s.Groups, s.Accounts, s.Reports)
+		a := Resolve(c, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles)
 		if (len(want) > 0) != a.Any() {
 			t.Errorf("%s: access %+v for %d grants", role, a, len(want))
 		}
+	}
+}
+
+func TestDefaultAccountRoles(t *testing.T) {
+	objs := append(objects(), store.Object{
+		Key:          fleet.AccountDefaultsKey,
+		Kind:         store.KindAccountDefaults,
+		Body:         []byte(`{"schema":1,"roles":["AWSReservedSSO_AWSAdministratorAccess_*","AWSReservedSSO_AdministratorAccess_*"]}`),
+		LastModified: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC),
+	})
+	s := Build(objs, 1, time.Now())
+	if !slices.Equal(s.DefaultAccountRoles, []string{"AWSReservedSSO_AWSAdministratorAccess_*", "AWSReservedSSO_AdministratorAccess_*"}) {
+		t.Fatalf("DefaultAccountRoles = %v", s.DefaultAccountRoles)
+	}
+	global := []string{"arn:aws:iam::123456789012:role/fleet-admins"}
+
+	// Account 777788889999 reports (777788889999/d.json) and has NO explicit AccountAdmin mapping:
+	// matching role gets TierAccount with Default: true, and Snapshot.For scopes to 777788889999/d.json.
+	c7 := caller(t, "777788889999/AWSReservedSSO_AWSAdministratorAccess_0123456789abcdef")
+	grants := Explain(c7, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles)
+	want := []Grant{{Tier: TierAccount, Scope: "777788889999", Rule: "AWSReservedSSO_AWSAdministratorAccess_*", Default: true}}
+	if !slices.Equal(grants, want) {
+		t.Fatalf("unmapped reporting account: got %+v, want %+v", grants, want)
+	}
+	a7 := Resolve(c7, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles)
+	if a7.Roles() != "account:777788889999" {
+		t.Fatalf("roles = %s", a7.Roles())
+	}
+	v7 := s.For(a7)
+	if got := keys(v7); !slices.Equal(got, []string{"777788889999/d.json"}) {
+		t.Fatalf("scoped reports = %v", got)
+	}
+	if v7.DefaultAccountRoles != nil {
+		t.Fatalf("non-global view leaked DefaultAccountRoles: %v", v7.DefaultAccountRoles)
+	}
+	// Global view exposes DefaultAccountRoles.
+	vg := s.For(Access{Global: true})
+	if !slices.Equal(vg.DefaultAccountRoles, s.DefaultAccountRoles) {
+		t.Fatalf("global view DefaultAccountRoles = %v", vg.DefaultAccountRoles)
+	}
+
+	// Account 111122223333 HAS an explicit AccountAdmin mapping (per-setup b/zz):
+	// default role pattern MUST NOT override it!
+	c1 := caller(t, "111122223333/AWSReservedSSO_AWSAdministratorAccess_0123456789abcdef")
+	if got := Explain(c1, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); len(got) != 0 {
+		t.Fatalf("explicit account mapping bypassed by default: %+v", got)
+	}
+
+	// Account 888899990000 has NO reports in the fleet: denied even with matching role.
+	c8 := caller(t, "888899990000/AWSReservedSSO_AWSAdministratorAccess_0123456789abcdef")
+	if got := Explain(c8, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); len(got) != 0 {
+		t.Fatalf("non-reporting account granted by default: %+v", got)
+	}
+
+	// Non-matching role in unmapped reporting account 777788889999: denied.
+	if got := Explain(caller(t, "777788889999/ReadOnly"), global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); len(got) != 0 {
+		t.Fatalf("non-matching role granted: %+v", got)
+	}
+
+	// IAM user with a name matching the pattern is NOT granted (only Kind == "role").
+	u7, err := fleet.ParseCaller("arn:aws:iam::777788889999:user/AWSReservedSSO_AWSAdministratorAccess_abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Explain(u7, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); len(got) != 0 {
+		t.Fatalf("IAM user granted by default role pattern: %+v", got)
+	}
+
+	// Bedrock user personal role remains unaffected.
+	cu := caller(t, "111122223333/bedrock-user-b-alice")
+	if got := Explain(cu, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); !slices.Equal(got, []Grant{{Tier: TierUser, Scope: "111122223333/b", Rule: "bedrock-user-b-"}}) {
+		t.Fatalf("personal role affected: %+v", got)
 	}
 }

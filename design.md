@@ -38,7 +38,7 @@ There are three CLIs:
 
 | CLI | For | Commands |
 | --- | --- | --- |
-| `bedrock-admin` | The account admin | `login`, `whoami`, `configure`, `doctor`, `models`, `plan`, `apply`, `export`, `uninstall`, `move`, `setups`, `users`, `pause`, `unpause`, `usage`, `block` |
+| `bedrock-admin` | The account admin | `login`, `whoami`, `configure`, `doctor`, `models`, `plan`, `apply`, `export`, `uninstall`, `move`, `setups`, `users`, `pause`, `unpause`, `usage`, `block`, `web` |
 | `bedrock-fleet` | The central admin, group readers | `init`, `report`, `show`, `group`, `account`, `web` |
 | `bedrock` | Users | `configure`, `login`, `whoami`, `setup`, `doctor`, `claude`, `models`, `usage`, `web` |
 
@@ -868,12 +868,16 @@ answerable without logs.
 
 **Account admins.** A setup's admin uses `bedrock-admin usage`. For a web view of their account, or
 of one setup in it (an account can host several), the central admin maps their IAM role to it with
-`bedrock-fleet account set <account>[/<id>] --role <arn> [--name <n>]`.
+`bedrock-fleet account set <account>[/<id>] --role <arn> [--name <n>]`, or sets central default
+role name patterns with `bedrock-fleet account default --role <pattern>`.
 
-- The mapping is one file per account, `_accounts/<account>.json`, in the report bucket: schema,
-  account, name, the account-wide roles, a `setups` map of `<id>` → `{roles}`, and `updated_at`.
-  Like `_groups/`, only the bucket's account writes it, so one writer per file keeps an update a
-  simple read-modify-write.
+- Explicit mappings are one file per account, `_accounts/<account>.json`, in the report bucket:
+  schema, account, name, the account-wide roles, a `setups` map of `<id>` → `{roles}`, and
+  `updated_at`. Central default account-admin role name patterns are stored in
+  `_accounts/_default.json` (`schema`, `roles`, `updated_at`) and apply only to reporting accounts
+  that have no explicit `_accounts/<account>.json` entry (matching `Kind == "role"` within the
+  caller's own account only). Like `_groups/`, only the bucket's account writes `_accounts/*`, so
+  one writer per file keeps an update a simple read-modify-write.
 - A mapping needs no access point and no AWS reader: only the app, which reads the whole bucket,
   enforces it. So it grants web access only, and the CLI has no account-admin view.
 - An account admin sees their accounts' (or setups') setups and those setups' users on every report
@@ -893,7 +897,7 @@ of one setup in it (an account can host several), the central admin maps their I
 - **Authentication** (`auth`): AWS sign-in, the way Vault and EKS check AWS identities, so it works
   on every platform without an identity provider or load balancer feature, and people use the AWS
   identity they already have.
-  - `bedrock-fleet web login` and `bedrock web login` (`internal/weblogin`) sign an
+  - `bedrock-fleet web login`, `bedrock-admin web login`, and `bedrock web login` (`internal/weblogin`) sign an
     `sts:GetCallerIdentity` request with the caller's credentials without sending it. The signature
     covers an `X-Bedrock-Fleet-Server` header with the app's base URL and a random nonce. They POST
     it to `/api/login/aws`.
