@@ -1433,15 +1433,16 @@ follow several teams' setups, ask the central admin to make a group of them; a g
 whole account (`bedrock-fleet group add <name> --member <your account>`). See
 [For a group's admin](central-admin-guide.md#for-a-groups-admin).
 
-For the [fleet web app](fleet-web-guide.md)'s view of your team's setup (from `bedrock.yaml`) and
-its users — with no group pages — run `bedrock-admin web login <url>` from the setup's directory
-(or pass `-f <path>`). For a whole-account or fleet view, use `bedrock-fleet web login <url>`.
-Access is allowed whenever any existing grant covers that setup: a central default account-admin
-role (`bedrock-fleet account default`), an explicit account/setup mapping
-(`bedrock-fleet account set`, see [Account admins](central-admin-guide.md#account-admins)), a fleet
-group whose members include the setup or account, or a global admin role. Narrowing to one setup is
-a view filter, not a security boundary, when several teams share one account admin role.
-Your Bedrock users can see their own spend there too, with `bedrock web login <url>`.
+For the [fleet web app](fleet-web-guide.md#which-web-login-command)'s view of your team's setup
+only (its users and spend, with no group pages), run `bedrock-admin web login <url>` in the setup's
+directory, where `bedrock.yaml` is (or pass `-f <path>`). No extra configuration is needed after
+your first `bedrock-admin apply` with this version: `apply` records your IAM role in the setup's
+report so you can sign in to that setup automatically. Single-setup mappings
+(`bedrock-fleet account set <account>/<id>`), fleet groups covering the setup, and global admin
+roles also work. For a whole-account, group, or fleet view (including central default account roles),
+use `bedrock-fleet web login <url>`. Narrowing to one setup is a view filter, not a security
+boundary, when several teams share one role. Your Bedrock users can see their own spend there too,
+with `bedrock web login <url>`.
 
 The central admin's side (`bedrock-fleet`) is in the
 [central admin guide](central-admin-guide.md).

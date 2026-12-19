@@ -463,15 +463,15 @@ bedrock-fleet account set 111122223333/dev --role arn:aws:iam::111122223333:role
 ```
 
 People using the account's `AWSReservedSSO_AdministratorAccess_…` role then sign in to the
-[web app](fleet-web-guide.md) with `bedrock-fleet web login <url>` to see their account (or with
-`bedrock-admin web login <url>` from a setup's directory to see only that setup, with no group
-pages); those using `dev-team` see only the setup `dev` and its users (with a note when they see
-only some of the account's setups). (`bedrock-fleet web login` serves global, group, and account
-admins; Bedrock users who run it are told to use `bedrock web login`.) Narrowing to one setup via
-`bedrock-admin web login` is a view filter, not a security boundary, when several teams share one
-account admin role. `--role` is a role ARN of that account (`*` allowed in the name) or an IAM user
-ARN; repeat it for more. `--remove-role` takes one away, and `--name` sets the name shown next to
-the account ID (the web app's `account_names` setting wins).
+[web app](fleet-web-guide.md#which-web-login-command) with `bedrock-fleet web login <url>` to see
+their account; those using `dev-team` see only the setup `dev` and its users (with a note when they
+see only some of the account's setups), and can also use `bedrock-admin web login <url>` in that
+setup's directory. (`bedrock-fleet web login` serves global, group, and account admins; setup admins
+whose role comes only from `bedrock-admin apply` use `bedrock-admin web login`, and Bedrock users
+use `bedrock web login`.) Narrowing to one setup via `bedrock-admin web login` is a view filter, not
+a security boundary, when several teams share one role. `--role` is a role ARN of that account (`*`
+allowed in the name) or an IAM user ARN; repeat it for more. `--remove-role` takes one away, and
+`--name` sets the name shown next to the account ID (the web app's `account_names` setting wins).
 
 To avoid adding a mapping for every reporting account that shares the same Identity Center admin
 permission set, configure default account-admin role name patterns:
@@ -483,10 +483,11 @@ bedrock-fleet account default --clear
 ```
 
 Default patterns take role names only (with optional `*`, never full ARNs) and are stored as
-`_accounts/_default.json`. They automatically grant account-admin access to any **reporting
-account** that does **not** have an explicit `_accounts/<account-id>.json` mapping. Adding an
-explicit mapping with `bedrock-fleet account set` overrides the defaults for that account so
-per-setup or restricted-role scoping stays authoritative.
+`_accounts/_default.json`. They automatically grant account-admin access (for
+`bedrock-fleet web login` only — setup admins use `bedrock-admin web login` after `apply`) to any
+**reporting account** that does **not** have an explicit `_accounts/<account-id>.json` mapping.
+Adding an explicit mapping with `bedrock-fleet account set` overrides the defaults for that account
+so per-setup or restricted-role scoping stays authoritative.
 
 ```text
 $ bedrock-fleet account list

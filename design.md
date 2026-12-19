@@ -866,10 +866,17 @@ It has four roles: global admins, group admins, account admins and Bedrock users
 mapping it matched (from the same `data.Explain` that decides access), so "why can't I see Z" is
 answerable without logs.
 
-**Account admins.** A setup's admin uses `bedrock-admin usage`. For a web view of their account, or
-of one setup in it (an account can host several), the central admin maps their IAM role to it with
+**Account admins and setup admins.** A setup's admin uses `bedrock-admin usage`. For a web view of
+their own setup with no extra configuration, `bedrock-admin apply` (and `move`/`uninstall`) records
+its STS caller's IAM role ARN (without session name; IAM user ARNs as-is; root skipped) in the
+report's optional `admin_roles` list (deduplicated, newest first, up to 5) and in the Lambda's
+`REPORT_SETUP` so daily Lambda reports preserve it. `data.Explain` grants `TierSetupAdmin` for that
+setup only when the caller's account matches the report's account and the exact role/user ARN
+matches (never across accounts, no wildcards). For a web view of a whole account, or of one setup in
+it, the central admin maps an IAM role with
 `bedrock-fleet account set <account>[/<id>] --role <arn> [--name <n>]`, or sets central default
-role name patterns with `bedrock-fleet account default --role <pattern>`.
+role name patterns with `bedrock-fleet account default --role <pattern>` (used by
+`bedrock-fleet web login`, not `bedrock-admin web login`).
 
 - Explicit mappings are one file per account, `_accounts/<account>.json`, in the report bucket:
   schema, account, name, the account-wide roles, a `setups` map of `<id>` → `{roles}`, and

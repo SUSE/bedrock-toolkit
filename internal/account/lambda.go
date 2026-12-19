@@ -66,7 +66,9 @@ func SchedulerRoleSpec(region, account, id string) iamrole.Spec {
 		Inline: policy.SchedulerPermissions(region, account, id)}
 }
 
-func (e *Env) lambdaEnv() map[string]string {
+func (e *Env) lambdaEnv() map[string]string { return e.lambdaEnvWith(nil) }
+
+func (e *Env) lambdaEnvWith(adminRoles []string) map[string]string {
 	env := map[string]string{
 		EnvSnapshotBucket: e.Cfg.CostExport.Bucket,
 		EnvSnapshotPrefix: e.Cfg.CostExport.SnapshotPrefix,
@@ -81,7 +83,9 @@ func (e *Env) lambdaEnv() map[string]string {
 		env[EnvSnapshotRegion] = e.bucketRegion
 	}
 	if e.Cfg.Report.Enabled() {
-		b, _ := json.Marshal(fleet.SetupFrom(e.Cfg, e.Version))
+		s := fleet.SetupFrom(e.Cfg, e.Version)
+		s.AdminRoles = adminRoles
+		b, _ := json.Marshal(s)
 		env[EnvReportSetup] = string(b)
 	}
 	if d := e.Cfg.DataRetention; d.Mode != "" || len(d.Regions) > 0 {
@@ -217,7 +221,20 @@ func (e *Env) function(ctx context.Context) (*plan.Item, error) {
 	if _, err := e.sharedBucketRegion(ctx); err != nil {
 		return nil, err
 	}
-	env := e.lambdaEnv()
+	var prevAdminRoles []string
+	if err == nil && got != nil && got.Configuration != nil && got.Configuration.Environment != nil {
+		if raw := got.Configuration.Environment.Variables[EnvReportSetup]; raw != "" {
+			var s fleet.Setup
+			if json.Unmarshal([]byte(raw), &s) == nil {
+				prevAdminRoles = s.AdminRoles
+			}
+		}
+	}
+	var callerARN string
+	if e.C != nil {
+		callerARN = e.C.CallerArn
+	}
+	env := e.lambdaEnvWith(fleet.MergeAdminRoles(prevAdminRoles, callerARN))
 	if err != nil {
 		if zerr != nil {
 			it.Op, it.Status = plan.Conflict, zerr.Error()
@@ -483,6 +500,22 @@ func DeployedReport(ctx context.Context, l interface {
 		r.IncludeEmails = aws.Bool(false)
 	}
 	return r, nil
+}
+
+// DeployedAdminRoles reads the admin_roles recorded in the id's deployed Lambda REPORT_SETUP env;
+// nil when absent or when the Lambda is missing.
+func DeployedAdminRoles(ctx context.Context, l interface {
+	GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
+}, id string) []string {
+	f, err := l.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(policy.LambdaName(id))})
+	if err != nil || f.Environment == nil || f.Environment.Variables[EnvReportSetup] == "" {
+		return nil
+	}
+	var s fleet.Setup
+	if json.Unmarshal([]byte(f.Environment.Variables[EnvReportSetup]), &s) != nil {
+		return nil
+	}
+	return s.AdminRoles
 }
 
 // DeployedDisplayID reads the display_id recorded in the id's deployed Lambda REPORT_SETUP env;

@@ -36,8 +36,9 @@ func (a *App) webCmd() *cobra.Command {
 	if login, _, err := web.Find([]string{"login"}); err == nil && login != nil {
 		login.Long += `
 
-Opens the fleet web app for global, group, and account admins. Setup admins who want only one
-setup from bedrock.yaml can use bedrock-admin web login; Bedrock users should use bedrock web login.`
+Opens all the setups you oversee: a group's setups, a whole account (via explicit or default account
+admin roles), or the whole fleet. Setup admins whose role comes only from bedrock-admin apply should
+use bedrock-admin web login in their setup's directory; Bedrock users should use bedrock web login.`
 	}
 	return web
 }

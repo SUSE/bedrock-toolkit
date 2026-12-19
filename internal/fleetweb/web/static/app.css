@@ -305,6 +305,8 @@ dt{color:var(--muted)}dd{margin:0;min-width:0}
 /* Plain pages (sign-in errors, signed out) */
 .plain{max-width:520px;margin:12vh auto;padding:0 20px}
 .plain .card{padding:28px}
+.plain .lbl{margin:14px 0 2px;font-weight:600;font-size:13px}
+.plain .lbl+.hint{margin:0 0 6px}
 pre{margin:0 0 16px;white-space:pre-wrap}
 pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:normal;overflow-wrap:anywhere}
 .plain .logo{color:var(--text);margin:0 0 20px}

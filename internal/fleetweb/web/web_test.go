@@ -2381,6 +2381,7 @@ func TestSessionViewNarrowing(t *testing.T) {
 	// plus a group with only 111122223333/a1 as a member.
 	snap.Reports = append(snap.Reports, fleet.Report{
 		Schema: 1, Account: "111122223333", ID: "a2", Region: "us-east-1", Product: "app-b", Status: fleet.StatusActive, ReportedAt: now.Add(-time.Hour), Month: "2026-05", SpendUSD: 25,
+		AdminRoles: []string{"arn:aws:iam::111122223333:role/apply-a2"},
 	})
 	snap.Accounts = append(snap.Accounts, fleet.AccountAdmin{
 		Schema:  1,
@@ -2395,6 +2396,7 @@ func TestSessionViewNarrowing(t *testing.T) {
 		"AKIDGROUP":   {testAccount, "arn:aws:sts::" + testAccount + ":assumed-role/idp-team-a/group@example.com"},
 		"AKIDWHOLE":   {"111122223333", "arn:aws:sts::111122223333:assumed-role/acct-whole/whole@example.com"},
 		"AKIDPARTIAL": {"111122223333", "arn:aws:sts::111122223333:assumed-role/acct-partial/partial@example.com"},
+		"AKIDAPPLY":   {"111122223333", "arn:aws:sts::111122223333:assumed-role/apply-a2/apply@example.com"},
 		"AKIDUSER":    {"111122223333", "arn:aws:sts::111122223333:assumed-role/bedrock-user-a1-alice/alice@example.com"},
 	}
 	stsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2510,5 +2512,53 @@ func TestSessionViewNarrowing(t *testing.T) {
 	// 5. Group reader signing in with ViewUser (bedrock web login): denied at sign-in with 403 naming bedrock-fleet web login.
 	if _, err := signIn("AKIDGROUP", &weblogin.View{Kind: weblogin.ViewUser}); err == nil || !strings.Contains(err.Error(), "bedrock-fleet web login") {
 		t.Fatalf("group reader with ViewUser: err=%v, want denial naming bedrock-fleet web login", err)
+	}
+
+	// 6. Whole-account admin signing in with ViewSetup: denied with hint naming bedrock-fleet web login.
+	if _, err := signIn("AKIDWHOLE", &weblogin.View{Kind: weblogin.ViewSetup, Account: "111122223333", ID: "a1"}); err == nil || !strings.Contains(err.Error(), "bedrock-fleet web login") {
+		t.Fatalf("whole-account admin with ViewSetup: err=%v, want denial naming bedrock-fleet web login", err)
+	}
+
+	// 7. Apply-recorded setup admin (a2): allowed on ViewSetup (shows Setup admin (from apply) on /profile),
+	// denied on ViewFleet with hint naming bedrock-admin web login.
+	ckApply, err := signIn("AKIDAPPLY", &weblogin.View{Kind: weblogin.ViewSetup, Account: "111122223333", ID: "a2"})
+	if err != nil {
+		t.Fatalf("apply setup admin sign-in: %v", err)
+	}
+	if code, body, _ := a.get(t, "/setups", ckApply); code != http.StatusOK || !strings.Contains(body, "/setups/111122223333/a2") || strings.Contains(body, "/setups/111122223333/a1") {
+		t.Fatalf("apply setup admin /setups: code=%d body=%s", code, body)
+	}
+	if code, body, _ := a.get(t, "/profile", ckApply); code != http.StatusOK || !strings.Contains(body, "Setup admin (from apply)") || !strings.Contains(body, "apply-a2") {
+		t.Fatalf("apply setup admin /profile: code=%d body=%s", code, body)
+	}
+	if _, err := signIn("AKIDAPPLY", &weblogin.View{Kind: weblogin.ViewFleet}); err == nil || !strings.Contains(err.Error(), "bedrock-admin web login") {
+		t.Fatalf("apply setup admin with ViewFleet: err=%v, want denial naming bedrock-admin web login", err)
+	}
+
+	// 8. /login page displays the three updated headings and one-line hints.
+	if code, body, _ := a.get(t, "/login", nil); code != http.StatusOK {
+		t.Fatalf("/login: code=%d", code)
+	} else {
+		for _, want := range []string{
+			"Bedrock users",
+			"Your own usage and limit, with your personal Bedrock profile.",
+			"Setup admins",
+			"Your team's setup only: its users and spend.",
+			"Fleet, group and account admins",
+			"All the setups you oversee: a group's setups, a whole account, or the whole fleet.",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("/login missing %q", want)
+			}
+		}
+	}
+
+	// 9. /access page displays Setup admins (from apply) for global admins.
+	ckGlobal, err := signIn("AKIDGLOBAL", &weblogin.View{Kind: weblogin.ViewFleet})
+	if err != nil {
+		t.Fatalf("global fleet sign-in: %v", err)
+	}
+	if code, body, _ := a.get(t, "/access", ckGlobal); code != http.StatusOK || !strings.Contains(body, "Setup admins (from apply)") || !strings.Contains(body, "apply-a2") {
+		t.Fatalf("global /access missing apply setup admin: code=%d", code)
 	}
 }

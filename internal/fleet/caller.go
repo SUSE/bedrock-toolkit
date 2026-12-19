@@ -193,3 +193,77 @@ func PersonalSetup(role string, ids []string) string {
 	}
 	return best
 }
+
+// MaxAdminRoles is the maximum number of recent apply caller ARNs kept in a report's admin_roles.
+const MaxAdminRoles = 5
+
+// CheckAdminRole validates an exact IAM role or user ARN recorded in a report's admin_roles:
+// no root ARNs and no wildcards.
+func CheckAdminRole(p string) error {
+	r, err := parseRolePattern(p)
+	if err != nil {
+		return err
+	}
+	if r.kind == "root" {
+		return fmt.Errorf("role %q: root ARN is not allowed in admin_roles", p)
+	}
+	if strings.Contains(r.name, "*") {
+		return fmt.Errorf("role %q: wildcard is not allowed in admin_roles", p)
+	}
+	return nil
+}
+
+// AdminRoleFromCaller normalizes an STS GetCallerIdentity ARN for a report's admin_roles:
+// assumed-role ARNs become the IAM role ARN without session name, IAM user ARNs are kept as-is,
+// and root or invalid ARNs are skipped.
+func AdminRoleFromCaller(callerARN string) (string, bool) {
+	c, err := ParseCaller(callerARN)
+	if err != nil || c.Kind == "root" {
+		return "", false
+	}
+	if CheckAdminRole(c.ARN) != nil {
+		return "", false
+	}
+	return c.ARN, true
+}
+
+// MergeAdminRoles merges callerARN into prev: newest first, deduplicated, invalid entries dropped,
+// capped at MaxAdminRoles.
+func MergeAdminRoles(prev []string, callerARN string) []string {
+	out := make([]string, 0, MaxAdminRoles)
+	seen := make(map[string]bool, MaxAdminRoles)
+	add := func(arn string) {
+		if len(out) >= MaxAdminRoles || seen[arn] || CheckAdminRole(arn) != nil {
+			return
+		}
+		seen[arn] = true
+		out = append(out, arn)
+	}
+	if arn, ok := AdminRoleFromCaller(callerARN); ok {
+		add(arn)
+	}
+	for _, p := range prev {
+		add(p)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// MatchAdminRole returns the first entry in roles that matches c within reportAccount, or "".
+// It never matches across accounts, never matches root, and rejects wildcard or invalid entries.
+func MatchAdminRole(roles []string, reportAccount string, c Caller) string {
+	if reportAccount == "" || c.Account != reportAccount || c.Kind == "root" {
+		return ""
+	}
+	for _, p := range roles {
+		if CheckAdminRole(p) != nil || RoleAccount(p) != reportAccount {
+			continue
+		}
+		if MatchRole(p, c) {
+			return p
+		}
+	}
+	return ""
+}

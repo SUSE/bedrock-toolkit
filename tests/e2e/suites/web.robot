@@ -1067,6 +1067,16 @@ Each CLI Web Login Opens Only Its Role View
     ...    partial-coverage notice for setup-only account admins) and denies Bedrock users; bedrock
     ...    web login serves personal roles and denies admins; a legacy login without `view` keeps
     ...    full access.
+    # 0. /login page explains each of the three commands clearly.
+    Open App Page    aws    /login
+    Page Should Contain    Bedrock users
+    Page Should Contain    Your own usage and limit, with your personal Bedrock profile.
+    Page Should Contain    Setup admins
+    Page Should Contain    Your team's setup only: its users and spend.
+    Page Should Contain    Fleet, group and account admins
+    Page Should Contain    All the setups you oversee: a group's setups, a whole account, or the whole fleet.
+    Take Screenshot    login-page
+
     # 1. bedrock-admin web login: group reader accessing a covered setup gets only that setup, no groups.
     ${dev_cfg}=    Write Setup Config    dev-setup    111122223333    dev
     ${apac_cfg}=    Write Setup Config    apac-setup    777788889999    apac
@@ -1085,6 +1095,22 @@ Each CLI Web Login Opens Only Its Role View
     ${profile}=    Get Text    main
     Should Contain    ${profile}    Session view:
     Should Contain    ${profile}    Setup dev
+    # Apply-recorded setup admin opens its setup via bedrock-admin web login and is denied on bedrock-fleet.
+    Sign In With CLI    apply-dev    aws    AKIDAPPLY    bedrock-admin    -f    ${dev_cfg}
+    Go To    /setups
+    @{apply_setups}=    Table Column    Setup
+    Length Should Be    ${apply_setups}    1
+    Should Start With    ${apply_setups}[0]    dev\n
+    Go To    /profile
+    ${apply_profile}=    Get Text    main
+    Should Contain    ${apply_profile}    Setup admin (from apply)
+    ${code}    ${out}=    Web Login    aws    AKIDAPPLY    cli=bedrock-fleet
+    Should Not Be Equal As Integers    ${code}    0
+    Should Contain    ${out}    bedrock-admin web login
+    # Whole-account admin is denied on bedrock-admin web login with a hint to use bedrock-fleet web login.
+    ${code}    ${out}=    Web Login    aws    AKIDACCOUNT    -f    ${apac_cfg}    cli=bedrock-admin
+    Should Not Be Equal As Integers    ${code}    0
+    Should Contain    ${out}    bedrock-fleet web login
     # Uncovered setup is denied without falling back to the group view.
     ${code}    ${out}=    Web Login    aws    AKIDGROUP    -f    ${apac_cfg}    cli=bedrock-admin
     Should Not Be Equal As Integers    ${code}    0
@@ -1095,7 +1121,11 @@ Each CLI Web Login Opens Only Its Role View
     Should Contain    ${out}    bedrock.yaml
     Should Contain    ${out}    bedrock-fleet web login
 
-    # 2. bedrock-fleet web login: partial account admin sees the "N of M setups" notice; user is denied.
+    # 2. bedrock-fleet web login: partial account admin sees the "N of M setups" notice; user is denied;
+    # global admin /access shows Setup admins (from apply).
+    Sign In With AWS    fleet-global    aws    AKIDGLOBAL    /access
+    Page Should Contain    Setup admins (from apply)
+    Page Should Contain    apply-dev-admin
     Sign In With AWS    fleet-partial    aws    AKIDSETUP    /setups
     Page Should Contain    You can see 1 of 2 setups in this account.
     ${code}    ${out}=    Web Login    aws    AKIDUSER    cli=bedrock-fleet

@@ -11,11 +11,17 @@
 </tbody></table></div></div>
 </div>
 <div class="grid"><div class="card"><div class="chead"><div><h3>Account admins</h3><div class="hint">IAM roles that see one account's setups, or one setup, and their users (web app only)</div></div></div>
-<div class="chead"><div><h4>Default account admin roles</h4><div class="hint">Role name patterns that grant account-admin access to any reporting account without an explicit mapping: <code>bedrock-fleet account default</code></div></div></div>
+<div class="chead"><div><h4>Default account admin roles</h4><div class="hint">Role name patterns that grant account-admin access (<code>bedrock-fleet web login</code>) to any reporting account without an explicit mapping: <code>bedrock-fleet account default</code></div></div></div>
 <div class="chips" id="access-default-accounts">{{range $a.DefaultAccountRoles}}<span class="admin-tag">{{.}}</span>{{else}}<p class="empty">No default account admin roles are set.</p>{{end}}</div>
 <div class="scroll"><table id="access-accounts" data-table><thead><tr><th class="sortable">Account</th><th class="sortable">Roles (whole account)</th><th>Single setups</th></tr></thead><tbody>
 {{range $a.Accounts}}{{$m := .}}<tr><td class="key" title="{{acct .Account}}"><a href="/setups?account={{.Account}}">{{acct .Account}}</a></td><td class="chips">{{range .Roles}}{{template "principal" (principal .)}}{{else}}<span class="muted">–</span>{{end}}</td><td class="chips">{{range .SetupIDs}}<span class="nowrap"><a href="/setups/{{$m.Account}}/{{.}}">{{.}}</a>: {{range (index $m.Setups .).Roles}}{{template "principal" (principal .)}}{{end}}</span> {{else}}<span class="muted">–</span>{{end}}</td></tr>
 {{else}}<tr><td colspan="3" class="empty"><span>No explicit account admins yet: <code>bedrock-fleet account set</code> adds one.</span></td></tr>{{end}}
+</tbody></table></div></div>
+</div>
+<div class="grid"><div class="card"><div class="chead"><div><h3>Setup admins (from apply)</h3><div class="hint">IAM roles and users recorded in each setup's report by <code>bedrock-admin apply</code>; they open that setup with <code>bedrock-admin web login</code></div></div></div>
+<div class="scroll"><table id="access-setup-admins" data-table><thead><tr><th class="sortable">Account</th><th class="sortable">Setup</th><th>IAM roles</th></tr></thead><tbody>
+{{range $a.SetupAdmins}}<tr><td class="key" title="{{acct .Account}}"><a href="/setups?account={{.Account}}">{{acct .Account}}</a></td><td class="key"><a href="/setups/{{.Account}}/{{.ID}}">{{.DisplayID}}</a></td><td class="chips">{{range .Roles}}{{template "principal" (principal .)}}{{end}}</td></tr>
+{{else}}<tr><td colspan="3" class="empty"><span>No setup admin roles recorded yet; they appear after a setup's next <code>bedrock-admin apply</code>.</span></td></tr>{{end}}
 </tbody></table></div></div>
 </div>
 <div class="card"><div class="chead"><div><h3>People</h3><div class="hint">Everyone who has signed in or been refused, with their last attempt; every event under <a href="/audit">Sign-ins</a></div></div></div>

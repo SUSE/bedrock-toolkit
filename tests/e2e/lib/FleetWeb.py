@@ -56,6 +56,7 @@ STS_KEYS = {
     "AKIDGROUP": "arn:aws:sts::111122223333:assumed-role/fleet-platform/pat@example.com",
     "AKIDACCOUNT": "arn:aws:sts::777788889999:assumed-role/fleet-apac-admins/frank@example.com",
     "AKIDSETUP": "arn:aws:sts::444455556666:assumed-role/fleet-eu-dev/erin@example.com",
+    "AKIDAPPLY": "arn:aws:sts::111122223333:assumed-role/apply-dev-admin/team-dev@example.com",
     "AKIDUSER": "arn:aws:sts::111122223333:assumed-role/bedrock-user-dev-dev-user02/dev-user02@example.com",
     "AKIDNONE": "arn:aws:sts::111122223333:assumed-role/ReadOnly/dave@example.com",
 }
@@ -201,6 +202,7 @@ def fleet_objects(now=None):
             report["moved_to"] = "apac"
         if acc == "111122223333" and sid == "dev":
             report["export_readers"] = ["research"]
+            report["admin_roles"] = [role("111122223333", "apply-dev-admin")]
         elif acc == "111122223333" and sid == "research":
             report["shared_with"] = "dev"
         objs[f"{acc}/{sid}.json"] = report
@@ -632,6 +634,14 @@ class FleetWeb:
         r = self.page.goto(data["url"])
         self.page.wait_for_load_state("load")
         return data, (r.status if r else 0)
+
+    def open_app_page(self, app, path="/"):
+        """Opens an unauthenticated page on app in a clean browser context."""
+        self.errors = []
+        self._open_session(f"anon-{app}", app)
+        r = self.page.goto(self.base + path)
+        self.page.wait_for_load_state("load")
+        return r.status if r else 0
 
     def open_link_again(self, link):
         """Opens link in the current session; returns the status."""

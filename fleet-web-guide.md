@@ -2,17 +2,34 @@
 
 `bedrock-fleet-web` serves a dashboard of the fleet and the views of `bedrock-fleet report` on
 the web. People sign in with the AWS identity they already have (an IAM Identity Center
-permission set, a role or an IAM user) using the CLI that matches their role:
+permission set, a role or an IAM user) using the CLI that matches their role.
 
-| Command | Role | Who | Sees |
+## Which `web login` command?
+
+| Role | What you see | Command | Where to run it |
 | --- | --- | --- | --- |
-| `bedrock-fleet web login <url>` | **Global / Group / Account admin** | An IAM role in `BEDROCK_FLEET_GLOBAL_ROLES`, a reader of a [fleet group](central-admin-guide.md#4-let-team-admins-read-their-teams-groups) (`bedrock-fleet group add --reader`), or an [account admin](central-admin-guide.md#account-admins) (`bedrock-fleet account set` / `account default`) | The whole fleet, their groups' setups and `/groups`, or their account's setups (with a partial-coverage note when only some setups are covered) |
-| `bedrock-admin web login <url>` | **Setup admin** | Any identity whose access covers the setup in `bedrock.yaml` (global admin, group reader, account/setup mapping, or default account role) | Only the setup from `bedrock.yaml`, never `/groups` |
-| `bedrock web login <url>` | **Bedrock user** | Their personal `bedrock-user-<id>-<name>` role, from `bedrock setup` | [My usage](#my-usage) only |
+| **Bedrock users** | Your own usage and limit, with your personal Bedrock profile ([My usage](#my-usage) only) | `bedrock web login <url>` | Anywhere |
+| **Setup admins** | Your team's setup only: its users and spend (never `/groups`) | `bedrock-admin web login <url>` | In the setup's directory, where `bedrock.yaml` is (or pass `-f <path>`) |
+| **Fleet, group and account admins** | All the setups you oversee: a group's setups, a whole account, or the whole fleet (with a partial-coverage note when only some setups in an account are covered) | `bedrock-fleet web login <url>` | Anywhere |
 
 Each command narrows the session to its own view — it never grants more access than the caller
-already has, and if the caller isn't allowed that view, sign-in is denied rather than falling back
-to a broader view. Older CLIs that don't send a view continue to see everything their role allows.
+already has, and if the caller isn't allowed that view, sign-in is denied with a hint naming the
+right command rather than falling back to a broader view:
+
+- **Setup view (`bedrock-admin web login`)**: allowed for global admins, a group reader whose group
+  covers the setup, an explicit single-setup mapping (`bedrock-fleet account set <account>/<id>`),
+  or an IAM role/user recorded in the setup's report by `bedrock-admin apply` (automatic after the
+  first `apply` with this version, no extra configuration needed). Whole-account mappings and
+  default account role patterns do not open setup view — use `bedrock-fleet web login` instead.
+- **Fleet view (`bedrock-fleet web login`)**: allowed for global admins, group admins
+  (`bedrock-fleet group add --reader`), explicit account/setup mappings (`bedrock-fleet account set`),
+  and default account role patterns (`bedrock-fleet account default`). Apply-only setup-admin grants
+  do not count for `bedrock-fleet`.
+- **User view (`bedrock web login`)**: allowed for a Bedrock user's personal `bedrock-user-<id>-<name>`
+  role from `bedrock setup`.
+- **Older CLIs**: a CLI that doesn't send a `view` field continues to see the combined access its
+  role allows (including any `apply`-recorded setup-admin grant).
+
 [Your profile](#your-profile) shows the active session view and why. A change to a group's readers
 or an account mapping applies at the app's next sync, without signing in again.
 
@@ -469,16 +486,18 @@ Access: global
 also honors `-f` / `bedrock.yaml`; for Identity Center, `aws sso login` first). It opens a
 signed-in browser; `--no-browser` prints the link instead, to open within 60 seconds.
 
-Each CLI opens only the view for its role:
+Each CLI opens only the view for its role (see [Which `web login` command?](#which-web-login-command)):
 
-- `bedrock-fleet web login` opens the admin view for global, group, and account admins (if an
-  account admin's grants cover only some setups in an account, those setups are shown with a note:
+- `bedrock-fleet web login` opens all the setups you oversee: a group's setups, a whole account
+  (explicit or default account role), or the whole fleet (if an account admin's grants cover only
+  some setups in an account, those setups are shown with a note:
   `You can see N of M setups in this account.`).
-- `bedrock-admin web login` opens only the setup from `bedrock.yaml` (hiding group pages). Run it
-  from a setup's directory (or pass `-f <path>`); without a `bedrock.yaml` it exits with an error
-  directing you to a setup directory or `bedrock-fleet web login`. Narrowing to one setup is a view
-  filter, not a security boundary, when several teams share one account admin role.
-- `bedrock web login` opens [My usage](#my-usage) for the caller's personal `bedrock-user-<id>-<name>`
+- `bedrock-admin web login` opens your team's setup only (from `bedrock.yaml`, hiding group pages).
+  Run it in the setup's directory (or pass `-f <path>`); without a `bedrock.yaml` it exits with an
+  error directing you to a setup directory or `bedrock-fleet web login`. Setup admins need no extra
+  configuration after their first `bedrock-admin apply` with this version. Narrowing to one setup is
+  a view filter, not a security boundary, when several teams share one role.
+- `bedrock web login` opens [My usage](#my-usage) for your personal `bedrock-user-<id>-<name>`
   role.
 
 The CLI signs an `sts:GetCallerIdentity` request for this app's URL only, without sending it, and

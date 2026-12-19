@@ -127,6 +127,10 @@ func grantOf(g data.Grant, names map[string]string) grantRow {
 		acct, id, _ := strings.Cut(g.Scope, "/")
 		return grantRow{Tier: "Setup admin", Scope: "Setup " + id + " in " + accountLabel(names, acct), Href: "/setups/" + acct + "/" + id,
 			Rule: g.Rule, Where: "an admin role of setup " + g.Scope}
+	case data.TierSetupAdmin:
+		acct, id, _ := strings.Cut(g.Scope, "/")
+		return grantRow{Tier: "Setup admin (from apply)", Scope: "Setup " + id + " in " + accountLabel(names, acct), Href: "/setups/" + acct + "/" + id,
+			Rule: g.Rule, Where: "recorded by bedrock-admin apply for setup " + g.Scope}
 	case data.TierUser:
 		_, id, _ := strings.Cut(g.Scope, "/")
 		return grantRow{Tier: "Bedrock user", Scope: "Your own usage in setup " + id, Href: "/me", Rule: g.Rule + "*",

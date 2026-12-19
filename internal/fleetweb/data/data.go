@@ -136,6 +136,10 @@ type Access struct {
 	// Accounts are account admin grants in the member syntax: "111122223333" (every setup of the
 	// account) or "111122223333/dev" (one setup).
 	Accounts []string
+	// SetupAdmins are setup-level admin grants ("111122223333/dev") recorded in a setup's report
+	// by bedrock-admin apply. They authorize setup view (bedrock-admin web login) and legacy
+	// sessions, but not fleet view (bedrock-fleet web login).
+	SetupAdmins []string
 	// Self is the caller's own setup (fleet.Key) and personal role, for a caller signed in with a
 	// personal role bedrock-user-<id>-<name> of a reporting setup in the same account.
 	Self Self
@@ -153,14 +157,16 @@ func (s Self) Display() string {
 }
 
 // Admin reports whether the person may see any setup's admin pages.
-func (a Access) Admin() bool { return a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 }
+func (a Access) Admin() bool {
+	return a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 || len(a.SetupAdmins) > 0
+}
 
 // Any reports whether the person may see anything: admin pages or their own usage.
 func (a Access) Any() bool { return a.Admin() || a.Self.Role != "" }
 
 // Roles is the access for logs and the page: "global", "group:eng,ops", "account:111122223333",
-// "account:111122223333/dev,444455556666", "group:eng;account:111122223333", "user:111122223333/dev"
-// or "none".
+// "account:111122223333/dev,444455556666", "setup-admin:111122223333/dev",
+// "group:eng;account:111122223333", "user:111122223333/dev" or "none".
 func (a Access) Roles() string {
 	if a.Global {
 		return "global"
@@ -171,6 +177,9 @@ func (a Access) Roles() string {
 	}
 	if len(a.Accounts) > 0 {
 		out = append(out, "account:"+strings.Join(a.Accounts, ","))
+	}
+	if len(a.SetupAdmins) > 0 {
+		out = append(out, "setup-admin:"+strings.Join(a.SetupAdmins, ","))
 	}
 	if a.Self.Role != "" {
 		out = append(out, "user:"+a.Self.Account+"/"+a.Self.ID)
@@ -184,9 +193,9 @@ func (a Access) Roles() string {
 // Resolve maps an AWS caller to access: global when it matches one of globalRoles, otherwise every
 // fleet group whose readers match it, every account (or single setup) whose admin roles match it
 // (falling back to defaultAccountRoles for reporting accounts without an explicit account mapping),
-// and its own usage when it is a personal role of a reporting setup in its account. It is resolved
-// on every request against the current groups, accounts and reports, so a removed mapping takes
-// effect at once.
+// every reporting setup whose report admin_roles match it in the same account, and its own usage
+// when it is a personal role of a reporting setup in its account. It is resolved on every request
+// against the current groups, accounts and reports, so a removed mapping takes effect at once.
 func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report, defaultAccountRoles []string) Access {
 	var a Access
 	for _, g := range Explain(c, globalRoles, groups, accounts, reports, defaultAccountRoles) {
@@ -197,6 +206,8 @@ func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 			a.Groups = append(a.Groups, g.Scope)
 		case TierAccount, TierSetup:
 			a.Accounts = append(a.Accounts, g.Scope)
+		case TierSetupAdmin:
+			a.SetupAdmins = append(a.SetupAdmins, g.Scope)
 		case TierUser:
 			id := strings.TrimPrefix(g.Scope, c.Account+"/")
 			disp := ""
@@ -214,30 +225,33 @@ func Resolve(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 
 // Tiers of a Grant.
 const (
-	TierGlobal  = "global"
-	TierGroup   = "group"
-	TierAccount = "account"
-	TierSetup   = "setup"
-	TierUser    = "user"
+	TierGlobal     = "global"
+	TierGroup      = "group"
+	TierAccount    = "account"
+	TierSetup      = "setup"
+	TierSetupAdmin = "setup-admin"
+	TierUser       = "user"
 )
 
 // Grant is one reason a caller has access: the tier, what it covers and the mapping that matched.
 type Grant struct {
 	Tier string
-	// Scope is the group name for a group, the account for an account, account/id for a setup or
-	// a Bedrock user's own setup, and "" for global.
+	// Scope is the group name for a group, the account for an account, account/id for a setup,
+	// apply-recorded setup admin, or a Bedrock user's own setup, and "" for global.
 	Scope string
 	// Rule is the role mapping that matched: a global role, a group's reader, an account's or a
-	// setup's admin role, a default account role pattern (when Default is true); for a Bedrock
-	// user, the personal role name prefix (bedrock-user-<id>-).
+	// setup's admin role, a default account role pattern (when Default is true), a report
+	// admin_roles ARN (TierSetupAdmin); for a Bedrock user, the personal role name prefix
+	// (bedrock-user-<id>-).
 	Rule string
 	// Default is true when TierAccount was granted via DefaultAccountRoles rather than an explicit
 	// per-account mapping.
 	Default bool
 }
 
-// Explain is why the caller has the access Resolve gives it, one Grant per group, account, setup
-// and own setup, in Resolve's order. A global admin has one Grant: it covers everything.
+// Explain is why the caller has the access Resolve gives it, one Grant per group, account, setup,
+// apply-recorded setup admin, and own setup, in Resolve's order. A global admin has one Grant: it
+// covers everything.
 func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, accounts []fleet.AccountAdmin, reports []fleet.Report, defaultAccountRoles []string) []Grant {
 	if r := fleet.MatchingRole(globalRoles, c); r != "" {
 		return []Grant{{Tier: TierGlobal, Rule: r}}
@@ -273,8 +287,19 @@ func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 				out = append(out, Grant{Tier: TierAccount, Scope: c.Account, Rule: pat, Default: true})
 			}
 		}
+		for _, r := range reports {
+			if matched := fleet.MatchAdminRole(r.AdminRoles, r.Account, c); matched != "" {
+				out = append(out, Grant{Tier: TierSetupAdmin, Scope: r.Account + "/" + r.ID, Rule: matched})
+			}
+		}
 		if id := fleet.PersonalSetup(c.Name, ids); id != "" {
 			out = append(out, Grant{Tier: TierUser, Scope: c.Account + "/" + id, Rule: policy.UserRoleName(id, "")})
+		}
+	} else {
+		for _, r := range reports {
+			if matched := fleet.MatchAdminRole(r.AdminRoles, r.Account, c); matched != "" {
+				out = append(out, Grant{Tier: TierSetupAdmin, Scope: r.Account + "/" + r.ID, Rule: matched})
+			}
 		}
 	}
 	return out
@@ -294,10 +319,11 @@ func groupMembers(groups []fleet.Group, allowed []string) []string {
 
 // Narrow intersects a caller's resolved Access with the unsigned session View requested by the CLI.
 // It can only narrow access, never widen it. An empty View (from an older CLI) returns a unchanged.
-// For ViewSetup, any existing grant covering that setup (global admin, a group whose members cover
-// it, an explicit _accounts mapping, or _default.json) allows access, while group pages and group
-// views remain hidden in the resulting Access. For ViewFleet, global, group and account admins are
-// served while personal Bedrock user roles are denied with a hint to use bedrock web login.
+// For ViewSetup, access is allowed only by global admin, a group whose members cover the setup, an
+// explicit single-setup mapping (account set <account>/<id>), or an apply-recorded setup-admin
+// grant (TierSetupAdmin); whole-account grants (explicit or default) are denied with a hint to use
+// bedrock-fleet web login. For ViewFleet, global, group and account admins are served while
+// apply-only setup admins and personal Bedrock user roles are denied with hints to their commands.
 // When a caller has some access in the fleet that does not satisfy v, Narrow returns an empty
 // Access and a user-facing denial message naming the right command (never falling back to a broader
 // view). When the caller had no access at all, it returns empty Access and "".
@@ -310,16 +336,20 @@ func Narrow(a Access, c fleet.Caller, groups []fleet.Group, v weblogin.View) (Ac
 	case weblogin.ViewSetup:
 		target := v.Account + "/" + config.CanonicalID(v.ID)
 		covered := func(t string) bool { return fleet.ContainsSetup(t, v.Account, v.ID) }
-		if a.Global || slices.ContainsFunc(a.Accounts, covered) || slices.ContainsFunc(gm, covered) {
+		singleSetup := func(t string) bool { return strings.Contains(t, "/") && covered(t) }
+		if a.Global || slices.ContainsFunc(gm, covered) || slices.ContainsFunc(a.Accounts, singleSetup) || slices.ContainsFunc(a.SetupAdmins, covered) {
 			return Access{Accounts: []string{target}}, ""
 		}
+		wholeAccount := func(t string) bool { return !strings.Contains(t, "/") && covered(t) }
 		switch {
-		case len(a.Groups) > 0:
-			return Access{}, fmt.Sprintf("This role does not have access to setup %s/%s. Run bedrock-fleet web login for your group view.", v.Account, v.ID)
+		case slices.ContainsFunc(a.Accounts, wholeAccount):
+			return Access{}, "Whole-account access uses the fleet, group and account admin view, not setup view. Run bedrock-fleet web login instead."
+		case len(a.Groups) > 0 || len(a.Accounts) > 0:
+			return Access{}, fmt.Sprintf("This role does not have setup-admin access to setup %s/%s. Run bedrock-fleet web login for the setups you oversee.", v.Account, v.ID)
+		case len(a.SetupAdmins) > 0:
+			return Access{}, fmt.Sprintf("This role does not have setup-admin access to setup %s/%s. Run bedrock-admin apply for this setup, or run bedrock-admin web login in a setup directory you manage.", v.Account, v.ID)
 		case a.Self.Role != "":
 			return Access{}, fmt.Sprintf("This role is a Bedrock user role, not an admin of setup %s/%s. Run bedrock web login instead.", v.Account, v.ID)
-		case len(a.Accounts) > 0:
-			return Access{}, fmt.Sprintf("This role does not have admin access to setup %s/%s.", v.Account, v.ID)
 		default:
 			return Access{}, ""
 		}
@@ -330,8 +360,11 @@ func Narrow(a Access, c fleet.Caller, groups []fleet.Group, v weblogin.View) (Ac
 		if len(a.Groups) > 0 || len(a.Accounts) > 0 {
 			return Access{Groups: a.Groups, Accounts: a.Accounts}, ""
 		}
+		if len(a.SetupAdmins) > 0 {
+			return Access{}, "This role only has setup-admin access (from bedrock-admin apply), not fleet, group or account access. Run bedrock-admin web login in your setup's directory instead."
+		}
 		if a.Self.Role != "" {
-			return Access{}, "This role is a Bedrock user role, not a fleet, group, or account admin. Run bedrock web login instead."
+			return Access{}, "This role is a Bedrock user role, not a fleet, group or account admin. Run bedrock web login instead."
 		}
 		return Access{}, ""
 	case weblogin.ViewUser:
@@ -340,6 +373,9 @@ func Narrow(a Access, c fleet.Caller, groups []fleet.Group, v weblogin.View) (Ac
 		}
 		if a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 {
 			return Access{}, "This role is an admin role, not a Bedrock user personal role. Run bedrock-fleet web login instead."
+		}
+		if len(a.SetupAdmins) > 0 {
+			return Access{}, "This role is a setup admin role, not a Bedrock user personal role. Run bedrock-admin web login in your setup's directory instead."
 		}
 		return Access{}, ""
 	default:
@@ -363,7 +399,7 @@ func NarrowGrants(grants []Grant, groups []fleet.Group, v weblogin.View) []Grant
 			switch g.Tier {
 			case TierGlobal:
 				out = append(out, g)
-			case TierAccount, TierSetup:
+			case TierSetup, TierSetupAdmin:
 				if fleet.ContainsSetup(g.Scope, v.Account, v.ID) {
 					out = append(out, g)
 				}
@@ -442,12 +478,14 @@ func (s *Snapshot) For(a Access) *View {
 		}
 	}
 	for _, m := range s.Accounts {
-		if slices.ContainsFunc(a.Accounts, func(t string) bool { return t == m.Account || strings.HasPrefix(t, m.Account+"/") }) {
+		matchesAcct := func(t string) bool { return t == m.Account || strings.HasPrefix(t, m.Account+"/") }
+		if slices.ContainsFunc(a.Accounts, matchesAcct) || slices.ContainsFunc(a.SetupAdmins, matchesAcct) {
 			v.Accounts = append(v.Accounts, fleet.AccountAdmin{Schema: m.Schema, Account: m.Account, Name: m.Name})
 		}
 	}
 	for _, r := range s.Reports {
-		if slices.ContainsFunc(a.Accounts, func(t string) bool { return fleet.ContainsSetup(t, r.Account, r.ID) }) {
+		matchesReport := func(t string) bool { return fleet.ContainsSetup(t, r.Account, r.ID) }
+		if slices.ContainsFunc(a.Accounts, matchesReport) || slices.ContainsFunc(a.SetupAdmins, matchesReport) {
 			keep(r)
 		}
 	}

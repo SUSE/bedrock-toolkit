@@ -61,11 +61,12 @@ func (a *App) webCmd() *cobra.Command {
 	if login, _, err := web.Find([]string{"login"}); err == nil && login != nil {
 		login.Long += `
 
-Opens only the setup from bedrock.yaml (no groups). Run it from a setup's directory (or pass -f),
-or use bedrock-fleet web login for an account, group, or fleet view. Allowed whenever any existing
-grant covers that setup (global admin, group reader, explicit account/setup mapping, or default
-account role). Narrowing to one setup is a view filter, not a security boundary, when several teams
-share one account admin role.`
+Opens only the setup from bedrock.yaml (no groups): its users and spend. Run it in the setup's
+directory (or pass -f), or use bedrock-fleet web login for a group, account, or fleet view. Allowed
+when your role is recorded by bedrock-admin apply for that setup (no extra configuration needed),
+mapped to that single setup (bedrock-fleet account set <account>/<id>), a reader of a group covering
+it, or a global admin. Whole-account and default account role grants use bedrock-fleet web login.
+Narrowing to one setup is a view filter, not a security boundary, when several teams share one role.`
 	}
 	return web
 }

@@ -28,7 +28,18 @@ func (a *App) sendReport(ctx context.Context, cfg *config.Config, c *awsx.Client
 			return
 		}
 	}
-	r := fleet.Build(fleet.SetupFrom(cfg, a.Version), c.Account, status, source, us, a.Now())
+	setup := fleet.SetupFrom(cfg, a.Version)
+	var prevAdminRoles []string
+	if c.Lambda != nil {
+		prevAdminRoles = account.DeployedAdminRoles(ctx, c.Lambda, cfg.ID)
+	}
+	if len(prevAdminRoles) == 0 {
+		if old, ok, err := fleet.ReadOne(ctx, c.S3In(cfg.Report.Region), cfg.Report.Bucket, c.Account, cfg.ID); err == nil && ok {
+			prevAdminRoles = old.AdminRoles
+		}
+	}
+	setup.AdminRoles = fleet.MergeAdminRoles(prevAdminRoles, c.CallerArn)
+	r := fleet.Build(setup, c.Account, status, source, us, a.Now())
 	r.MovedTo = movedTo
 	if status == fleet.StatusActive && cfg.CostExport.Bucket != "" {
 		owns := cfg.CostExport.SharedWith == ""

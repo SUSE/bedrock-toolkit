@@ -434,23 +434,28 @@ func TestNarrow(t *testing.T) {
 	aGroupOther := Access{Groups: []string{"other-team"}}
 	aAcct := Access{Accounts: []string{"671343804549"}}
 	aSetup := Access{Accounts: []string{"671343804549/kernelcore1"}}
+	aApply := Access{SetupAdmins: []string{"671343804549/kernelcore1"}}
 	aBoth := Access{Groups: []string{"platform-runtime-core"}, Accounts: []string{"671343804549"}, Self: Self{Account: "671343804549", ID: "kernelcore1", Role: "bedrock-user-kernelcore1-alice"}}
 	aUser := Access{Self: Self{Account: "671343804549", ID: "kernelcore1", Role: "bedrock-user-kernelcore1-alice"}}
 
-	// Old CLI (empty view): unchanged behavior for every role.
+	// Old CLI (empty view): unchanged behavior for every role, including apply-recorded SetupAdmins.
 	if got, deny := Narrow(aBoth, cAcct, groups, weblogin.View{}); deny != "" || !slices.Equal(got.Groups, aBoth.Groups) || !slices.Equal(got.Accounts, aBoth.Accounts) || got.Self != aBoth.Self {
 		t.Fatalf("empty view changed access: %+v deny=%q", got, deny)
 	}
+	if got, deny := Narrow(aApply, cSetup, groups, weblogin.View{}); deny != "" || !slices.Equal(got.SetupAdmins, aApply.SetupAdmins) {
+		t.Fatalf("empty view dropped SetupAdmins: %+v deny=%q", got, deny)
+	}
 
-	// ViewSetup: global, account, setup, group with whole account, and group with matching setup all narrow to setup with no groups.
+	// ViewSetup: global, explicit single-setup, apply-recorded setup admin, group with whole account,
+	// and group with matching setup all narrow to setup with no groups.
 	vSetup := weblogin.View{Kind: weblogin.ViewSetup, Account: "671343804549", ID: "kernelcore1"}
 	for name, tc := range map[string]struct {
 		a Access
 		c fleet.Caller
 	}{
 		"global":           {aGlobal, cGlobal},
-		"account":          {aAcct, cAcct},
 		"setup":            {aSetup, cSetup},
+		"apply":            {aApply, cSetup},
 		"group-whole-acct": {aGroupWhole, cGroupWhole},
 		"group-setup":      {aGroupSetup, cGroupSetup},
 		"both":             {aBoth, cAcct},
@@ -461,7 +466,11 @@ func TestNarrow(t *testing.T) {
 		}
 	}
 
-	// ViewSetup denials (no fallback to broader view).
+	// ViewSetup denials (no fallback to broader view): whole-account grants (explicit or default)
+	// are denied with a hint to use bedrock-fleet web login.
+	if got, deny := Narrow(aAcct, cAcct, groups, vSetup); got.Any() || !strings.Contains(deny, "bedrock-fleet web login") {
+		t.Errorf("ViewSetup whole-account: got %+v deny=%q", got, deny)
+	}
 	if got, deny := Narrow(aGroupOther, cGroupWhole, groups, vSetup); got.Any() || !strings.Contains(deny, "bedrock-fleet web login") {
 		t.Errorf("ViewSetup unrelated group: got %+v deny=%q", got, deny)
 	}
@@ -471,11 +480,15 @@ func TestNarrow(t *testing.T) {
 	if got, deny := Narrow(Access{Accounts: []string{"671343804549/other"}}, cSetup, groups, vSetup); got.Any() || deny == "" {
 		t.Errorf("ViewSetup wrong setup: got %+v deny=%q", got, deny)
 	}
+	if got, deny := Narrow(Access{SetupAdmins: []string{"671343804549/other"}}, cSetup, groups, vSetup); got.Any() || !strings.Contains(deny, "bedrock-admin") {
+		t.Errorf("ViewSetup wrong apply setup: got %+v deny=%q", got, deny)
+	}
 	if got, deny := Narrow(Access{}, cNone, groups, vSetup); got.Any() || deny != "" {
 		t.Errorf("ViewSetup no access: got %+v deny=%q", got, deny)
 	}
 
-	// ViewFleet: serves global, group, and account (whole or partial setup) admins; drops personal user role and denies user-only roles naming bedrock web login.
+	// ViewFleet: serves global, group, and account (whole or partial setup) admins; drops apply-only
+	// setup admins and personal user roles, denying them with hints to their commands.
 	vFleet := weblogin.View{Kind: weblogin.ViewFleet}
 	if got, deny := Narrow(aGlobal, cGlobal, groups, vFleet); deny != "" || !got.Global {
 		t.Errorf("ViewFleet global: got %+v deny=%q", got, deny)
@@ -489,11 +502,14 @@ func TestNarrow(t *testing.T) {
 	if got, deny := Narrow(aSetup, cSetup, groups, vFleet); deny != "" || !slices.Equal(got.Accounts, []string{"671343804549/kernelcore1"}) {
 		t.Errorf("ViewFleet setup-only acct: got %+v deny=%q", got, deny)
 	}
+	if got, deny := Narrow(aApply, cSetup, groups, vFleet); got.Any() || !strings.Contains(deny, "bedrock-admin web login") {
+		t.Errorf("ViewFleet apply-only: got %+v deny=%q", got, deny)
+	}
 	if got, deny := Narrow(aUser, cUser, groups, vFleet); got.Any() || !strings.Contains(deny, "bedrock web login") {
 		t.Errorf("ViewFleet user: got %+v deny=%q", got, deny)
 	}
 
-	// ViewUser: personal role only; admins denied naming bedrock-fleet web login.
+	// ViewUser: personal role only; admins denied naming their command.
 	vUser := weblogin.View{Kind: weblogin.ViewUser}
 	if got, deny := Narrow(aBoth, cUser, groups, vUser); deny != "" || got.Global || len(got.Groups) != 0 || len(got.Accounts) != 0 || got.Self != aBoth.Self {
 		t.Errorf("ViewUser both: got %+v deny=%q", got, deny)
@@ -504,15 +520,19 @@ func TestNarrow(t *testing.T) {
 	if got, deny := Narrow(aAcct, cAcct, groups, vUser); got.Any() || !strings.Contains(deny, "bedrock-fleet web login") {
 		t.Errorf("ViewUser acct: got %+v deny=%q", got, deny)
 	}
+	if got, deny := Narrow(aApply, cSetup, groups, vUser); got.Any() || !strings.Contains(deny, "bedrock-admin web login") {
+		t.Errorf("ViewUser apply: got %+v deny=%q", got, deny)
+	}
 
-	// NarrowGrants keeps only matching grants.
+	// NarrowGrants keeps only matching grants (TierAccount excluded from ViewSetup, TierSetupAdmin excluded from ViewFleet).
 	grants := []Grant{
 		{Tier: TierGroup, Scope: "platform-runtime-core", Rule: "arn:aws:iam::123456789012:role/platform-reader"},
 		{Tier: TierGroup, Scope: "other-team", Rule: "arn:aws:iam::123456789012:role/platform-reader"},
 		{Tier: TierAccount, Scope: "671343804549", Rule: "arn:aws:iam::671343804549:role/acct-admin"},
+		{Tier: TierSetupAdmin, Scope: "671343804549/kernelcore1", Rule: "arn:aws:iam::671343804549:role/setup-admin"},
 		{Tier: TierUser, Scope: "671343804549/kernelcore1", Rule: "bedrock-user-kernelcore1-"},
 	}
-	if ng := NarrowGrants(grants, groups, vSetup); len(ng) != 2 {
+	if ng := NarrowGrants(grants, groups, vSetup); len(ng) != 2 || ng[0].Tier != TierGroup || ng[1].Tier != TierSetupAdmin {
 		t.Errorf("NarrowGrants setup: got %+v", ng)
 	}
 	if ng := NarrowGrants(grants, groups, vFleet); len(ng) != 3 {
@@ -520,5 +540,50 @@ func TestNarrow(t *testing.T) {
 	}
 	if ng := NarrowGrants(grants, groups, vUser); len(ng) != 1 || ng[0].Tier != TierUser {
 		t.Errorf("NarrowGrants user: got %+v", ng)
+	}
+}
+
+func TestSetupAdminFromApply(t *testing.T) {
+	reports := []fleet.Report{
+		{
+			Schema: 1, Account: "777788889999", ID: "team-a",
+			AdminRoles: []string{
+				"arn:aws:iam::777788889999:role/TeamAAdmin",
+				"arn:aws:iam::999900001111:role/CrossAcct", // must never match
+			},
+		},
+		// Old report without admin_roles behaves as before.
+		{Schema: 1, Account: "777788889999", ID: "legacy"},
+	}
+	defaults := []string{"AWSReservedSSO_AWSAdministratorAccess_*"}
+	snap := &Snapshot{Reports: reports, DefaultAccountRoles: defaults}
+
+	// Same-account apply role gets TierSetupAdmin for team-a only.
+	cTeamA := caller(t, "777788889999/TeamAAdmin")
+	grants := Explain(cTeamA, nil, nil, nil, reports, defaults)
+	want := []Grant{{Tier: TierSetupAdmin, Scope: "777788889999/team-a", Rule: "arn:aws:iam::777788889999:role/TeamAAdmin"}}
+	if !slices.Equal(grants, want) {
+		t.Fatalf("Explain apply role: got %+v want %+v", grants, want)
+	}
+	aTeamA := Resolve(cTeamA, nil, nil, nil, reports, defaults)
+	if !aTeamA.Admin() || !slices.Equal(aTeamA.SetupAdmins, []string{"777788889999/team-a"}) {
+		t.Fatalf("Resolve apply role: %+v", aTeamA)
+	}
+	if v := snap.For(aTeamA); len(v.Reports) != 1 || v.Reports[0].ID != "team-a" {
+		t.Fatalf("Snapshot.For apply role: got %+v", v.Reports)
+	}
+	// Cross-account role listed in report is never granted access.
+	cCross := caller(t, "999900001111/CrossAcct")
+	if got := Explain(cCross, nil, nil, nil, reports, defaults); len(got) != 0 {
+		t.Fatalf("cross-account admin_roles should be ignored: got %+v", got)
+	}
+	// Default-pattern role gets TierAccount (works on ViewFleet, denied on ViewSetup with hint).
+	cDef := caller(t, "777788889999/AWSReservedSSO_AWSAdministratorAccess_abcdef0123456789")
+	aDef := Resolve(cDef, nil, nil, nil, reports, defaults)
+	if got, deny := Narrow(aDef, cDef, nil, weblogin.View{Kind: weblogin.ViewSetup, Account: "777788889999", ID: "team-a"}); got.Any() || !strings.Contains(deny, "bedrock-fleet web login") {
+		t.Fatalf("default pattern on ViewSetup: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aDef, cDef, nil, weblogin.View{Kind: weblogin.ViewFleet}); deny != "" || !slices.Equal(got.Accounts, []string{"777788889999"}) {
+		t.Fatalf("default pattern on ViewFleet: got %+v deny=%q", got, deny)
 	}
 }

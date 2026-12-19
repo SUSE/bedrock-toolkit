@@ -103,3 +103,83 @@ func TestPermissionSet(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminRoles(t *testing.T) {
+	// AdminRoleFromCaller: strips session from assumed roles, keeps IAM user ARN, skips root/invalid.
+	if got, ok := AdminRoleFromCaller("arn:aws:sts::111122223333:assumed-role/TeamAdmin/alice@example.com"); !ok || got != "arn:aws:iam::111122223333:role/TeamAdmin" {
+		t.Fatalf("assumed role: got (%q, %v)", got, ok)
+	}
+	if got, ok := AdminRoleFromCaller("arn:aws:iam::111122223333:user/team/alice"); !ok || got != "arn:aws:iam::111122223333:user/team/alice" {
+		t.Fatalf("iam user: got (%q, %v)", got, ok)
+	}
+	if got, ok := AdminRoleFromCaller("arn:aws:iam::111122223333:root"); ok || got != "" {
+		t.Fatalf("root should be skipped: got (%q, %v)", got, ok)
+	}
+	if got, ok := AdminRoleFromCaller("not-an-arn"); ok || got != "" {
+		t.Fatalf("invalid should be skipped: got (%q, %v)", got, ok)
+	}
+
+	// MergeAdminRoles: newest first, deduped, drops invalid/root/wildcard, capped at MaxAdminRoles.
+	prev := []string{
+		"arn:aws:iam::111122223333:role/Role1",
+		"arn:aws:iam::111122223333:role/Role*", // invalid wildcard, dropped
+		"arn:aws:iam::111122223333:root",       // root, dropped
+		"arn:aws:iam::111122223333:role/Role2",
+		"arn:aws:iam::111122223333:role/Role3",
+		"arn:aws:iam::111122223333:role/Role4",
+		"arn:aws:iam::111122223333:role/Role5",
+	}
+	got := MergeAdminRoles(prev, "arn:aws:sts::111122223333:assumed-role/Role2/bob")
+	want := []string{
+		"arn:aws:iam::111122223333:role/Role2",
+		"arn:aws:iam::111122223333:role/Role1",
+		"arn:aws:iam::111122223333:role/Role3",
+		"arn:aws:iam::111122223333:role/Role4",
+		"arn:aws:iam::111122223333:role/Role5",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("MergeAdminRoles len=%d got=%v want=%v", len(got), got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("MergeAdminRoles[%d]=%q want %q", i, got[i], want[i])
+		}
+	}
+	// Adding a 6th distinct role evicts the oldest.
+	got = MergeAdminRoles(got, "arn:aws:sts::111122223333:assumed-role/Role6/ci")
+	if len(got) != MaxAdminRoles || got[0] != "arn:aws:iam::111122223333:role/Role6" || got[4] != "arn:aws:iam::111122223333:role/Role4" {
+		t.Fatalf("MergeAdminRoles cap: got %v", got)
+	}
+
+	// MatchAdminRole: same-account exact role (path stripped) or user; rejects cross-account, wildcard, root.
+	cSameRole, _ := ParseCaller("arn:aws:sts::111122223333:assumed-role/TeamAdmin/alice")
+	cOtherAcct, _ := ParseCaller("arn:aws:sts::444455556666:assumed-role/TeamAdmin/alice")
+	cSameUser, _ := ParseCaller("arn:aws:iam::111122223333:user/team/alice")
+	cRoot, _ := ParseCaller("arn:aws:iam::111122223333:root")
+	roles := []string{
+		"arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/TeamAdmin",
+		"arn:aws:iam::444455556666:role/TeamAdmin",
+		"arn:aws:iam::111122223333:role/Team*",
+		"arn:aws:iam::111122223333:user/team/alice",
+		"arn:aws:iam::111122223333:root",
+	}
+	if m := MatchAdminRole(roles, "111122223333", cSameRole); m != roles[0] {
+		t.Errorf("same-account role: got %q, want %q", m, roles[0])
+	}
+	if m := MatchAdminRole(roles, "111122223333", cSameUser); m != roles[3] {
+		t.Errorf("same-account user: got %q, want %q", m, roles[3])
+	}
+	if m := MatchAdminRole(roles, "111122223333", cOtherAcct); m != "" {
+		t.Errorf("cross-account caller should not match: got %q", m)
+	}
+	if m := MatchAdminRole(roles, "444455556666", cSameRole); m != "" {
+		t.Errorf("wrong report account should not match: got %q", m)
+	}
+	if m := MatchAdminRole(roles, "111122223333", cRoot); m != "" {
+		t.Errorf("root should not match: got %q", m)
+	}
+	cWild, _ := ParseCaller("arn:aws:sts::111122223333:assumed-role/TeamOther/alice")
+	if m := MatchAdminRole(roles, "111122223333", cWild); m != "" {
+		t.Errorf("wildcard entry should not match: got %q", m)
+	}
+}

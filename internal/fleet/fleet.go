@@ -204,6 +204,9 @@ type Setup struct {
 	SharedWith string `json:"shared_with,omitempty"`
 	// DataRetention is the setup's data_retention setting at its last apply (config Summary).
 	DataRetention string `json:"data_retention,omitempty"`
+	// AdminRoles are the recent IAM role or user ARNs that ran bedrock-admin apply for this setup,
+	// newest first. Carried in REPORT_SETUP so daily Lambda reports preserve them.
+	AdminRoles []string `json:"admin_roles,omitempty"`
 }
 
 // Display returns DisplayID when set, else ID.
@@ -284,6 +287,9 @@ type Report struct {
 	// DataRetention is the setup's data_retention setting at its last apply ("none in every
 	// region", "none in <regions>" or "unmanaged"); omitted by versions before it.
 	DataRetention string `json:"data_retention,omitempty"`
+	// AdminRoles are the recent IAM role or user ARNs that ran bedrock-admin apply for this setup,
+	// newest first. Absent in reports from older versions.
+	AdminRoles []string `json:"admin_roles,omitempty"`
 }
 
 // ProductSummary is one product's users and spend in a report.
@@ -340,7 +346,8 @@ func Build(s Setup, account, status, source string, us []User, now time.Time) Re
 	r := Report{Schema: SchemaVersion, Account: account, ID: s.ID, DisplayID: displayID, Region: s.Region, Version: s.Version, Product: s.Product, Status: status,
 		Source: source, ReportedAt: now.UTC().Truncate(time.Second), Defaults: s.Defaults, Models: s.Models,
 		WebSearch: s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product),
-		IncludeEmails: &s.IncludeEmails, SharedWith: s.SharedWith, DataRetention: s.DataRetention}
+		IncludeEmails: &s.IncludeEmails, SharedWith: s.SharedWith, DataRetention: s.DataRetention,
+		AdminRoles: append([]string(nil), s.AdminRoles...)}
 	for _, u := range us {
 		r.SpendUSD += u.SpendUSD
 		if s.IncludeEmails {
@@ -381,6 +388,29 @@ func Send(ctx context.Context, p Putter, bucket string, r Report) error {
 		return fmt.Errorf("writing s3://%s/%s: %w", bucket, Key(r.Account, r.ID), err)
 	}
 	return nil
+}
+
+// Getter reads a single object from S3.
+type Getter interface {
+	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
+}
+
+// ReadOne reads a single setup report from the bucket. Returns (zero, false, nil) when the object
+// does not exist or cannot be read (for example when the caller only has s3:PutObject).
+func ReadOne(ctx context.Context, g Getter, bucket, account, id string) (Report, bool, error) {
+	o, err := g.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(Key(account, id))})
+	if err != nil {
+		if awsx.IsNotFound(err) || awsx.IsAccessDenied(err) {
+			return Report{}, false, nil
+		}
+		return Report{}, false, err
+	}
+	defer func() { _ = o.Body.Close() }()
+	var r Report
+	if err := json.NewDecoder(o.Body).Decode(&r); err != nil {
+		return Report{}, false, err
+	}
+	return r, true, nil
 }
 
 // Reader lists and reads the reports in the central bucket.

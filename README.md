@@ -179,7 +179,7 @@ bedrock models                       # the models you may use
 | `uninstall` | Removes the account setup. Refuses while users remain |
 | `move` | Replaces another setup in the account with this one: offboards its users and uninstalls it |
 | `block` | Blocks model calls outside personal roles: `policy` writes the policy and instructions for your AWS Organizations admin, who runs `apply`; `status` shows which permission sets carry the deny |
-| `web` | `web login` signs in to the fleet web app with your AWS identity and opens it in the browser |
+| `web` | `web login` signs in to the fleet web app for your team's setup ([which `web login` command?](fleet-web-guide.md#which-web-login-command)) |
 
 `bedrock-fleet`, for the central admin who collects every setup's reports, and the admins who read some of them ([central admin guide](central-admin-guide.md)):
 
@@ -190,7 +190,7 @@ bedrock models                       # the models you may use
 | `show` | One setup: its configuration, usage and users |
 | `group` | Groups of setups whose admins may read them, read-only, through an S3 access point (`add`, `remove`, `list`, `show`, `use`) |
 | `account` | Account admins: the IAM roles that see an account, or one of its setups, in the web app (`set`, `remove`, `list`, `default`) |
-| `web` | `web login` signs in to the fleet web app with your AWS identity and opens it in the browser |
+| `web` | `web login` signs in to the fleet web app for fleet, group and account admins ([which `web login` command?](fleet-web-guide.md#which-web-login-command)) |
 
 `bedrock`, for users:
 

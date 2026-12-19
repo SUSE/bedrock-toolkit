@@ -3,10 +3,13 @@
 <h1>Sign in with AWS</h1>
 <p>Sign in from a terminal with the AWS credentials you already use. The command proves who you are to this app and opens it in your browser; your credentials never leave your computer.</p>
 <p class="lbl">Bedrock users</p>
+<p class="hint">Your own usage and limit, with your personal Bedrock profile.</p>
 <pre><code>bedrock web login {{.Origin}}</code></pre>
-<p class="lbl">Account and setup admins</p>
+<p class="lbl">Setup admins</p>
+<p class="hint">Your team's setup only: its users and spend. Run it in the setup's directory, where <code>bedrock.yaml</code> is.</p>
 <pre><code>bedrock-admin web login {{.Origin}}</code></pre>
-<p class="lbl">Fleet admins</p>
+<p class="lbl">Fleet, group and account admins</p>
+<p class="hint">All the setups you oversee: a group's setups, a whole account, or the whole fleet.</p>
 <pre><code>bedrock-fleet web login {{.Origin}}</code></pre>
 <p class="hint">Add <code>--profile &lt;name&gt;</code> to pick an AWS profile. On a computer without a browser, add <code>--no-browser</code> and open the link it prints.</p>
 </div>

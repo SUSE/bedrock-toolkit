@@ -513,8 +513,9 @@ Signed in as arn:aws:sts::111122223333:assumed-role/bedrock-user-dev-achen/achen
 - It opens the page in your browser; `--no-browser` prints a link to open within 60 seconds.
   `BEDROCK_FLEET_URL` saves typing the address.
 - It signs in with the `bedrock` profile (or `AWS_PROFILE`, or `--profile`), so you see only your
-  own usage. Your AWS credentials never reach the app
-  ([how](fleet-web-guide.md#signing-in)). The sign-in lasts 8 hours by default.
+  own usage (admins use `bedrock-admin web login` or `bedrock-fleet web login`; see
+  [Which `web login` command?](fleet-web-guide.md#which-web-login-command)). Your AWS credentials
+  never reach the app ([how](fleet-web-guide.md#signing-in)). The sign-in lasts 8 hours by default.
 - Until your admin's setup reports to the fleet, the page says so.
 
 ## Which models you may use

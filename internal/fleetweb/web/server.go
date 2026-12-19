@@ -635,6 +635,11 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 				pg.AccountAdmin = append(pg.AccountAdmin, accountLabel(names, a))
 			}
 		}
+		for _, sa := range v.Access.SetupAdmins {
+			if !slices.Contains(pg.AccountAdmin, sa) {
+				pg.AccountAdmin = append(pg.AccountAdmin, sa)
+			}
+		}
 	}
 	if !v.Updated.IsZero() {
 		pg.Updated = v.Updated.UTC().Format("2006-01-02 15:04 UTC")

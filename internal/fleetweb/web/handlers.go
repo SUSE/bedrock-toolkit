@@ -94,7 +94,15 @@ type accessPage struct {
 	Groups              []accessGroup
 	DefaultAccountRoles []string
 	Accounts            []fleet.AccountAdmin
+	SetupAdmins         []accessSetupAdmin
 	People              []store.AuditEvent
+}
+
+type accessSetupAdmin struct {
+	Account   string
+	ID        string
+	DisplayID string
+	Roles     []string
 }
 
 func (s *Server) access(w http.ResponseWriter, r *http.Request) {
@@ -114,11 +122,24 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 		a.Groups = append(a.Groups, accessGroup{Name: g.Name, Members: g.Members, Readers: g.Readers})
 	}
 	a.Accounts = v.Accounts
-	people, err := s.Store.LastSignIns(r.Context())
-	if err != nil {
-		pg.Error = "Can't read the audit log: " + err.Error()
+	for _, rep := range v.Reports {
+		if len(rep.AdminRoles) == 0 {
+			continue
+		}
+		a.SetupAdmins = append(a.SetupAdmins, accessSetupAdmin{
+			Account:   rep.Account,
+			ID:        rep.ID,
+			DisplayID: rep.Display(),
+			Roles:     rep.AdminRoles,
+		})
 	}
-	a.People = people
+	if s.Store != nil {
+		people, err := s.Store.LastSignIns(r.Context())
+		if err != nil {
+			pg.Error = "Can't read the audit log: " + err.Error()
+		}
+		a.People = people
+	}
 	pg.Access = a
 	s.render(w, r, http.StatusOK, "access.html", pg)
 }
