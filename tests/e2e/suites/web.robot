@@ -1060,6 +1060,66 @@ The AWS Sign-In Link Works Once
     Should Contain    ${out}    STS
     No Browser Errors Except Status Pages
 
+Each CLI Web Login Opens Only Its Role View
+    [Documentation]    bedrock-admin web login narrows to the setup in bedrock.yaml with no groups
+    ...    (including when access comes from a group grant) and denies uncovered setups or missing
+    ...    bedrock.yaml; bedrock-fleet web login serves global, group and account admins (with a
+    ...    partial-coverage notice for setup-only account admins) and denies Bedrock users; bedrock
+    ...    web login serves personal roles and denies admins; a legacy login without `view` keeps
+    ...    full access.
+    # 1. bedrock-admin web login: group reader accessing a covered setup gets only that setup, no groups.
+    ${dev_cfg}=    Write Setup Config    dev-setup    111122223333    dev
+    ${apac_cfg}=    Write Setup Config    apac-setup    777788889999    apac
+    Sign In With CLI    admin-dev    aws    AKIDGROUP    bedrock-admin    -f    ${dev_cfg}
+    ${scope}=    Get Text    .acct .role
+    Should Be Equal    ${scope}    Account admin: 111122223333/dev
+    Go To    /setups
+    @{setups}=    Table Column    Setup
+    Length Should Be    ${setups}    1    only dev, not research
+    Should Start With    ${setups}[0]    dev\n
+    ${group_nav}=    Count Elements    aside nav a[href="/groups"]
+    Should Be Equal As Integers    ${group_nav}    0
+    ${status}=    Go To    /groups
+    Should Be Equal As Integers    ${status}    403
+    Go To    /profile
+    ${profile}=    Get Text    main
+    Should Contain    ${profile}    Session view:
+    Should Contain    ${profile}    Setup dev
+    # Uncovered setup is denied without falling back to the group view.
+    ${code}    ${out}=    Web Login    aws    AKIDGROUP    -f    ${apac_cfg}    cli=bedrock-admin
+    Should Not Be Equal As Integers    ${code}    0
+    Should Contain    ${out}    bedrock-fleet web login
+    # Without bedrock.yaml, bedrock-admin web login exits with a clear message.
+    ${code}    ${out}=    Web Login    aws    AKIDGROUP    cli=bedrock-admin
+    Should Not Be Equal As Integers    ${code}    0
+    Should Contain    ${out}    bedrock.yaml
+    Should Contain    ${out}    bedrock-fleet web login
+
+    # 2. bedrock-fleet web login: partial account admin sees the "N of M setups" notice; user is denied.
+    Sign In With AWS    fleet-partial    aws    AKIDSETUP    /setups
+    Page Should Contain    You can see 1 of 2 setups in this account.
+    ${code}    ${out}=    Web Login    aws    AKIDUSER    cli=bedrock-fleet
+    Should Not Be Equal As Integers    ${code}    0
+    Should Contain    ${out}    bedrock web login
+
+    # 3. bedrock web login: admin roles are denied with a hint to use bedrock-fleet web login.
+    FOR    ${key}    IN    AKIDGLOBAL    AKIDGROUP    AKIDACCOUNT
+        ${code}    ${out}=    Web Login    aws    ${key}    cli=bedrock
+        Should Not Be Equal As Integers    ${code}    0
+        Should Contain    ${out}    bedrock-fleet web login
+    END
+
+    # 4. Legacy login without a `view` field keeps full role-based access.
+    Legacy AWS Sign In    legacy-group    aws    AKIDGROUP
+    ${scope}=    Get Text    .acct .role
+    Should Be Equal    ${scope}    Group admin: platform-team
+    ${status}=    Go To    /groups
+    Should Be Equal As Integers    ${status}    200
+    Legacy AWS Sign In    legacy-user    aws    AKIDUSER
+    ${path}=    Current Path
+    Should Be Equal    ${path}    /me
+    No Browser Errors Except Status Pages
+
 My Usage Shows Only The User's Own Spend
     [Documentation]    A Bedrock user (their personal bedrock-user role) sees their own spend, limit,
     ...    status and models, and nothing of other people, setups or totals.

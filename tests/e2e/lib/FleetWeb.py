@@ -579,6 +579,60 @@ class FleetWeb:
             status = self.go_to(path)
         return out, status
 
+    def write_setup_config(self, name, account, setup_id, region="us-west-2", product="ide"):
+        """Writes a minimal bedrock.yaml in the work directory and returns its path."""
+        p = self.fleet.work / f"{name}.yaml"
+        p.write_text(f'account: "{account}"\nregion: {region}\nid: {setup_id}\nproduct: {product}\n')
+        return str(p)
+
+    def sign_in_with_cli(self, session, app, key, cli, *args):
+        """Signs in on instance `app` as `key` using an explicit CLI binary (`cli`) and extra args."""
+        code, out = self.web_login(app, key, *args, cli=cli)
+        if code != 0:
+            raise AssertionError(f"{cli} web login failed ({code}): {out}")
+        m = re.search(r"https?://\S+/login/aws\?code=\S+", out)
+        if not m:
+            raise AssertionError("no sign-in link in: " + out)
+        self.errors = []
+        self._open_session(session, app)
+        r = self.page.goto(m.group())
+        self.page.wait_for_load_state("load")
+        return out, (r.status if r else 0)
+
+    def legacy_aws_sign_in(self, session, app, key):
+        """Signs in on instance `app` as `key` by posting a signed GetCallerIdentity request with NO
+        `view` field, simulating an older CLI."""
+        import secrets
+        from botocore.auth import SigV4Auth
+        from botocore.awsrequest import AWSRequest
+        from botocore.credentials import Credentials
+
+        origin = self.fleet.apps[app][2]
+        sts_url = f"https://sts.{REGION}.amazonaws.com/"
+        body = "Action=GetCallerIdentity&Version=2011-06-15"
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+            "X-Bedrock-Fleet-Server": origin,
+            "X-Bedrock-Fleet-Nonce": secrets.token_hex(16),
+        }
+        req = AWSRequest(method="POST", url=sts_url, data=body, headers=headers)
+        SigV4Auth(Credentials(key, "fake-secret"), "sts", REGION).add_auth(req)
+        payload = json.dumps({
+            "method": "POST",
+            "url": sts_url,
+            "headers": {k: [v] for k, v in req.headers.items()},
+            "body": body,
+        }).encode()
+        http_req = urllib.request.Request(origin + "/api/login/aws", data=payload,
+                                          headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(http_req, timeout=10) as resp:
+            data = json.loads(resp.read().decode())
+        self.errors = []
+        self._open_session(session, app)
+        r = self.page.goto(data["url"])
+        self.page.wait_for_load_state("load")
+        return data, (r.status if r else 0)
+
     def open_link_again(self, link):
         """Opens link in the current session; returns the status."""
         r = self.page.goto(link)
