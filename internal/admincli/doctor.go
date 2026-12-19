@@ -136,7 +136,7 @@ func printChecks(a *App, checks []Check) error {
 func (a *App) doctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
-		Short: "Check the admin's environment: credentials, permissions, account setup, cost export data, models",
+		Short: "Check the admin's environment: credentials, permissions, account setup, cost export data, central report, models",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return printChecks(a, a.doctor(cmd.Context()))
@@ -189,6 +189,9 @@ func (a *App) doctor(ctx context.Context) []Check {
 	}
 	out = append(out, blockCheck(ctx, c))
 	out = append(out, a.exportData(ctx, cfg, c))
+	if cfg.Report.Enabled() {
+		out = append(out, centralReportChecks(ctx, cfg, c.Account, awsReportInspector{c}, a.Time())...)
+	}
 	// Every model of the setup: models: and the baseline, each from a region that offers it.
 	for _, m := range cfg.EnableModels() {
 		ch := Check{Name: "model " + m}

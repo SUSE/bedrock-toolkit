@@ -147,6 +147,10 @@ bedrock-admin doctor
 | `permissions` | It could read every part of the account setup |
 | `Step 1.1` to `Step 1.9` | Each account setup item is in place (one line per item, as in `plan`) |
 | `cost export data` | The export has delivered files, and the newest is less than 48 hours old |
+| `central report config` | When `report:` is set: `report.bucket` and `report.region` are configured |
+| `central report lambda` | When `report:` is set: the daily Lambda's `REPORT_SETUP` matches `report.bucket` / `report.region` and the `bedrock-daily-<id>` schedule is enabled and targets it (read-only; warns if `lambda:GetFunction` or `scheduler:GetSchedule` is denied) |
+| `central report role` | When `report:` is set: the Lambda role's inline policy allows `s3:PutObject` on `arn:aws:s3:::<bucket>/<account>/*` (read-only; warns if `iam:GetRolePolicy` is denied) |
+| `central report upload` | When `report:` is set: CloudWatch Logs for `/aws/lambda/bedrock-monthly-unpause-<id>` show a recent successful upload with no newer error (`AccessDenied`, `NoSuchBucket`, wrong region). Warns if no daily run has happened yet or `logs:FilterLogEvents` is denied |
 | `direct model calls` | Every permission set but the admin one carries the deny ([step 9](#9-block-direct-model-calls)). A warning otherwise |
 | `model <id>` | A test call to every model of the setup works: each in `models:` and each baseline model Step 1.5 enables (only the baseline when `models:` is empty), each from a region that offers it (`(in us-east-1)` for another geography's profile) |
 
@@ -208,6 +212,7 @@ model calls from every other SSO role, and `apply` and `doctor` make model calls
 | Data Exports (`bcm-data-exports`) | The CUR 2.0 export (Step 1.1) |
 | S3 | Creating the cost export bucket, its policy and public access block; listing and reading the export and snapshot files. Include `s3:GetBucketLocation` on the bucket: `usage` and `doctor` read the bucket's region with it. |
 | Lambda | The monthly/pause Lambda (Step 1.4), including `lambda:AddPermission` / `lambda:RemovePermission` / `lambda:GetPolicy` for SNS invocation |
+| CloudWatch Logs | Optional: `logs:FilterLogEvents` on `/aws/lambda/bedrock-monthly-unpause-<id>` so `doctor` can verify recent central-report uploads (skipped with a warning when missing) |
 | EventBridge Scheduler | The monthly schedule (Step 1.4) |
 | Cost Explorer | `ce:ListCostAllocationTags` and `ce:UpdateCostAllocationTagsStatus` for the owner tag (Step 1.6). Spend is not read from Cost Explorer. |
 | Bedrock | Model availability and the first and test calls to each model (Step 1.5, `doctor`); `bedrock:GetAccountDataRetention` and `bedrock:PutAccountDataRetention` in every managed region (Step 1.5, unless `data_retention.mode: unmanaged`) |

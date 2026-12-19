@@ -695,6 +695,47 @@ func strList(v any) []string {
 	return nil
 }
 
+// AllowsCentralReportPut reports whether an IAM policy document allows s3:PutObject on
+// arn:aws:s3:::<bucket>/<account>/* without an explicit Deny covering it.
+func AllowsCentralReportPut(document, bucket, account string) bool {
+	if bucket == "" || account == "" {
+		return false
+	}
+	var d struct {
+		Statement json.RawMessage `json:"Statement"`
+	}
+	if json.Unmarshal([]byte(Decode(document)), &d) != nil {
+		return false
+	}
+	var list []map[string]any
+	if json.Unmarshal(d.Statement, &list) != nil {
+		var one map[string]any
+		if json.Unmarshal(d.Statement, &one) != nil {
+			return false
+		}
+		list = []map[string]any{one}
+	}
+	wantPrefix := fmt.Sprintf("arn:aws:s3:::%s/%s/*", bucket, account)
+	wantSample := fmt.Sprintf("arn:aws:s3:::%s/%s/report.json", bucket, account)
+	allowed := false
+	for _, s := range list {
+		if !covers(strList(s["Action"]), "s3:PutObject") {
+			continue
+		}
+		res := strList(s["Resource"])
+		if !covers(res, wantPrefix) && !covers(res, wantSample) {
+			continue
+		}
+		switch s["Effect"] {
+		case "Deny":
+			return false
+		case "Allow":
+			allowed = true
+		}
+	}
+	return allowed
+}
+
 // covers reports whether a list of IAM action or resource patterns matches want.
 func covers(patterns []string, want string) bool {
 	for _, p := range patterns {

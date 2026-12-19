@@ -281,6 +281,24 @@ func TestLambdaPermissionsReport(t *testing.T) {
 	if !strings.Contains(on, `"arn:aws:s3:::central/123456789012/*"`) || !strings.Contains(on, "iam:GetRole") {
 		t.Fatalf("report statement:\n%s", on)
 	}
+	if !AllowsCentralReportPut(on, "central", "123456789012") {
+		t.Fatal("AllowsCentralReportPut should allow LambdaPermissions with report bucket")
+	}
+	if AllowsCentralReportPut(off, "central", "123456789012") {
+		t.Fatal("AllowsCentralReportPut should reject LambdaPermissions without report bucket")
+	}
+	if AllowsCentralReportPut(on, "other-bucket", "123456789012") {
+		t.Fatal("AllowsCentralReportPut should reject another bucket")
+	}
+	if AllowsCentralReportPut(on, "central", "999999999999") {
+		t.Fatal("AllowsCentralReportPut should reject another account")
+	}
+	denied := `{"Version":"2012-10-17","Statement":[` +
+		`{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::central/123456789012/*"},` +
+		`{"Effect":"Deny","Action":"s3:PutObject","Resource":"arn:aws:s3:::central/123456789012/*"}]}`
+	if AllowsCentralReportPut(denied, "central", "123456789012") {
+		t.Fatal("AllowsCentralReportPut should respect explicit Deny")
+	}
 }
 
 func TestReportBucketPolicy(t *testing.T) {

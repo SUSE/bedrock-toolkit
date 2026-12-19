@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockagentcorecontrol"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/budgets"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -44,6 +45,7 @@ type Clients struct {
 	Budgets   *budgets.Client
 	Exports   *bcmdataexports.Client
 	Lambda    *lambda.Client
+	Logs      *cloudwatchlogs.Client
 	Scheduler *scheduler.Client
 	SNS       *sns.Client
 	Bedrock   *bedrock.Client
@@ -159,6 +161,7 @@ func FromConfig(cfg aws.Config) *Clients {
 		Budgets:    budgets.NewFromConfig(cfg),
 		Exports:    bcmdataexports.NewFromConfig(east),
 		Lambda:     lambda.NewFromConfig(cfg),
+		Logs:       cloudwatchlogs.NewFromConfig(cfg),
 		Scheduler:  scheduler.NewFromConfig(cfg),
 		SNS:        sns.NewFromConfig(cfg),
 		Bedrock:    bedrock.NewFromConfig(cfg),

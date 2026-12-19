@@ -1,0 +1,314 @@
+package admincli
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
+	ltypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
+	"github.com/aws/aws-sdk-go-v2/service/scheduler"
+	schtypes "github.com/aws/aws-sdk-go-v2/service/scheduler/types"
+	"github.com/aws/smithy-go"
+
+	"github.com/SUSE/bedrock-toolkit/internal/account"
+	"github.com/SUSE/bedrock-toolkit/internal/config"
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
+	"github.com/SUSE/bedrock-toolkit/internal/policy"
+)
+
+type fakeReportInspector struct {
+	fn       *lambda.GetFunctionOutput
+	fnErr    error
+	sched    *scheduler.GetScheduleOutput
+	schedErr error
+	pol      *iam.GetRolePolicyOutput
+	polErr   error
+	logs     *cloudwatchlogs.FilterLogEventsOutput
+	logsErr  error
+}
+
+func (f *fakeReportInspector) GetFunction(context.Context, *lambda.GetFunctionInput, ...func(*lambda.Options)) (*lambda.GetFunctionOutput, error) {
+	return f.fn, f.fnErr
+}
+
+func (f *fakeReportInspector) GetSchedule(context.Context, *scheduler.GetScheduleInput, ...func(*scheduler.Options)) (*scheduler.GetScheduleOutput, error) {
+	return f.sched, f.schedErr
+}
+
+func (f *fakeReportInspector) GetRolePolicy(context.Context, *iam.GetRolePolicyInput, ...func(*iam.Options)) (*iam.GetRolePolicyOutput, error) {
+	return f.pol, f.polErr
+}
+
+func (f *fakeReportInspector) FilterLogEvents(context.Context, *cloudwatchlogs.FilterLogEventsInput, ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
+	return f.logs, f.logsErr
+}
+
+func apiErr(code, msg string) error {
+	return &smithy.GenericAPIError{Code: code, Message: msg}
+}
+
+func testReportConfig() *config.Config {
+	return &config.Config{
+		ID:     "acme",
+		Region: "eu-central-1",
+		Report: config.Report{Bucket: "central-fleet", Region: "us-east-1"},
+	}
+}
+
+func healthyInspector(cfg *config.Config, acct string, now time.Time) *fakeReportInspector {
+	setupBytes, _ := json.Marshal(fleet.Setup{
+		ID:           cfg.ID,
+		Bucket:       cfg.Report.Bucket,
+		BucketRegion: cfg.Report.Region,
+	})
+	doc := policy.LambdaPermissions(cfg.Region, acct, cfg.ID, "cur-bucket", "snap", "cur/bedrock-cur-acme", cfg.Report.Bucket)
+	return &fakeReportInspector{
+		fn: &lambda.GetFunctionOutput{
+			Configuration: &ltypes.FunctionConfiguration{
+				Environment: &ltypes.EnvironmentResponse{
+					Variables: map[string]string{account.EnvReportSetup: string(setupBytes)},
+				},
+			},
+		},
+		sched: &scheduler.GetScheduleOutput{
+			State:  schtypes.ScheduleStateEnabled,
+			Target: &schtypes.Target{Arn: aws.String(policy.LambdaArn(cfg.Region, acct, cfg.ID))},
+		},
+		pol: &iam.GetRolePolicyOutput{
+			PolicyDocument: aws.String(url.QueryEscape(doc)),
+		},
+		logs: &cloudwatchlogs.FilterLogEventsOutput{
+			Events: []cwtypes.FilteredLogEvent{
+				{
+					Timestamp: aws.Int64(now.Add(-3 * time.Hour).UnixMilli()),
+					Message:   aws.String("2026/10/08 07:00:12 sent s3://central-fleet/111122223333/acme.json (4 users)"),
+				},
+			},
+		},
+	}
+}
+
+func checkByName(t *testing.T, checks []Check, name string) Check {
+	t.Helper()
+	for _, c := range checks {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("check %q not found in %+v", name, checks)
+	return Check{}
+}
+
+func TestCentralReportChecksAllHealthy(t *testing.T) {
+	now := time.Date(2026, 10, 8, 10, 0, 0, 0, time.UTC)
+	cfg := testReportConfig()
+	insp := healthyInspector(cfg, "111122223333", now)
+
+	checks := centralReportChecks(context.Background(), cfg, "111122223333", insp, now)
+	if len(checks) != 4 {
+		t.Fatalf("got %d checks, want 4", len(checks))
+	}
+	for _, c := range checks {
+		if !c.OK || c.Warn {
+			t.Errorf("check %q = %+v, want OK without warning", c.Name, c)
+		}
+	}
+	up := checkByName(t, checks, "central report upload")
+	if !strings.Contains(up.Detail, "last upload 2026-10-08 07:00 UTC") {
+		t.Errorf("unexpected upload detail: %q", up.Detail)
+	}
+}
+
+func TestCentralReportConfigMissingRegion(t *testing.T) {
+	now := time.Date(2026, 10, 8, 10, 0, 0, 0, time.UTC)
+	cfg := testReportConfig()
+	cfg.Report.Region = ""
+
+	checks := centralReportChecks(context.Background(), cfg, "111122223333", &fakeReportInspector{}, now)
+	if len(checks) != 1 {
+		t.Fatalf("got %d checks, want 1", len(checks))
+	}
+	if checks[0].OK || !strings.Contains(checks[0].Fix, "report.region") || !strings.Contains(checks[0].Fix, "bedrock-admin apply") {
+		t.Errorf("unexpected config check: %+v", checks[0])
+	}
+}
+
+func TestCentralReportLambdaFailures(t *testing.T) {
+	now := time.Date(2026, 10, 8, 10, 0, 0, 0, time.UTC)
+	cfg := testReportConfig()
+
+	t.Run("not deployed", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.fnErr = apiErr("ResourceNotFoundException", "Function not found")
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report lambda")
+		if ch.OK || !strings.Contains(ch.Detail, "not deployed") || !strings.Contains(ch.Fix, "bedrock-admin apply") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("bucket mismatch", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		bad, _ := json.Marshal(fleet.Setup{ID: cfg.ID, Bucket: "old-bucket", BucketRegion: "eu-west-1"})
+		insp.fn.Configuration.Environment.Variables[account.EnvReportSetup] = string(bad)
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report lambda")
+		if ch.OK || !strings.Contains(ch.Detail, "old-bucket") || !strings.Contains(ch.Fix, "bedrock-admin apply") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("schedule disabled", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.sched.State = schtypes.ScheduleStateDisabled
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report lambda")
+		if ch.OK || !strings.Contains(ch.Detail, "DISABLED") || !strings.Contains(ch.Fix, "bedrock-admin apply") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("schedule missing", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.schedErr = apiErr("ResourceNotFoundException", "Schedule not found")
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report lambda")
+		if ch.OK || !strings.Contains(ch.Detail, "not found") || !strings.Contains(ch.Fix, "bedrock-admin apply") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+}
+
+func TestCentralReportRoleCheck(t *testing.T) {
+	now := time.Date(2026, 10, 8, 10, 0, 0, 0, time.UTC)
+	cfg := testReportConfig()
+
+	t.Run("missing central put permission", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		noReport := policy.LambdaPermissions(cfg.Region, "111122223333", cfg.ID, "cur-bucket", "snap", "cur/bedrock-cur-acme", "")
+		insp.pol.PolicyDocument = aws.String(noReport)
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report role")
+		if ch.OK || !strings.Contains(ch.Detail, "does not allow s3:PutObject") || !strings.Contains(ch.Fix, "bedrock-admin apply") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("access denied skips with warning", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.polErr = apiErr("AccessDenied", "not allowed")
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report role")
+		if !ch.OK || !ch.Warn || !strings.Contains(ch.Detail, "skipped") {
+			t.Errorf("expected skipped warning, got: %+v", ch)
+		}
+	})
+}
+
+func TestCentralReportUploadLogs(t *testing.T) {
+	now := time.Date(2026, 10, 8, 10, 0, 0, 0, time.UTC)
+	cfg := testReportConfig()
+
+	t.Run("no runs yet warns", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logs = &cloudwatchlogs.FilterLogEventsOutput{}
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if !ch.OK || !ch.Warn || !strings.Contains(ch.Detail, "first daily run") {
+			t.Errorf("expected new-setup warning, got: %+v", ch)
+		}
+	})
+
+	t.Run("no log group yet warns", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logsErr = apiErr("ResourceNotFoundException", "The specified log group does not exist")
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if !ch.OK || !ch.Warn || !strings.Contains(ch.Detail, "first daily run") {
+			t.Errorf("expected new-setup warning, got: %+v", ch)
+		}
+	})
+
+	t.Run("logs access denied skips with warning", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logsErr = apiErr("AccessDeniedException", "not authorized")
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if !ch.OK || !ch.Warn || !strings.Contains(ch.Detail, "skipped") {
+			t.Errorf("expected skipped warning, got: %+v", ch)
+		}
+	})
+
+	t.Run("access denied upload error fails with org/accounts fix", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logs.Events = []cwtypes.FilteredLogEvent{
+			{
+				Timestamp: aws.Int64(now.Add(-2 * time.Hour).UnixMilli()),
+				Message:   aws.String(`{"errorMessage":"sending report: operation error S3: PutObject, StatusCode: 403, AccessDenied: Access Denied","errorType":"errorString"}`),
+			},
+		}
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if ch.OK || !strings.Contains(ch.Detail, "AccessDenied") || !strings.Contains(ch.Fix, "bedrock-fleet init --accounts") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("no such bucket fails with report.bucket fix", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logs.Events = []cwtypes.FilteredLogEvent{
+			{
+				Timestamp: aws.Int64(now.Add(-2 * time.Hour).UnixMilli()),
+				Message:   aws.String(`{"errorMessage":"operation error S3: PutObject, StatusCode: 404, NoSuchBucket: The specified bucket does not exist","errorType":"errorString"}`),
+			},
+		}
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if ch.OK || !strings.Contains(ch.Detail, "NoSuchBucket") || !strings.Contains(ch.Fix, "report.bucket") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("wrong region fails with report.region fix", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logs.Events = []cwtypes.FilteredLogEvent{
+			{
+				Timestamp: aws.Int64(now.Add(-2 * time.Hour).UnixMilli()),
+				Message:   aws.String(`{"errorMessage":"operation error S3: PutObject, StatusCode: 301, PermanentRedirect: The bucket you are attempting to access must be addressed using the specified endpoint.","errorType":"errorString"}`),
+			},
+		}
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if ch.OK || !strings.Contains(ch.Detail, "PermanentRedirect") || !strings.Contains(ch.Fix, "report.region") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("newer error after earlier success fails and notes last upload", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logs.Events = []cwtypes.FilteredLogEvent{
+			{
+				Timestamp: aws.Int64(now.Add(-27 * time.Hour).UnixMilli()),
+				Message:   aws.String("2026/10/07 07:00:12 sent s3://central-fleet/111122223333/acme.json (4 users)"),
+			},
+			{
+				Timestamp: aws.Int64(now.Add(-3 * time.Hour).UnixMilli()),
+				Message:   aws.String(`{"errorMessage":"operation error S3: PutObject, AccessDenied","errorType":"errorString"}`),
+			},
+		}
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if ch.OK || !strings.Contains(ch.Detail, "last upload 2026-10-07 07:00 UTC") {
+			t.Errorf("unexpected check: %+v", ch)
+		}
+	})
+
+	t.Run("stale upload over 48h warns", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.logs.Events = []cwtypes.FilteredLogEvent{
+			{
+				Timestamp: aws.Int64(now.Add(-72 * time.Hour).UnixMilli()),
+				Message:   aws.String("2026/10/05 07:00:12 sent s3://central-fleet/111122223333/acme.json (4 users)"),
+			},
+		}
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if !ch.OK || !ch.Warn || !strings.Contains(ch.Fix, "48h") {
+			t.Errorf("expected stale upload warning, got: %+v", ch)
+		}
+	})
+}
