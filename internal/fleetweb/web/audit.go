@@ -20,7 +20,7 @@ const auditPageSize = 100
 const auditPeopleSelect = 50
 
 // auditRoles are the Role filter's choices: value and label.
-var auditRoles = [][2]string{{"global", "Global admin"}, {"group", "Group admin"}, {"account", "Account admin"}, {"user", "Bedrock user"}, {"none", "No role"}}
+var auditRoles = [][2]string{{"global", "Global admin"}, {"group", "Group admin"}, {"account", "Account admin"}, {"setup", "Setup"}, {"user", "Bedrock user"}, {"none", "No role"}}
 
 // auditPage is the audit log: its filters, their choices, one page of events and the links
 // to the pages around it.

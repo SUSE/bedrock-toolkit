@@ -217,14 +217,15 @@ func TestAuditAccountRole(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	for i, roles := range []string{"account:444455556666", "group:team-a;account:444455556666", "group:team-a", "global", "user:111122223333/dev"} {
+	for i, roles := range []string{"account:444455556666", "group:team-a;account:444455556666", "setup:444455556666/b1", "group:team-a;setup:111122223333/dev", "group:team-a", "global", "user:111122223333/dev"} {
 		if err := s.Audit(ctx, AuditEvent{At: t0.Add(time.Duration(i) * time.Hour), Event: "sign-in", Email: roles + "@example.com", Roles: roles}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for role, want := range map[string][]string{
 		"account": {"group:team-a;account:444455556666@example.com", "account:444455556666@example.com"},
-		"group":   {"group:team-a@example.com", "group:team-a;account:444455556666@example.com"},
+		"setup":   {"group:team-a;setup:111122223333/dev@example.com", "setup:444455556666/b1@example.com"},
+		"group":   {"group:team-a@example.com", "group:team-a;setup:111122223333/dev@example.com", "group:team-a;account:444455556666@example.com"},
 		"user":    {"user:111122223333/dev@example.com"},
 	} {
 		log, err := s.AuditLog(ctx, AuditFilter{Role: role})

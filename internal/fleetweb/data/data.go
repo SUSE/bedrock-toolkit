@@ -164,9 +164,8 @@ func (a Access) Admin() bool {
 // Any reports whether the person may see anything: admin pages or their own usage.
 func (a Access) Any() bool { return a.Admin() || a.Self.Role != "" }
 
-// Roles is the access for logs and the page: "global", "group:eng,ops", "account:111122223333",
-// "account:111122223333/dev,444455556666", "setup-admin:111122223333/dev",
-// "group:eng;account:111122223333", "user:111122223333/dev" or "none".
+// Roles is the access for logs and the page: "global", "group:eng,ops", "account:444455556666",
+// "setup:111122223333/dev", "group:eng;account:111122223333", "user:111122223333/dev" or "none".
 func (a Access) Roles() string {
 	if a.Global {
 		return "global"
@@ -175,11 +174,24 @@ func (a Access) Roles() string {
 	if len(a.Groups) > 0 {
 		out = append(out, "group:"+strings.Join(a.Groups, ","))
 	}
-	if len(a.Accounts) > 0 {
-		out = append(out, "account:"+strings.Join(a.Accounts, ","))
+	var accts, setups []string
+	for _, s := range a.Accounts {
+		if strings.Contains(s, "/") {
+			setups = append(setups, s)
+		} else {
+			accts = append(accts, s)
+		}
 	}
-	if len(a.SetupAdmins) > 0 {
-		out = append(out, "setup-admin:"+strings.Join(a.SetupAdmins, ","))
+	for _, s := range a.SetupAdmins {
+		if !slices.Contains(setups, s) {
+			setups = append(setups, s)
+		}
+	}
+	if len(accts) > 0 {
+		out = append(out, "account:"+strings.Join(accts, ","))
+	}
+	if len(setups) > 0 {
+		out = append(out, "setup:"+strings.Join(setups, ","))
 	}
 	if a.Self.Role != "" {
 		out = append(out, "user:"+a.Self.Account+"/"+a.Self.ID)

@@ -424,7 +424,7 @@ func TestSetupAdminSeesOnlyTheirSetup(t *testing.T) {
 		}
 	}
 	_, body, _ := a.get(t, "/setups", c)
-	if !strings.Contains(body, "Account admin: 444455556666/b1") || !strings.Contains(body, `href="/setups/444455556666/b1"`) {
+	if !strings.Contains(body, "Setup: 444455556666/b1") || strings.Contains(body, "Account admin: 444455556666/b1") || !strings.Contains(body, `href="/setups/444455556666/b1"`) {
 		t.Errorf("no per-setup scope label")
 	}
 	for _, path := range []string{"/setups?id=sibz", "/users?id=sibz", "/setups?account=111122223333"} {
@@ -2474,7 +2474,7 @@ func TestSessionViewNarrowing(t *testing.T) {
 	if code, _, _ := a.get(t, "/groups", ckSetup); code != http.StatusForbidden {
 		t.Fatalf("global setup /groups: got %d, want 403", code)
 	}
-	if code, body, _ := a.get(t, "/profile", ckSetup); code != http.StatusOK || !strings.Contains(body, "Session view:") || !strings.Contains(body, "Setup a1") {
+	if code, body, _ := a.get(t, "/profile", ckSetup); code != http.StatusOK || !strings.Contains(body, "Session view:") || !strings.Contains(body, "Setup a1") || !strings.Contains(body, "Setup: 111122223333/a1") || strings.Contains(body, "Account admin: 111122223333/a1") {
 		t.Fatalf("global setup /profile: code=%d body=%s", code, body)
 	}
 

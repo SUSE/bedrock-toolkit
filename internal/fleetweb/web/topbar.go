@@ -104,8 +104,8 @@ func (pg page) ScopeChip() string {
 	return "No access"
 }
 
-// Role is the admin's role in words: "Global admin", "Group admin: a, b", "Account admin: eu", or
-// both of the last two.
+// Role is the admin's role in words: "Global admin", "Group admin: a, b", "Account admin: eu",
+// "Setup: 111122223333/dev", or a combination separated by " · ".
 func (pg page) Role() string {
 	if pg.Global {
 		return "Global admin"
@@ -114,8 +114,19 @@ func (pg page) Role() string {
 	if len(pg.Groups) > 0 {
 		out = append(out, "Group admin: "+strings.Join(pg.Groups, ", "))
 	}
-	if len(pg.AccountAdmin) > 0 {
-		out = append(out, "Account admin: "+strings.Join(pg.AccountAdmin, ", "))
+	var accts, setups []string
+	for _, a := range pg.AccountAdmin {
+		if strings.Contains(a, "/") {
+			setups = append(setups, a)
+		} else {
+			accts = append(accts, a)
+		}
+	}
+	if len(accts) > 0 {
+		out = append(out, "Account admin: "+strings.Join(accts, ", "))
+	}
+	if len(setups) > 0 {
+		out = append(out, "Setup: "+strings.Join(setups, ", "))
 	}
 	if len(out) == 0 && pg.HasMe {
 		return "Bedrock user"

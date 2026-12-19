@@ -634,7 +634,7 @@ credentials.
 - At its foot, **Updated** and when the app last loaded the reports (hover for the latest report's
   time). It turns amber, **Not updating**, when the database or the last bucket sync fails.
 - Below it, your account: session name (else role) and role (**Global admin**, **Group admin:**
-  and groups, **Account admin:** and accounts as "name (ID)" or `ID/setup`). It opens the account
+  and groups, **Account admin:** and whole accounts as "name (ID)", **Setup:** and `ID/setup`). It opens the account
   menu: theme (**Light**, **Dark**, **System**), **View as group admin** (global admins),
   **Your profile**, **Copy ARN**, **Docs** (this guide), the version and **Sign out**.
 - The button next to the logo collapses the sidebar to icons, remembered in this browser.

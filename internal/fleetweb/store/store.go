@@ -390,6 +390,9 @@ func (s *Store) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEvent, erro
 	case "account":
 		// "account:..." alone, or after a group admin's groups.
 		add(`((roles >= ? AND roles < ?) OR roles LIKE ?)`, "account:", "account;", "%;account:%")
+	case "setup":
+		// "setup:..." alone, or after a group/account admin's grants.
+		add(`((roles >= ? AND roles < ?) OR roles LIKE ?)`, "setup:", "setup;", "%;setup:%")
 	default:
 		add(`roles = ?`, f.Role)
 	}

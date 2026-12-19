@@ -1039,8 +1039,8 @@ AWS Sign-In Gives Each Level Its Scope
     AKIDGLOBAL     Global admin                       /
     AKIDGROUP      Group admin: platform-team         /
     AKIDACCOUNT    Account admin: apac (777788889999)    /
-    AKIDSETUP      Account admin: 444455556666/eu     /
-    AKIDUSER       My usage                           /me
+    AKIDSETUP      Setup: 444455556666/eu                /
+    AKIDUSER       My usage                              /me
     AKIDNONE       No access                          /
 
 The AWS Sign-In Link Works Once
@@ -1082,7 +1082,7 @@ Each CLI Web Login Opens Only Its Role View
     ${apac_cfg}=    Write Setup Config    apac-setup    777788889999    apac
     Sign In With CLI    admin-dev    aws    AKIDGROUP    bedrock-admin    -f    ${dev_cfg}
     ${scope}=    Get Text    .acct .role
-    Should Be Equal    ${scope}    Account admin: 111122223333/dev
+    Should Be Equal    ${scope}    Setup: 111122223333/dev
     Go To    /setups
     @{setups}=    Table Column    Setup
     Length Should Be    ${setups}    1    only dev, not research
