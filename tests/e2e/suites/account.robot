@@ -161,6 +161,21 @@ Apply Sends The Central Report
     # include_emails is on by default: the report lists each onboarded user.
     Should Be True    ${report}[include_emails]
     Report Lists Its Users    ${report}
+    # apply records its STS caller role in admin_roles and in the Lambda's REPORT_SETUP.
+    ${admin_roles}=    Evaluate    $report.get("admin_roles") or []
+    Should Not Be Empty    ${admin_roles}    apply report lacks admin_roles: ${report}
+    ${raw_setup}=    Lambda Setting    REPORT_SETUP
+    ${env_setup}=    Evaluate    json.loads($raw_setup)    json
+    Should Be Equal    ${env_setup}[admin_roles]    ${admin_roles}
+    # Read-only doctor central-report checks: config/lambda/role ok; upload warns before first daily run.
+    ${d}=    Admin    doctor    --json    rc=any
+    ${by_name}=    Evaluate    {c["name"]: c for c in $d["checks"]}
+    FOR    ${chk}    IN    central report config    central report lambda    central report role
+        Dictionary Should Contain Key    ${by_name}    ${chk}
+        Should Be True    $by_name[$chk]["ok"] and not $by_name[$chk].get("warn")    ${by_name}[${chk}]
+    END
+    Dictionary Should Contain Key    ${by_name}    central report upload
+    Should Be True    $by_name["central report upload"]["ok"]    ${by_name}[central report upload]
     Plan Should Show No Changes
 
 The Lambda Sends The Daily Report And Usage
@@ -169,8 +184,11 @@ The Lambda Sends The Daily Report And Usage
     Should Be Equal    ${report}[source]    lambda
     Should Be Equal    ${report}[status]    active
     Report Lists Its Users    ${report}
+    ${admin_roles}=    Evaluate    $report.get("admin_roles") or []
+    Should Not Be Empty    ${admin_roles}    daily Lambda dropped admin_roles: ${report}
     ${u}=    Central Usage
     Should Be Equal    ${u}[month]    ${report}[month]
+    Wait Until Keyword Succeeds    45 s    5 s    Doctor Upload Check Should Show Last Upload
 
 Fleet Report Shows The Setup
     ${f}=    Fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --json
@@ -229,6 +247,17 @@ The Web App Falls Back To Pull Without The Queue
     Delete Central Object    ${WEB_KEY}
     Wait Until Keyword Succeeds    2 min    5 s    Fleet Web Should Not List    ${RUN}w
     [Teardown]    Stop Fleet Web
+
+Setup Admin Signs In Via Bedrock-Admin Web Login
+    [Documentation]    Without dev sign-in, bedrock-admin web login authenticates via AWS STS and opens
+    ...    the setup view granted by apply's admin_roles, showing only this setup.
+    ${key}=    Put Other Report    ${RUN}w2
+    ${base}=    Start Fleet Web    dev_role=${False}
+    Wait Until Keyword Succeeds    1 min    5 s    Setup Admin Web Login Should Scope To Setup    ${base}    ${ID}    ${RUN}w2
+    ${prof}=    Fleet Web User Page    /profile
+    Should Contain    ${prof}    Setup admin (from apply)
+    [Teardown]    Run Keywords    Stop Fleet Web
+    ...    AND    Delete Central Object    ${key}
 
 Fleet Group Add Creates The Access Point
     [Documentation]    A group of the run's setup only, read by a role of its own. Another setup of the
@@ -542,3 +571,16 @@ Report Lists Its Users
     [Arguments]    ${report}
     ${listed}=    Evaluate    len($report.get("people", []))
     Should Be Equal As Integers    ${listed}    ${report}[users][onboarded]
+
+Doctor Upload Check Should Show Last Upload
+    ${d}=    Admin    doctor    --json    rc=any
+    ${chk}=    Evaluate    next(c for c in $d["checks"] if c["name"] == "central report upload")
+    Should Be True    $chk["ok"] and not $chk.get("warn")    ${chk}
+    Should Contain    ${chk}[detail]    last upload
+
+Setup Admin Web Login Should Scope To Setup
+    [Arguments]    ${base}    ${setup}    ${other}
+    ${login_out}=    Admin    web    login    --no-browser    ${base}
+    ${scoped_csv}=    Fleet Web Redeem And Get    ${login_out}    /setups?format=csv
+    Should Contain    ${scoped_csv}    ${setup}
+    Should Not Contain    ${scoped_csv}    ${other}

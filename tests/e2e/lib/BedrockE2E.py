@@ -1374,9 +1374,10 @@ class BedrockE2E:
             self._sqs().delete_queue(QueueUrl=url)
             logger.info(f"deleted queue {name}", also_console=True)
 
-    def start_fleet_web(self, pull_interval="30s"):
-        """Starts bedrock-fleet-web on a free loopback port with SQLite and the dev sign-in as a global
-        admin, reading the run's report bucket with the admin profile. Returns its base URL."""
+    def start_fleet_web(self, pull_interval="30s", dev_role=True):
+        """Starts bedrock-fleet-web on a free loopback port with SQLite, reading the run's report bucket
+        with the admin profile. When dev_role is True, enables dev sign-in as a global admin; when False,
+        real AWS STS sign-in (/auth/aws) is used. Returns its base URL."""
         import socket
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -1392,10 +1393,11 @@ class BedrockE2E:
             "BEDROCK_FLEET_REGION": s["REGION"],
             "BEDROCK_FLEET_DATABASE_URL": "sqlite:" + str(self.work / "fleet-web.db"),
             "BEDROCK_FLEET_SESSION_SECRET": secrets.token_urlsafe(48),
-            "BEDROCK_FLEET_DEV_ROLE": "arn:aws:iam::111122223333:role/e2e-global",
             "BEDROCK_FLEET_GLOBAL_ROLES": "arn:aws:iam::111122223333:role/e2e-global",
             "BEDROCK_FLEET_PULL_INTERVAL": pull_interval,
         })
+        if dev_role:
+            env["BEDROCK_FLEET_DEV_ROLE"] = "arn:aws:iam::111122223333:role/e2e-global"
         self._fleet_log = open(self.work / "bedrock-fleet-web.log", "a")
         self._fleet = subprocess.Popen([str(BIN / "bedrock-fleet-web"), "serve"], env=env, cwd=self.cwd,
                                        stdout=self._fleet_log, stderr=subprocess.STDOUT)
@@ -1450,6 +1452,24 @@ class BedrockE2E:
                 urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
             self._fleet_opener.open(self._fleet_base + "/login", timeout=10).read()
         with self._fleet_opener.open(self._fleet_base + path, timeout=30) as r:
+            return r.read().decode()
+
+    def fleet_web_redeem_and_get(self, login_output, path):
+        """Redeems a one-time /login/aws URL printed by `web login --no-browser` and GETs path."""
+        import http.cookiejar
+        import re
+        m = re.search(r"https?://\S+/login/aws\?\S+", login_output)
+        if not m:
+            raise Failure(f"no /login/aws URL in web login output:\n{login_output}")
+        self._fleet_user_opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self._fleet_user_opener.open(m.group(0), timeout=15).read()
+        with self._fleet_user_opener.open(self._fleet_base + path, timeout=30) as r:
+            return r.read().decode()
+
+    def fleet_web_user_page(self, path):
+        """GETs path using the session established by fleet_web_redeem_and_get."""
+        with self._fleet_user_opener.open(self._fleet_base + path, timeout=30) as r:
             return r.read().decode()
 
     def delete_central_object(self, key):
