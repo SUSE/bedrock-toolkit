@@ -210,6 +210,10 @@ after that date is missing, and `--json` lists them under `stopped`. The web app
 statuses. A setup with little use isn't flagged: its last charge (`as_of`) can be weeks old while
 its daily run still rewrites the file each day.
 
+For step-by-step checks on both the setup and central sides (bucket policy, `<account>/` prefix,
+`bedrock-admin doctor`, CloudWatch Logs, and fleet web app `/healthz` sync), see
+[Troubleshooting central reporting](admin-guide.md#troubleshooting-central-reporting).
+
 ### One setup
 
 `fleet show <account>/<id>` prints one setup in full: its reported configuration (region, version,

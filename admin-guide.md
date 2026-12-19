@@ -1452,6 +1452,90 @@ with `bedrock web login <url>`.
 The central admin's side (`bedrock-fleet`) is in the
 [central admin guide](central-admin-guide.md).
 
+### Troubleshooting central reporting
+
+If your setup is missing or stale in `bedrock-fleet report` or the fleet web app, check your own
+setup first with `bedrock-admin doctor`, then check the central side with the central admin.
+
+#### Setup admin checks
+
+Run `bedrock-admin doctor` (read-only). When `report:` is configured in `bedrock.yaml`, it runs four
+checks:
+
+- **`central report config`**: verifies `report.bucket` and `report.region` are set in
+  `bedrock.yaml`.
+- **`central report lambda`**: verifies `bedrock-monthly-unpause-<id>` is deployed with a
+  `REPORT_SETUP` matching `report.bucket` and `report.region`, and that `bedrock-daily-<id>` is
+  `ENABLED` and targets it.
+- **`central report role`**: reads the Lambda role's inline policy (`bedrock-monthly-unpause`) and
+  verifies it allows `s3:PutObject` on `arn:aws:s3:::<bucket>/<account>/*`.
+- **`central report upload`**: scans the newest streams in
+  `/aws/lambda/bedrock-monthly-unpause-<id>` (last 7 days) for the latest upload
+  (`sent s3://<bucket>/<account>/<id>.json`) or error.
+
+Two things are normal and not failures:
+
+- **Write-only bucket**: your setup can write to `s3://<bucket>/<account>/*` but cannot read or
+  list the central bucket. `may not read s3://<bucket>` (for example from `bedrock-fleet report`) is
+  expected.
+- **Skipped checks (`WARN`)**: `doctor` uses only read permissions your caller already has. Missing
+  `lambda:GetFunction`, `scheduler:GetSchedule`, `iam:GetRolePolicy`, or `logs:FilterLogEvents`
+  shows as a `WARN` (`skipped: missing …`) instead of `FAIL`.
+
+Manual fallbacks when `doctor` skips checks or you want to test immediately:
+
+- Read the daily Lambda's CloudWatch Logs in the setup's region:
+
+  ```bash
+  aws logs tail /aws/lambda/bedrock-monthly-unpause-<id> --region <region> --since 7d
+  ```
+
+  Look for `sent s3://<bucket>/<account>/<id>.json` (success) or errors such as `AccessDenied`,
+  `NoSuchBucket`, `PermanentRedirect`, or `Status: error`.
+- Run `bedrock-admin apply` to send `<account>/<id>.json` immediately with your admin credentials
+  (look for `Sent the central report to s3://…`), or invoke the daily Lambda once to test the
+  Lambda's own role and refresh `<account>/<id>/usage/YYYY-MM.json` without waiting for 07:00 UTC
+  (see [A daily run that fails](#a-daily-run-that-fails)):
+
+  ```bash
+  aws lambda invoke --function-name bedrock-monthly-unpause-<id> --region <region> \
+    --cli-binary-format raw-in-base64-out --payload '{"action":"daily"}' /dev/stdout
+  ```
+
+#### Central admin checks
+
+When a setup's own checks pass (or its Lambda logs `AccessDenied`), check the central side:
+
+- **Bucket policy**: the bucket allows `s3:PutObject` to `<bucket>/${aws:PrincipalAccount}/*` only
+  for accounts in the configured AWS Organization (`bedrock-fleet init`) or the explicit
+  `--accounts` list. If the account isn't in the org or list, run
+  `bedrock-fleet init --accounts <full comma-separated list>` (or `bedrock-fleet init` to repair
+  policy drift).
+- **Object prefix**: reports must land under `<account>/<id>.json` and daily usage under
+  `<account>/<id>/usage/YYYY-MM.json`. Writes outside the caller's `<account>/` prefix are denied.
+- **Timing**: `bedrock-admin apply` uploads `<account>/<id>.json` immediately, while daily refreshes
+  and usage files arrive after the **07:00 UTC** daily run and then the web app's next sync.
+- **Fleet web app ingest (`/healthz`)**: check `status` (`ok` vs `degraded`), `data_as_of`,
+  `ingest.mode` (`pull` polls every 5 minutes; `queue` updates within seconds via
+  `bedrock-fleet init --events` plus an hourly full re-read), `ingest.last_sync`, and
+  `ingest.fallback` (`true` means the SQS queue couldn't be read and the app fell back to pulling).
+
+#### Common symptoms
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `central report config` `FAIL` | `report.bucket` or `report.region` missing in `bedrock.yaml` | Set both under `report:` in `bedrock.yaml` and run `bedrock-admin apply` |
+| `central report lambda` `FAIL` | Lambda not deployed, deployed with an older CLI (no `REPORT_SETUP`), wrong bucket/region, or `bedrock-daily-<id>` missing/disabled | Run `bedrock-admin apply` with the current CLI |
+| `central report role` `FAIL` | Lambda role inline policy doesn't allow `s3:PutObject` on `arn:aws:s3:::<bucket>/<account>/*` | Run `bedrock-admin apply` to update the Lambda role policy |
+| `central report upload` `WARN` ("no log group" / "no daily report run found") | New setup or no daily run in the last 7 days | Wait for the 07:00 UTC daily run, run `bedrock-admin apply`, or invoke the daily Lambda once |
+| `central report upload` `WARN` ("last upload is over 48h old") | Daily Lambda stopped running or failed silently | Check `bedrock-daily-<id>` and `/aws/lambda/bedrock-monthly-unpause-<id>` in CloudWatch Logs |
+| `central report upload` `FAIL` with `AccessDenied` | Reporting account isn't allowed by the central bucket policy, or the Lambda role policy is stale | Central admin checks the AWS Org or runs `bedrock-fleet init --accounts …`; setup admin runs `bedrock-admin apply` |
+| `central report upload` `FAIL` with `NoSuchBucket` | `report.bucket` is misspelled or deleted | Fix `report.bucket` in `bedrock.yaml` and run `bedrock-admin apply` |
+| `central report upload` `FAIL` with `PermanentRedirect` / `AuthorizationHeaderMalformed` / wrong region | `report.region` doesn't match the central bucket's actual region | Fix `report.region` in `bedrock.yaml` and run `bedrock-admin apply` |
+| `doctor` prints `WARN` (`skipped: missing …`) | Caller lacks read permission (`lambda:GetFunction`, `scheduler:GetSchedule`, `iam:GetRolePolicy`, or `logs:FilterLogEvents`) | Grant the missing read permission or inspect the resource/logs manually with the AWS CLI |
+| `may not read s3://<bucket>` from the setup account | Expected: setup accounts only have write (`s3:PutObject`) access to their own `<account>/*` prefix | Use `bedrock-admin doctor` and `bedrock-admin usage` locally; read central reports from the central account or fleet web app |
+| Report is in S3 under `<account>/<id>.json` but missing or stale in the fleet web app | Waiting for the next sync, SQS queue fallback, or degraded ingest | Wait up to 5 minutes (`pull`) or check `/healthz` (`status`, `data_as_of`, `ingest.mode`, `ingest.last_sync`, `ingest.fallback`) and app logs |
+
 ## Emails
 
 Only AWS Budgets sends email, from `budgets@costalerts.amazonaws.com`, with fixed wording:

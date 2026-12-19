@@ -786,6 +786,7 @@ How these work (headers, caching, the bundled Apache ECharts): [design.md](desig
 | `web login` says the link expired | Open the printed link within 60 seconds, or run `web login` again |
 | `/healthz` says `pull` with `fallback: true` | The queue is configured or tagged but the app can't read it: check the task role's SQS rights |
 | `/healthz` says `degraded` | The database or the bucket can't be read; the app serves the last data it has. See the logs |
+| A setup is missing or stale in the fleet view | Check `/healthz` (`data_as_of`, `ingest.mode`, `ingest.last_sync`) and the central bucket policy; ask the setup admin to run `bedrock-admin doctor`. See [Troubleshooting central reporting](admin-guide.md#troubleshooting-central-reporting) |
 | The ECS stack fails with "Unable to assume the service linked role" | It's the account's first ECS use, so the role isn't ready yet. Run `aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com` once, then deploy again |
 | The ECS stack update fails with "cannot be removed while it is in the process of being added" | `SecondIp` was turned off before the second zone was ready. Wait a few minutes and deploy again |
 | `https://` to the IPs or `LoadBalancerDnsName` fails the certificate check | Use the domain name; the certificate is for it only |
