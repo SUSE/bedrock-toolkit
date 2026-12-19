@@ -25,14 +25,19 @@ import (
 )
 
 type fakeReportInspector struct {
-	fn       *lambda.GetFunctionOutput
-	fnErr    error
-	sched    *scheduler.GetScheduleOutput
-	schedErr error
-	pol      *iam.GetRolePolicyOutput
-	polErr   error
-	logs     *cloudwatchlogs.FilterLogEventsOutput
-	logsErr  error
+	fn           *lambda.GetFunctionOutput
+	fnErr        error
+	sched        *scheduler.GetScheduleOutput
+	schedErr     error
+	pol          *iam.GetRolePolicyOutput
+	polErr       error
+	streams      *cloudwatchlogs.DescribeLogStreamsOutput
+	streamsErr   error
+	streamsInput *cloudwatchlogs.DescribeLogStreamsInput
+	logs         *cloudwatchlogs.FilterLogEventsOutput
+	logPages     []*cloudwatchlogs.FilterLogEventsOutput
+	logInputs    []*cloudwatchlogs.FilterLogEventsInput
+	logsErr      error
 }
 
 func (f *fakeReportInspector) GetFunction(context.Context, *lambda.GetFunctionInput, ...func(*lambda.Options)) (*lambda.GetFunctionOutput, error) {
@@ -47,8 +52,24 @@ func (f *fakeReportInspector) GetRolePolicy(context.Context, *iam.GetRolePolicyI
 	return f.pol, f.polErr
 }
 
-func (f *fakeReportInspector) FilterLogEvents(context.Context, *cloudwatchlogs.FilterLogEventsInput, ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
-	return f.logs, f.logsErr
+func (f *fakeReportInspector) DescribeLogStreams(_ context.Context, in *cloudwatchlogs.DescribeLogStreamsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.DescribeLogStreamsOutput, error) {
+	f.streamsInput = in
+	return f.streams, f.streamsErr
+}
+
+func (f *fakeReportInspector) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLogEventsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
+	f.logInputs = append(f.logInputs, in)
+	if f.logsErr != nil {
+		return nil, f.logsErr
+	}
+	if len(f.logPages) > 0 {
+		idx := len(f.logInputs) - 1
+		if idx >= len(f.logPages) {
+			return &cloudwatchlogs.FilterLogEventsOutput{}, nil
+		}
+		return f.logPages[idx], nil
+	}
+	return f.logs, nil
 }
 
 func apiErr(code, msg string) error {
@@ -84,6 +105,14 @@ func healthyInspector(cfg *config.Config, acct string, now time.Time) *fakeRepor
 		},
 		pol: &iam.GetRolePolicyOutput{
 			PolicyDocument: aws.String(url.QueryEscape(doc)),
+		},
+		streams: &cloudwatchlogs.DescribeLogStreamsOutput{
+			LogStreams: []cwtypes.LogStream{
+				{
+					LogStreamName:      aws.String("2026/10/08/[$LATEST]abc"),
+					LastEventTimestamp: aws.Int64(now.Add(-3 * time.Hour).UnixMilli()),
+				},
+			},
 		},
 		logs: &cloudwatchlogs.FilterLogEventsOutput{
 			Events: []cwtypes.FilteredLogEvent{
@@ -309,6 +338,66 @@ func TestCentralReportUploadLogs(t *testing.T) {
 		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
 		if !ch.OK || !ch.Warn || !strings.Contains(ch.Fix, "48h") {
 			t.Errorf("expected stale upload warning, got: %+v", ch)
+		}
+	})
+
+	t.Run("uses newest streams and paginates so newest upload wins", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.streams = &cloudwatchlogs.DescribeLogStreamsOutput{
+			LogStreams: []cwtypes.LogStream{
+				{LogStreamName: aws.String("2026/10/08/[$LATEST]newest"), LastEventTimestamp: aws.Int64(now.Add(-3 * time.Hour).UnixMilli())},
+				{LogStreamName: aws.String("2026/10/06/[$LATEST]older"), LastEventTimestamp: aws.Int64(now.Add(-51 * time.Hour).UnixMilli())},
+				{LogStreamName: aws.String("2026/09/20/[$LATEST]too-old"), LastEventTimestamp: aws.Int64(now.Add(-18 * 24 * time.Hour).UnixMilli())},
+			},
+		}
+		insp.logs = nil
+		insp.logPages = []*cloudwatchlogs.FilterLogEventsOutput{
+			{
+				Events: []cwtypes.FilteredLogEvent{
+					{
+						Timestamp: aws.Int64(now.Add(-51 * time.Hour).UnixMilli()),
+						Message:   aws.String("2026/10/06 07:00:12 sent s3://central-fleet/111122223333/acme.json (4 users)"),
+					},
+				},
+				NextToken: aws.String("page-2"),
+			},
+			{
+				Events: []cwtypes.FilteredLogEvent{
+					{
+						Timestamp: aws.Int64(now.Add(-3 * time.Hour).UnixMilli()),
+						Message:   aws.String("2026/10/08 07:00:12 sent s3://central-fleet/111122223333/acme.json (4 users)"),
+					},
+				},
+			},
+		}
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if !ch.OK || ch.Warn {
+			t.Fatalf("expected OK without warning, got: %+v", ch)
+		}
+		if !strings.Contains(ch.Detail, "last upload 2026-10-08 07:00 UTC") {
+			t.Errorf("expected newest upload timestamp, got: %q", ch.Detail)
+		}
+		if insp.streamsInput == nil || insp.streamsInput.OrderBy != cwtypes.OrderByLastEventTime || !aws.ToBool(insp.streamsInput.Descending) {
+			t.Errorf("expected DescribeLogStreams descending by LastEventTime, got: %+v", insp.streamsInput)
+		}
+		if len(insp.logInputs) != 2 {
+			t.Fatalf("expected 2 FilterLogEvents pages, got %d", len(insp.logInputs))
+		}
+		wantStreams := []string{"2026/10/08/[$LATEST]newest", "2026/10/06/[$LATEST]older"}
+		if strings.Join(insp.logInputs[0].LogStreamNames, ",") != strings.Join(wantStreams, ",") {
+			t.Errorf("LogStreamNames = %v, want %v", insp.logInputs[0].LogStreamNames, wantStreams)
+		}
+	})
+
+	t.Run("falls back to FilterLogEvents when DescribeLogStreams is denied", func(t *testing.T) {
+		insp := healthyInspector(cfg, "111122223333", now)
+		insp.streamsErr = apiErr("AccessDeniedException", "not authorized for DescribeLogStreams")
+		ch := checkByName(t, centralReportChecks(context.Background(), cfg, "111122223333", insp, now), "central report upload")
+		if !ch.OK || ch.Warn || !strings.Contains(ch.Detail, "last upload 2026-10-08 07:00 UTC") {
+			t.Errorf("expected fallback to succeed, got: %+v", ch)
+		}
+		if len(insp.logInputs) != 1 || len(insp.logInputs[0].LogStreamNames) != 0 {
+			t.Errorf("expected unfiltered FilterLogEvents fallback, got: %+v", insp.logInputs)
 		}
 	})
 }

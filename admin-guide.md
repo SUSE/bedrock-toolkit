@@ -212,7 +212,7 @@ model calls from every other SSO role, and `apply` and `doctor` make model calls
 | Data Exports (`bcm-data-exports`) | The CUR 2.0 export (Step 1.1) |
 | S3 | Creating the cost export bucket, its policy and public access block; listing and reading the export and snapshot files. Include `s3:GetBucketLocation` on the bucket: `usage` and `doctor` read the bucket's region with it. |
 | Lambda | The monthly/pause Lambda (Step 1.4), including `lambda:AddPermission` / `lambda:RemovePermission` / `lambda:GetPolicy` for SNS invocation |
-| CloudWatch Logs | Optional: `logs:FilterLogEvents` on `/aws/lambda/bedrock-monthly-unpause-<id>` so `doctor` can verify recent central-report uploads (skipped with a warning when missing) |
+| CloudWatch Logs | Optional: `logs:DescribeLogStreams` and `logs:FilterLogEvents` on `/aws/lambda/bedrock-monthly-unpause-<id>` so `doctor` can verify recent central-report uploads (skipped with a warning when missing) |
 | EventBridge Scheduler | The monthly schedule (Step 1.4) |
 | Cost Explorer | `ce:ListCostAllocationTags` and `ce:UpdateCostAllocationTagsStatus` for the owner tag (Step 1.6). Spend is not read from Cost Explorer. |
 | Bedrock | Model availability and the first and test calls to each model (Step 1.5, `doctor`); `bedrock:GetAccountDataRetention` and `bedrock:PutAccountDataRetention` in every managed region (Step 1.5, unless `data_retention.mode: unmanaged`) |

@@ -24,15 +24,17 @@ import (
 )
 
 const (
-	reportLogLookback = 7 * 24 * time.Hour
-	reportLogMaxPages = 5
-	reportStaleAfter  = 48 * time.Hour
+	reportLogLookback   = 7 * 24 * time.Hour
+	reportLogMaxStreams = 10
+	reportLogMaxPages   = 20
+	reportStaleAfter    = 48 * time.Hour
 )
 
 type reportInspector interface {
 	GetFunction(ctx context.Context, params *lambda.GetFunctionInput, optFns ...func(*lambda.Options)) (*lambda.GetFunctionOutput, error)
 	GetSchedule(ctx context.Context, params *scheduler.GetScheduleInput, optFns ...func(*scheduler.Options)) (*scheduler.GetScheduleOutput, error)
 	GetRolePolicy(ctx context.Context, params *iam.GetRolePolicyInput, optFns ...func(*iam.Options)) (*iam.GetRolePolicyOutput, error)
+	DescribeLogStreams(ctx context.Context, params *cloudwatchlogs.DescribeLogStreamsInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.DescribeLogStreamsOutput, error)
 	FilterLogEvents(ctx context.Context, params *cloudwatchlogs.FilterLogEventsInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error)
 }
 
@@ -48,6 +50,10 @@ func (i awsReportInspector) GetSchedule(ctx context.Context, params *scheduler.G
 
 func (i awsReportInspector) GetRolePolicy(ctx context.Context, params *iam.GetRolePolicyInput, optFns ...func(*iam.Options)) (*iam.GetRolePolicyOutput, error) {
 	return i.c.IAM.GetRolePolicy(ctx, params, optFns...)
+}
+
+func (i awsReportInspector) DescribeLogStreams(ctx context.Context, params *cloudwatchlogs.DescribeLogStreamsInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.DescribeLogStreamsOutput, error) {
+	return i.c.Logs.DescribeLogStreams(ctx, params, optFns...)
 }
 
 func (i awsReportInspector) FilterLogEvents(ctx context.Context, params *cloudwatchlogs.FilterLogEventsInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
@@ -202,13 +208,55 @@ func centralReportUploadCheck(ctx context.Context, cfg *config.Config, accountID
 	logGroup := "/aws/lambda/" + fnName
 	startMs := now.Add(-reportLogLookback).UnixMilli()
 
+	// Discover the newest log streams first so FilterLogEvents (which scans oldest-first)
+	// doesn't exhaust its page budget on older days before reaching the latest run.
+	var streamNames []string
+	streamsOut, err := insp.DescribeLogStreams(ctx, &cloudwatchlogs.DescribeLogStreamsInput{
+		LogGroupName: aws.String(logGroup),
+		OrderBy:      cwtypes.OrderByLastEventTime,
+		Descending:   aws.Bool(true),
+		Limit:        aws.Int32(reportLogMaxStreams),
+	})
+	if err != nil {
+		if awsx.IsNotFound(err) {
+			ch.OK, ch.Warn = true, true
+			ch.Detail = fmt.Sprintf("no log group %s yet; upload can't be confirmed until the first daily run (07:00 UTC)", logGroup)
+			ch.Fix = "wait for the first daily run at 07:00 UTC, or run bedrock-admin apply to send an immediate report"
+			return ch
+		}
+		if !awsx.IsAccessDenied(err) {
+			ch.Detail = fmt.Sprintf("reading CloudWatch Logs %s: %v", logGroup, err)
+			ch.Fix = fmt.Sprintf("check %s in CloudWatch Logs", logGroup)
+			return ch
+		}
+		// Fall back to unfiltered FilterLogEvents when DescribeLogStreams is denied.
+	} else if streamsOut != nil {
+		for _, s := range streamsOut.LogStreams {
+			name := aws.ToString(s.LogStreamName)
+			if name == "" {
+				continue
+			}
+			if s.LastEventTimestamp != nil && *s.LastEventTimestamp < startMs {
+				continue
+			}
+			streamNames = append(streamNames, name)
+		}
+		if len(streamNames) == 0 {
+			ch.OK, ch.Warn = true, true
+			ch.Detail = fmt.Sprintf("no daily report run found in %s (last 7 days); upload can't be confirmed until the first daily run (07:00 UTC)", logGroup)
+			ch.Fix = "wait for the daily run at 07:00 UTC, or run bedrock-admin apply to send an immediate report"
+			return ch
+		}
+	}
+
 	var events []cwtypes.FilteredLogEvent
 	var nextToken *string
 	for range reportLogMaxPages {
 		out, err := insp.FilterLogEvents(ctx, &cloudwatchlogs.FilterLogEventsInput{
-			LogGroupName: aws.String(logGroup),
-			StartTime:    aws.Int64(startMs),
-			NextToken:    nextToken,
+			LogGroupName:   aws.String(logGroup),
+			LogStreamNames: streamNames,
+			StartTime:      aws.Int64(startMs),
+			NextToken:      nextToken,
 		})
 		if err != nil {
 			if awsx.IsAccessDenied(err) {
