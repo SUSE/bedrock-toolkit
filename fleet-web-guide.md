@@ -2,19 +2,19 @@
 
 `bedrock-fleet-web` serves a dashboard of the fleet and the views of `bedrock-fleet report` on
 the web. People sign in with the AWS identity they already have (an IAM Identity Center
-permission set, a role or an IAM user): `bedrock-fleet web login <url>` or `bedrock-admin web login <url>`
-for admins, `bedrock web login <url>` for Bedrock users. Each sees what the CLI would show them:
+permission set, a role or an IAM user) using the CLI that matches their role:
 
-| Role | Who | Sees |
-| --- | --- | --- |
-| **Global admin** | An IAM role in `BEDROCK_FLEET_GLOBAL_ROLES` | The whole fleet |
-| **Group admin** | A reader of a [fleet group](central-admin-guide.md#4-let-team-admins-read-their-teams-groups) (`bedrock-fleet group add --reader`) | Their groups' setups |
-| **Account admin** | A role in an [account mapping](central-admin-guide.md#account-admins) (`bedrock-fleet account set --role`) or a default account role (`bedrock-fleet account default --role`) for an unmapped reporting account | One account's setups, or one setup, and their users; not the Groups page |
-| **Bedrock user** | Their personal `bedrock-user-<id>-<name>` role, from `bedrock setup` | [My usage](#my-usage) only |
+| Command | Role | Who | Sees |
+| --- | --- | --- | --- |
+| `bedrock-fleet web login <url>` | **Global / Group / Account admin** | An IAM role in `BEDROCK_FLEET_GLOBAL_ROLES`, a reader of a [fleet group](central-admin-guide.md#4-let-team-admins-read-their-teams-groups) (`bedrock-fleet group add --reader`), or an [account admin](central-admin-guide.md#account-admins) (`bedrock-fleet account set` / `account default`) | The whole fleet, their groups' setups and `/groups`, or their account's setups (with a partial-coverage note when only some setups are covered) |
+| `bedrock-admin web login <url>` | **Setup admin** | Any identity whose access covers the setup in `bedrock.yaml` (global admin, group reader, account/setup mapping, or default account role) | Only the setup from `bedrock.yaml`, never `/groups` |
+| `bedrock web login <url>` | **Bedrock user** | Their personal `bedrock-user-<id>-<name>` role, from `bedrock setup` | [My usage](#my-usage) only |
 
-Someone with several grants sees all of them. Anyone else gets a "No access" page with the role
-they signed in as; [Your profile](#your-profile) shows why. A change to a group's readers or an
-account mapping applies at the app's next sync, without signing in again.
+Each command narrows the session to its own view — it never grants more access than the caller
+already has, and if the caller isn't allowed that view, sign-in is denied rather than falling back
+to a broader view. Older CLIs that don't send a view continue to see everything their role allows.
+[Your profile](#your-profile) shows the active session view and why. A change to a group's readers
+or an account mapping applies at the app's next sync, without signing in again.
 
 The app is read-only: it never writes to the bucket. Groups and account admins are still managed
 with `bedrock-fleet group` and `bedrock-fleet account`. How it works inside:
@@ -469,8 +469,21 @@ Access: global
 also honors `-f` / `bedrock.yaml`; for Identity Center, `aws sso login` first). It opens a
 signed-in browser; `--no-browser` prints the link instead, to open within 60 seconds.
 
+Each CLI opens only the view for its role:
+
+- `bedrock-fleet web login` opens the admin view for global, group, and account admins (if an
+  account admin's grants cover only some setups in an account, those setups are shown with a note:
+  `You can see N of M setups in this account.`).
+- `bedrock-admin web login` opens only the setup from `bedrock.yaml` (hiding group pages). Run it
+  from a setup's directory (or pass `-f <path>`); without a `bedrock.yaml` it exits with an error
+  directing you to a setup directory or `bedrock-fleet web login`. Narrowing to one setup is a view
+  filter, not a security boundary, when several teams share one account admin role.
+- `bedrock web login` opens [My usage](#my-usage) for the caller's personal `bedrock-user-<id>-<name>`
+  role.
+
 The CLI signs an `sts:GetCallerIdentity` request for this app's URL only, without sending it, and
-the app asks STS who you are with it. Your AWS credentials never reach the app, and it can't act as
+the app asks STS who you are with it. The requested view is sent as an unsigned JSON field alongside
+the signed request — it can only narrow access, never add to it, so older servers ignore it cleanly. Your AWS credentials never reach the app, and it can't act as
 you (see [Security](#security)). An Identity Center user is known by the permission set's role and
 their session name (usually their email), which the app shows and logs; people sharing one role
 differ only by session name.
@@ -585,7 +598,8 @@ confirmed: the account (and its fleet name), the role or IAM user, the Identity 
 set (`AWSReservedSSO_FleetAdmin_<hash>` reads **FleetAdmin**), the session name, the full ARN
 (**Copy**), and when the session started and expires (**Sign out**).
 
-**Your access** lists each mapping the identity matches and why, for example **Group admin** of
+**Your access** shows the session's active view (for example `setup 111122223333/dev`, `fleet`,
+or `user`) and lists each mapping the identity matches and why, for example **Group admin** of
 `platform-team` because `arn:aws:iam::111122223333:role/fleet-platform` is a reader, or **Bedrock
 user** of setup `dev` because the role name starts with `bedrock-user-dev-`. Mappings compare the
 role's IAM ARN (account and role name, not path or session), which the page shows too. When

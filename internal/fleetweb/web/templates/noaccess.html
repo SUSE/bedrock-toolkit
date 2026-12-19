@@ -3,7 +3,8 @@
 <h1>No access yet</h1>
 <p>You are signed in as</p>
 <pre><code id="no-access-arn">{{$n.ARN}}</code></pre>
-<p>but this identity may see nothing in this fleet. <a href="/profile">See your identity and access</a>.</p>
+{{if $n.Reason}}<p id="no-access-reason">{{$n.Reason}} <a href="/profile">See your identity and access</a>.</p>
+{{else}}<p>but this identity may see nothing in this fleet. <a href="/profile">See your identity and access</a>.</p>
 {{if $n.Personal}}<p>It looks like a personal Bedrock role, but its setup doesn't report to this fleet yet. Ask your setup admin to turn on central reporting.</p>
 {{else}}<p>Send the ARN above to a fleet admin, who can grant one of:</p>
 <ul>
@@ -12,7 +13,7 @@
 <li>a fleet group: <code>bedrock-fleet group add &lt;name&gt; <span class="nowrap">--reader</span> {{$n.ARN}}</code></li>
 <li>the whole fleet: add it to the app's global admin roles</li>
 </ul>
-<p>Account and setup admins sign in with <code>bedrock-admin web login {{.Origin}}</code> (or <code>bedrock-fleet web login {{.Origin}}</code>). Bedrock users sign in with their personal role instead: <code>bedrock web login {{.Origin}}</code>.</p>{{end}}
+<p>Account and setup admins sign in with <code>bedrock-admin web login {{.Origin}}</code>. Fleet and group admins sign in with <code>bedrock-fleet web login {{.Origin}}</code>. Bedrock users sign in with their personal role: <code>bedrock web login {{.Origin}}</code>.</p>{{end}}{{end}}
 <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="btn ghost">Sign out</button></form>
 </div>
 {{template "foot" .}}{{end}}

@@ -500,15 +500,21 @@ class FleetWeb:
         self.page.goto(f"{self.base}/login?next={urllib.request.quote(path, safe='')}")
         self.page.wait_for_load_state("load")
 
-    def web_login(self, app, key, *args):
-        """Runs bedrock-fleet web login --no-browser against instance `app` with the fake STS's access
-        key `key` (STS_KEYS). Returns the exit code and the output (stdout and stderr)."""
+    # Which CLI each STS_KEYS entry signs in with: each CLI narrows to its own view.
+    _CLI_FOR_KEY = {
+        "AKIDUSER": "bedrock",
+    }
+
+    def web_login(self, app, key, *args, cli=None):
+        """Runs `<cli> web login --no-browser` against instance `app` with the fake STS's access
+        key `key` (STS_KEYS). Defaults to the CLI matching `key`'s role. Returns exit code and output."""
+        bin_name = cli or self._CLI_FOR_KEY.get(key, "bedrock-fleet")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "BEDROCK_FLEET_"))}
         env.update({"AWS_ACCESS_KEY_ID": key, "AWS_SECRET_ACCESS_KEY": "fake-secret", "AWS_REGION": REGION,
                     "AWS_CONFIG_FILE": "/dev/null", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
                     "AWS_EC2_METADATA_DISABLED": "true", "HOME": str(self.fleet.work)})
-        r = subprocess.run([str(BIN / "bedrock-fleet"), "web", "login", "--no-browser", *args, self.fleet.apps[app][2]],
-                           env=env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([str(BIN / bin_name), "web", "login", "--no-browser", *args, self.fleet.apps[app][2]],
+                           env=env, capture_output=True, text=True, timeout=60, cwd=str(self.fleet.work))
         return r.returncode, r.stdout + r.stderr
 
     def set_daily_run_of(self, setup, hours_ago):

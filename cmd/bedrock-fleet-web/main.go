@@ -35,6 +35,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/ingest"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/web"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 var version = "dev"
@@ -242,16 +243,20 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	ctl := &ingest.Controller{In: in, SQS: sqsc, QueueURL: cfg.QueueURL, Discover: *cfg.DiscoverQueue,
 		PullInterval: cfg.PullInterval, ResyncInterval: cfg.ResyncInterval, Log: log}
 
-	authz := func(c fleet.Caller) string {
+	authz := func(c fleet.Caller, view weblogin.View) (string, string) {
 		snap := loader.Current()
 		if snap == nil {
-			return ""
+			return "", ""
 		}
 		a := data.Resolve(c, cfg.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
 		if !a.Any() {
-			return ""
+			return "", ""
 		}
-		return a.Roles()
+		a, deny := data.Narrow(a, c, snap.Groups, view)
+		if !a.Any() {
+			return "", deny
+		}
+		return a.Roles(), ""
 	}
 	au, err := auth.New(auth.Config{BaseURL: cfg.BaseURL, SessionSecret: []byte(cfg.SessionSecret), SessionTTL: cfg.SessionTTL,
 		DevRole: cfg.DevRole, STS: &auth.Verifier{Regions: cfg.STSRegions, Endpoint: cfg.STSEndpoint, Nonces: st}, Tickets: st,

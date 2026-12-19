@@ -900,7 +900,12 @@ role name patterns with `bedrock-fleet account default --role <pattern>`.
   - `bedrock-fleet web login`, `bedrock-admin web login`, and `bedrock web login` (`internal/weblogin`) sign an
     `sts:GetCallerIdentity` request with the caller's credentials without sending it. The signature
     covers an `X-Bedrock-Fleet-Server` header with the app's base URL and a random nonce. They POST
-    it to `/api/login/aws`.
+    it to `/api/login/aws` with an optional, unsigned `view` JSON object (`fleet`, `setup`, or
+    `user`) so each CLI opens only the view matching its role without adding a signed header (which
+    would break compatibility with older servers' STS header allowlist). The view can only narrow
+    the caller's existing access, never expand it; older CLIs that omit `view` keep full role-based
+    access. Narrowing `bedrock-admin web login` to one setup is a view filter, not a security
+    boundary, when several teams share one account admin role.
   - The app accepts only official STS hosts (`sts.amazonaws.com`, or `sts.<region>.amazonaws.com`
     for a region in `BEDROCK_FLEET_STS_REGIONS`), a header equal to its base URL, a date within 5
     minutes and an unused nonce (`fleet_login_nonces`, `INSERT ... ON CONFLICT DO NOTHING`, so a
@@ -916,9 +921,9 @@ role name patterns with `bedrock-fleet account default --role <pattern>`.
   - The session is an AES-GCM sealed cookie (`__Host-bedrock-fleet`, `HttpOnly`, `SameSite=Lax`,
     `Secure` over https; over plain http `bedrock-fleet-<port>`, since cookies ignore the port and
     two local apps would sign each other out) for `BEDROCK_FLEET_SESSION_TTL` (8h). It holds only
-    the principal, plus an optional `view_as_group`: a global admin's read-only preview of a group
-    admin's view, narrowed through the same authorization path and cleared on sign-out and on a
-    fresh sign-in.
+    the principal (including its narrowed `view`, recorded in `/audit` and shown on `/profile`), plus
+    an optional `view_as_group`: a global admin's read-only preview of a group admin's view, narrowed
+    through the same authorization path and cleared on sign-out and on a fresh sign-in.
   - Sign-out is a POST with a CSRF token and an Origin check. A token that doesn't match (a tab from
     an older session) lands on `GET /logout`, which asks again with the session's token.
   - Removing someone's AWS access doesn't end a session they have (accepted: sessions are short,

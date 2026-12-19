@@ -1,5 +1,6 @@
 // Package weblogin signs a person in to the fleet web app (bedrock-fleet-web) with their AWS
-// identity. It is shared by `bedrock web login` and `bedrock-fleet web login`.
+// identity. It is shared by `bedrock web login`, `bedrock-admin web login`, and
+// `bedrock-fleet web login`.
 //
 // The CLI signs an sts:GetCallerIdentity request with the person's AWS credentials, but doesn't
 // send it to STS: it posts it to the app, which checks it, sends it to STS and learns who signed
@@ -21,11 +22,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+
+	"github.com/SUSE/bedrock-toolkit/internal/config"
 )
 
 // Headers of a sign-in request. Both are signed: the server header ties the signature to one app,
@@ -47,11 +51,74 @@ const Path = "/api/login/aws"
 // URLEnv names the app's URL when the command gets none.
 const URLEnv = "BEDROCK_FLEET_URL"
 
-// LoginRequest is the body of POST /api/login/aws: a signed, unsent sts:GetCallerIdentity request.
+// View kinds sent by each CLI in LoginRequest.View to narrow the web app session to the view
+// matching that CLI's role. An empty Kind (old CLIs) keeps the full access the role allows.
+const (
+	ViewSetup = "setup"
+	ViewFleet = "fleet"
+	ViewUser  = "user"
+)
+
+// View narrows a sign-in session to the view of the CLI that requested it. It is intentionally
+// unsigned (not part of the SigV4 headers): old apps ignore the JSON field, and new apps only
+// intersect it with what the caller is already allowed, never widen access.
+type View struct {
+	Kind    string `json:"kind,omitempty"`
+	Account string `json:"account,omitempty"`
+	ID      string `json:"id,omitempty"`
+}
+
+// Empty reports whether no view narrowing was requested (e.g. an older CLI).
+func (v View) Empty() bool { return v.Kind == "" }
+
+// String formats a non-empty View for logs and audit records.
+func (v View) String() string {
+	switch v.Kind {
+	case ViewSetup:
+		if v.Account != "" && v.ID != "" {
+			return "setup:" + v.Account + "/" + v.ID
+		}
+		return "setup"
+	default:
+		return v.Kind
+	}
+}
+
+var accountRe = regexp.MustCompile(`^\d{12}$`)
+
+// Check validates a View from a login request. An empty View is valid.
+func (v View) Check() error {
+	switch v.Kind {
+	case "":
+		if v.Account != "" || v.ID != "" {
+			return errors.New("view: account and id require kind")
+		}
+		return nil
+	case ViewSetup:
+		if !accountRe.MatchString(v.Account) {
+			return fmt.Errorf("view: setup view requires a 12-digit account ID, got %q", v.Account)
+		}
+		if !config.ValidID(v.ID) {
+			return fmt.Errorf("view: setup view requires a valid setup ID, got %q", v.ID)
+		}
+		return nil
+	case ViewFleet, ViewUser:
+		if v.Account != "" || v.ID != "" {
+			return fmt.Errorf("view: %s view does not accept account or setup ID", v.Kind)
+		}
+		return nil
+	default:
+		return fmt.Errorf("view: unknown kind %q", v.Kind)
+	}
+}
+
+// LoginRequest is the body of POST /api/login/aws: a signed, unsent sts:GetCallerIdentity request,
+// with an optional unsigned View that narrows the session to the requesting CLI's role.
 type LoginRequest struct {
 	URL     string              `json:"url"`
 	Headers map[string][]string `json:"headers"`
 	Body    string              `json:"body"`
+	View    *View               `json:"view,omitempty"`
 }
 
 // LoginResponse answers it: who signed the request, what they may see, and where the browser
@@ -132,6 +199,11 @@ type Client struct {
 // Login signs a request with cfg's credentials and region and sends it to the app at origin. The
 // response's URL is checked to be the app's.
 func (c Client) Login(ctx context.Context, cfg aws.Config, origin string) (LoginResponse, error) {
+	return c.LoginView(ctx, cfg, origin, nil)
+}
+
+// LoginView is Login with an optional unsigned View to narrow the web app session.
+func (c Client) LoginView(ctx context.Context, cfg aws.Config, origin string, view *View) (LoginResponse, error) {
 	if cfg.Credentials == nil {
 		return LoginResponse{}, errors.New("no AWS credentials: pass --profile or sign in to AWS first")
 	}
@@ -146,6 +218,10 @@ func (c Client) Login(ctx context.Context, cfg aws.Config, origin string) (Login
 	req, err := Sign(ctx, creds, cfg.Region, origin, Nonce(), now)
 	if err != nil {
 		return LoginResponse{}, err
+	}
+	if view != nil && !view.Empty() {
+		v := *view
+		req.View = &v
 	}
 	body, _ := json.Marshal(req)
 	hc := c.HTTP

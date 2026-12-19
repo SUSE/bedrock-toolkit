@@ -133,11 +133,11 @@ func newApp(t *testing.T, dev string) *app {
 		Tickets:       st,
 		Now:           ap.clock.Now,
 		Log:           slog.New(slog.DiscardHandler),
-		Authorize: func(c fleet.Caller) string {
+		Authorize: func(c fleet.Caller, _ weblogin.View) (string, string) {
 			if c.Name == "AWSReservedSSO_Admin_abc" {
-				return "global"
+				return "global", ""
 			}
-			return ""
+			return "", ""
 		},
 		Audit: func(_ context.Context, e store.AuditEvent) {
 			ap.mu.Lock()
@@ -446,6 +446,69 @@ func TestNewChecks(t *testing.T) {
 		if a, err := New(Config{BaseURL: base, STS: v, Tickets: st, SessionSecret: secret}); err != nil || a.session != want {
 			t.Errorf("%s: %v %+v", base, err, a)
 		}
+	}
+}
+
+func TestAWSSignInViewAndAudit(t *testing.T) {
+	ap := newApp(t, "")
+	ap.a.cfg.Authorize = func(c fleet.Caller, view weblogin.View) (string, string) {
+		if c.Name != "AWSReservedSSO_Admin_abc" {
+			return "", ""
+		}
+		if view.Kind == weblogin.ViewUser {
+			return "", "This role is a fleet admin, not a Bedrock user personal role. Run bedrock-fleet web login instead."
+		}
+		if view.Kind == weblogin.ViewSetup {
+			return "account:" + view.Account + "/" + view.ID, ""
+		}
+		return "global", ""
+	}
+
+	// Invalid view returns 400.
+	badReq := ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, weblogin.Nonce())
+	badReq.View = &weblogin.View{Kind: "bogus"}
+	if code, _, _ := ap.post(t, badReq); code != http.StatusBadRequest {
+		t.Fatalf("invalid view: got %d, want 400", code)
+	}
+
+	// Denied view returns 403 and writes a denied audit event.
+	denyReq := ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, weblogin.Nonce())
+	denyReq.View = &weblogin.View{Kind: weblogin.ViewUser}
+	if code, _, msg := ap.post(t, denyReq); code != http.StatusForbidden || !strings.Contains(msg, "bedrock-fleet web login") {
+		t.Fatalf("denied view: code=%d msg=%q", code, msg)
+	}
+
+	// Allowed narrowed view is stored in the cookie and recorded in sign-in and sign-out audit events.
+	okReq := ap.sign(t, "AKIDADMIN", "us-west-2", ap.srv.URL, weblogin.Nonce())
+	okReq.View = &weblogin.View{Kind: weblogin.ViewSetup, Account: "111122223333", ID: "team"}
+	code, res, msg := ap.post(t, okReq)
+	if code != http.StatusOK {
+		t.Fatalf("setup view sign-in: %d %s", code, msg)
+	}
+	c := client()
+	p := me(t, c, res.URL)
+	if p == nil || p.View != *okReq.View {
+		t.Fatalf("session principal view = %+v, want %+v", p, okReq.View)
+	}
+	resp, err := noRedirect(c).PostForm(ap.srv.URL+"/logout", url.Values{"csrf": {p.CSRF}})
+	if err != nil || resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("logout: %v %d", err, resp.StatusCode)
+	}
+
+	ap.mu.Lock()
+	evs := append([]store.AuditEvent(nil), ap.evs...)
+	ap.mu.Unlock()
+	if len(evs) != 3 {
+		t.Fatalf("audit events = %+v, want 3 (denied, sign-in, sign-out)", evs)
+	}
+	if evs[0].Event != "denied" || !strings.Contains(evs[0].Detail, "view user:") {
+		t.Errorf("denied audit = %+v", evs[0])
+	}
+	if evs[1].Event != "sign-in" || evs[1].Detail != "view setup:111122223333/team" {
+		t.Errorf("sign-in audit = %+v", evs[1])
+	}
+	if evs[2].Event != "sign-out" || evs[2].Detail != "view setup:111122223333/team" {
+		t.Errorf("sign-out audit = %+v", evs[2])
 	}
 }
 

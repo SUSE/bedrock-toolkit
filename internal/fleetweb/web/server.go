@@ -30,6 +30,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/ingest"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 //go:embed templates/*.html static
@@ -235,6 +236,7 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, api bool) (*au
 		return nil, nil, data.Access{}, false
 	}
 	access := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
+	access, _ = data.Narrow(access, p.Caller(), snap.Groups, p.View)
 	if p.ViewAsGroup != "" {
 		if access.Global && groupExists(snap.Groups, p.ViewAsGroup) {
 			access = data.Access{Groups: []string{p.ViewAsGroup}}
@@ -243,6 +245,44 @@ func (s *Server) signedIn(w http.ResponseWriter, r *http.Request, api bool) (*au
 		}
 	}
 	return p, snap, access, true
+}
+
+// partialAccountNote returns a notice when an account-admin session has only setup-level access in
+// an account (fewer setups visible than exist in that account).
+func partialAccountNote(targets []string, visible, all []fleet.Report) string {
+	whole := map[string]bool{}
+	for _, t := range targets {
+		if !strings.Contains(t, "/") {
+			whole[t] = true
+		}
+	}
+	partial := map[string]bool{}
+	for _, t := range targets {
+		if acct, _, ok := strings.Cut(t, "/"); ok && !whole[acct] {
+			partial[acct] = true
+		}
+	}
+	if len(partial) == 0 {
+		return ""
+	}
+	var vis, tot int
+	for _, r := range visible {
+		if partial[r.Account] {
+			vis++
+		}
+	}
+	for _, r := range all {
+		if partial[r.Account] {
+			tot++
+		}
+	}
+	if tot <= vis {
+		return ""
+	}
+	if len(partial) == 1 {
+		return fmt.Sprintf("You can see %d of %d setups in this account.", vis, tot)
+	}
+	return fmt.Sprintf("You can see %d of %d setups in these accounts.", vis, tot)
 }
 
 func groupExists(groups []fleet.Group, name string) bool {
@@ -272,6 +312,7 @@ func (s *Server) viewAs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	realAccess := data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
+	realAccess, _ = data.Narrow(realAccess, p.Caller(), snap.Groups, p.View)
 	if !realAccess.Global {
 		auth.Error(w, http.StatusForbidden, "Only global admins can preview another group's view.")
 		return
@@ -571,11 +612,15 @@ func (s *Server) page(p *auth.Principal, v *data.View, q query, now time.Time) p
 		Global: v.Access.Global, Admin: v.Access.Admin(), HasMe: v.Access.Self.Role != "", Self: v.Access.Self.Display(), Origin: s.Auth.Origin(), Problems: v.Problems,
 		Setups: nSetups, NGroups: nGroups, NUsers: nUsers, SetupsTitle: setupsTitle, GroupsTitle: groupsTitle, UsersTitle: usersTitle, ViewAsGroup: p.ViewAsGroup}
 	if snap := s.Data.Current(); snap != nil {
-		if v.Access.Global || data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles).Global {
+		base, _ := data.Narrow(data.Resolve(p.Caller(), s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles), p.Caller(), snap.Groups, p.View)
+		if v.Access.Global || base.Global {
 			pg.RealGlobal = true
 			for _, g := range snap.Groups {
 				pg.AllGroups = append(pg.AllGroups, g.Name)
 			}
+		}
+		if p.View.Kind == weblogin.ViewFleet && !v.Access.Global && len(v.Access.Groups) == 0 && len(v.Access.Accounts) > 0 {
+			pg.Info = partialAccountNote(v.Access.Accounts, v.Reports, snap.Reports)
 		}
 	}
 	for _, g := range v.Groups {
@@ -739,13 +784,22 @@ type noAccessPage struct {
 	Account string
 	// Personal is set for a personal role of a setup that doesn't report to this fleet.
 	Personal bool
+	// Reason is set when the caller has access in the fleet, but not for the session's narrowed view.
+	Reason string
 }
 
 // noAccess is the page of a person signed in without access: who they are and how to get access.
 func (s *Server) noAccess(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	c := p.Caller()
+	var reason string
+	if !p.View.Empty() {
+		if snap := s.Data.Current(); snap != nil {
+			base := data.Resolve(c, s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
+			_, reason = data.Narrow(base, c, snap.Groups, p.View)
+		}
+	}
 	pg := page{Title: "No access", CSRF: p.CSRF, Origin: s.Auth.Origin(), Version: s.Version,
-		NoAccess: &noAccessPage{ARN: c.ARN, Account: c.Account, Personal: strings.HasPrefix(c.Name, "bedrock-user-")}}
+		NoAccess: &noAccessPage{ARN: c.ARN, Account: c.Account, Personal: strings.HasPrefix(c.Name, "bedrock-user-"), Reason: reason}}
 	s.render(w, r, http.StatusForbidden, "noaccess.html", pg)
 }
 

@@ -20,12 +20,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/auth"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/ingest"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 var (
@@ -138,13 +142,17 @@ func newAuth(t *testing.T, dev []string) *auth.Auth {
 	}
 	au, err := auth.New(auth.Config{BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet, DevRole: devRole,
 		STS: &auth.Verifier{}, Tickets: &tickets{},
-		Authorize: func(c fleet.Caller) string {
+		Authorize: func(c fleet.Caller, view weblogin.View) (string, string) {
 			snap := snapshot()
 			a := data.Resolve(c, globalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
 			if !a.Any() {
-				return ""
+				return "", ""
 			}
-			return a.Roles()
+			a, deny := data.Narrow(a, c, snap.Groups, view)
+			if !a.Any() {
+				return "", deny
+			}
+			return a.Roles(), ""
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -926,7 +934,7 @@ func TestSignInPages(t *testing.T) {
 	newUnauth := func(ver string) *app {
 		return newApp(t, func(s *Server) {
 			au, err := auth.New(auth.Config{BaseURL: "https://fleet.example.com", SessionSecret: secret, Log: quiet,
-				STS: &auth.Verifier{}, Tickets: &tickets{}, Authorize: func(fleet.Caller) string { return "" }})
+				STS: &auth.Verifier{}, Tickets: &tickets{}, Authorize: func(fleet.Caller, weblogin.View) (string, string) { return "", "" }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2320,12 +2328,16 @@ func TestDefaultAccountRolesWeb(t *testing.T) {
 			BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet,
 			DevRole: "arn:aws:iam::" + acct + ":role/" + roleName,
 			STS:     &auth.Verifier{}, Tickets: &tickets{},
-			Authorize: func(c fleet.Caller) string {
+			Authorize: func(c fleet.Caller, view weblogin.View) (string, string) {
 				ac := data.Resolve(c, globalRoles, a.data.snap.Groups, a.data.snap.Accounts, a.data.snap.Reports, a.data.snap.DefaultAccountRoles)
 				if !ac.Any() {
-					return ""
+					return "", ""
 				}
-				return ac.Roles()
+				ac, deny := data.Narrow(ac, c, a.data.snap.Groups, view)
+				if !ac.Any() {
+					return "", deny
+				}
+				return ac.Roles(), ""
 			},
 		})
 		if err != nil {
@@ -2360,5 +2372,143 @@ func TestDefaultAccountRolesWeb(t *testing.T) {
 	ck4 := signInAcct("444455556666", "AWSReservedSSO_AWSAdministratorAccess_0123456789abcdef")
 	if code, body, _ := a.get(t, "/", ck4); code != http.StatusForbidden || !strings.Contains(body, "bedrock-fleet account default") {
 		t.Fatalf("explicit-mapped account should get 403, got %d\n%s", code, body)
+	}
+}
+
+func TestSessionViewNarrowing(t *testing.T) {
+	snap := snapshot()
+	// Add a second setup (a2) in account 111122223333 so partial-account view has 1 of 2 setups,
+	// plus a group with only 111122223333/a1 as a member.
+	snap.Reports = append(snap.Reports, fleet.Report{
+		Schema: 1, Account: "111122223333", ID: "a2", Region: "us-east-1", Product: "app-b", Status: fleet.StatusActive, ReportedAt: now.Add(-time.Hour), Month: "2026-05", SpendUSD: 25,
+	})
+	snap.Accounts = append(snap.Accounts, fleet.AccountAdmin{
+		Schema:  1,
+		Account: "111122223333",
+		Roles:   []string{"arn:aws:iam::111122223333:role/acct-whole"},
+		Setups:  map[string]fleet.SetupAdmins{"a1": {Roles: []string{"arn:aws:iam::111122223333:role/acct-partial"}}},
+	})
+
+	// Fake STS endpoint returning an assumed-role ARN keyed by the access key ID.
+	identities := map[string]struct{ acct, arn string }{
+		"AKIDGLOBAL":  {testAccount, "arn:aws:sts::" + testAccount + ":assumed-role/idp-admins/global@example.com"},
+		"AKIDGROUP":   {testAccount, "arn:aws:sts::" + testAccount + ":assumed-role/idp-team-a/group@example.com"},
+		"AKIDWHOLE":   {"111122223333", "arn:aws:sts::111122223333:assumed-role/acct-whole/whole@example.com"},
+		"AKIDPARTIAL": {"111122223333", "arn:aws:sts::111122223333:assumed-role/acct-partial/partial@example.com"},
+		"AKIDUSER":    {"111122223333", "arn:aws:sts::111122223333:assumed-role/bedrock-user-a1-alice/alice@example.com"},
+	}
+	stsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authz := r.Header.Get("Authorization")
+		for k, id := range identities {
+			if strings.Contains(authz, "Credential="+k+"/") {
+				_, _ = fmt.Fprintf(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>%s</Arn><UserId>AROA:test</UserId><Account>%s</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`, id.arn, id.acct)
+				return
+			}
+		}
+		http.Error(w, "unknown key", http.StatusForbidden)
+	}))
+	defer stsSrv.Close()
+
+	k := &tickets{}
+	var handler http.Handler
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	au, err := auth.New(auth.Config{
+		BaseURL: ts.URL, SessionSecret: secret, Log: quiet,
+		STS:     &auth.Verifier{Endpoint: stsSrv.URL, Nonces: k, Now: func() time.Time { return now }},
+		Tickets: k, Now: func() time.Time { return now },
+		Authorize: func(c fleet.Caller, view weblogin.View) (string, string) {
+			ac := data.Resolve(c, globalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
+			if !ac.Any() {
+				return "", ""
+			}
+			ac, deny := data.Narrow(ac, c, snap.Groups, view)
+			if !ac.Any() {
+				return "", deny
+			}
+			return ac.Roles(), ""
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Auth: au, Data: &fakeData{snap: snap}, GlobalRoles: globalRoles, Log: quiet, Now: func() time.Time { return now }}
+	handler = srv.Handler()
+	a := &app{srv: ts}
+
+	signIn := func(akid string, v *weblogin.View) (*http.Cookie, error) {
+		cfg := aws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider(akid, "secret", "")}
+		cl := &weblogin.Client{HTTP: ts.Client(), Now: func() time.Time { return now }}
+		res, err := cl.LoginView(context.Background(), cfg, ts.URL, v)
+		if err != nil {
+			return nil, err
+		}
+		noRedir := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := noRedir.Get(res.URL)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		for _, ck := range resp.Cookies() {
+			if strings.HasPrefix(ck.Name, "bedrock-fleet") && ck.Value != "" {
+				return ck, nil
+			}
+		}
+		return nil, errors.New("no session cookie")
+	}
+
+	// 1. Global admin signing in with ViewSetup (bedrock-admin web login): sees only that setup,
+	// no groups (/groups is 403), no View-as-group switcher, and /profile shows the session view.
+	ckSetup, err := signIn("AKIDGLOBAL", &weblogin.View{Kind: weblogin.ViewSetup, Account: "111122223333", ID: "a1"})
+	if err != nil {
+		t.Fatalf("global setup sign-in: %v", err)
+	}
+	if code, body, _ := a.get(t, "/setups", ckSetup); code != http.StatusOK || !strings.Contains(body, "/setups/111122223333/a1") || strings.Contains(body, "/setups/111122223333/a2") || strings.Contains(body, "menu-viewas-group") {
+		t.Fatalf("global setup /setups: code=%d body=%s", code, body)
+	}
+	if code, _, _ := a.get(t, "/groups", ckSetup); code != http.StatusForbidden {
+		t.Fatalf("global setup /groups: got %d, want 403", code)
+	}
+	if code, body, _ := a.get(t, "/profile", ckSetup); code != http.StatusOK || !strings.Contains(body, "Session view:") || !strings.Contains(body, "Setup a1") {
+		t.Fatalf("global setup /profile: code=%d body=%s", code, body)
+	}
+
+	// 2. Partial account admin (only 111122223333/a1) signing in with ViewFleet (bedrock-fleet web login):
+	// allowed, shows only a1, displays "You can see 1 of 2 setups in this account.", and hides /groups.
+	ckPartial, err := signIn("AKIDPARTIAL", &weblogin.View{Kind: weblogin.ViewFleet})
+	if err != nil {
+		t.Fatalf("partial account fleet sign-in: %v", err)
+	}
+	if code, body, _ := a.get(t, "/setups", ckPartial); code != http.StatusOK || !strings.Contains(body, "/setups/111122223333/a1") || strings.Contains(body, "/setups/111122223333/a2") || !strings.Contains(body, "You can see 1 of 2 setups in this account.") {
+		t.Fatalf("partial account /setups: code=%d body=%s", code, body)
+	}
+	if code, _, _ := a.get(t, "/groups", ckPartial); code != http.StatusForbidden {
+		t.Fatalf("partial account /groups: got %d, want 403", code)
+	}
+
+	// 3. Whole account admin (111122223333) signing in with ViewFleet (bedrock-fleet web login):
+	// sees both a1 and a2 with no partial-account notice, and hides /groups.
+	ckWhole, err := signIn("AKIDWHOLE", &weblogin.View{Kind: weblogin.ViewFleet})
+	if err != nil {
+		t.Fatalf("whole account fleet sign-in: %v", err)
+	}
+	if code, body, _ := a.get(t, "/setups", ckWhole); code != http.StatusOK || !strings.Contains(body, "/setups/111122223333/a1") || !strings.Contains(body, "/setups/111122223333/a2") || strings.Contains(body, "You can see ") {
+		t.Fatalf("whole account /setups: code=%d body=%s", code, body)
+	}
+	if code, _, _ := a.get(t, "/groups", ckWhole); code != http.StatusForbidden {
+		t.Fatalf("whole account /groups: got %d, want 403", code)
+	}
+
+	// 4. Bedrock user signing in with ViewFleet: denied at sign-in with 403 naming bedrock web login.
+	if _, err := signIn("AKIDUSER", &weblogin.View{Kind: weblogin.ViewFleet}); err == nil || !strings.Contains(err.Error(), "bedrock web login") {
+		t.Fatalf("user with ViewFleet: err=%v, want denial naming bedrock web login", err)
+	}
+
+	// 5. Group reader signing in with ViewUser (bedrock web login): denied at sign-in with 403 naming bedrock-fleet web login.
+	if _, err := signIn("AKIDGROUP", &weblogin.View{Kind: weblogin.ViewUser}); err == nil || !strings.Contains(err.Error(), "bedrock-fleet web login") {
+		t.Fatalf("group reader with ViewUser: err=%v, want denial naming bedrock-fleet web login", err)
 	}
 }

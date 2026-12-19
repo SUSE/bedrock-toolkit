@@ -29,5 +29,15 @@ func (a *App) webCmd() *cobra.Command {
 		}
 		return a.ResolveProfile(a.FileCfg)
 	}
-	return c.Cobra(a.Out, nil)
+	c.ResolveView = func() (*weblogin.View, error) {
+		return &weblogin.View{Kind: weblogin.ViewFleet}, nil
+	}
+	web := c.Cobra(a.Out, nil)
+	if login, _, err := web.Find([]string{"login"}); err == nil && login != nil {
+		login.Long += `
+
+Opens the fleet web app for global, group, and account admins. Setup admins who want only one
+setup from bedrock.yaml can use bedrock-admin web login; Bedrock users should use bedrock web login.`
+	}
+	return web
 }

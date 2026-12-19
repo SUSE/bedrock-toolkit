@@ -2,7 +2,9 @@ package admincli
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/spf13/cobra"
@@ -12,8 +14,10 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
-// webCmd is `bedrock-admin web login`: it signs an account or setup admin in to the fleet web app
-// with the global --profile, -f / bedrock.yaml's profile, or the interactive profile picker.
+const noConfigWebLoginMsg = "bedrock-admin web login requires a bedrock.yaml: run it from a setup's directory (or pass -f <path>), or use bedrock-fleet web login for an account or fleet view"
+
+// webCmd is `bedrock-admin web login`: it signs a setup admin in to the web app for the setup in
+// bedrock.yaml, with the global --profile, -f / bedrock.yaml's profile, or the interactive profile picker.
 func (a *App) webCmd() *cobra.Command {
 	c := a.Web
 	if c == nil {
@@ -36,14 +40,32 @@ func (a *App) webCmd() *cobra.Command {
 		}
 		return a.ResolveProfile(a.FileCfg)
 	}
+	c.ResolveView = func() (*weblogin.View, error) {
+		if a.FileCfg == nil {
+			cfg, err := a.Load()
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), "no config file") {
+					return nil, errors.New(noConfigWebLoginMsg)
+				}
+				return nil, err
+			}
+			a.FileCfg = cfg
+		}
+		if a.FileCfg.Account == "" || a.FileCfg.ID == "" {
+			return nil, errors.New(noConfigWebLoginMsg)
+		}
+		return &weblogin.View{Kind: weblogin.ViewSetup, Account: a.FileCfg.Account, ID: a.FileCfg.ID}, nil
+	}
 	web := c.Cobra(a.Out, nil)
 	web.Short = "Sign in to the web app"
 	if login, _, err := web.Find([]string{"login"}); err == nil && login != nil {
 		login.Long += `
 
-Setup and account admins can sign in directly with bedrock-admin web login (interchangeable
-with bedrock-fleet web login). Access requires either a central default account role
-(bedrock-fleet account default) or an explicit account or group mapping.`
+Opens only the setup from bedrock.yaml (no groups). Run it from a setup's directory (or pass -f),
+or use bedrock-fleet web login for an account, group, or fleet view. Allowed whenever any existing
+grant covers that setup (global admin, group reader, explicit account/setup mapping, or default
+account role). Narrowing to one setup is a view filter, not a security boundary, when several teams
+share one account admin role.`
 	}
 	return web
 }

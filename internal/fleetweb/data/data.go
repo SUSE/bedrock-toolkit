@@ -19,6 +19,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 // Snapshot is the whole fleet at one generation of the store.
@@ -274,6 +275,113 @@ func Explain(c fleet.Caller, globalRoles []string, groups []fleet.Group, account
 		}
 		if id := fleet.PersonalSetup(c.Name, ids); id != "" {
 			out = append(out, Grant{Tier: TierUser, Scope: c.Account + "/" + id, Rule: policy.UserRoleName(id, "")})
+		}
+	}
+	return out
+}
+
+// groupMembers collects all member targets (account or account/id) from the caller's allowed groups.
+func groupMembers(groups []fleet.Group, allowed []string) []string {
+	var out []string
+	for _, g := range groups {
+		if !slices.Contains(allowed, g.Name) {
+			continue
+		}
+		out = append(out, g.Members...)
+	}
+	return out
+}
+
+// Narrow intersects a caller's resolved Access with the unsigned session View requested by the CLI.
+// It can only narrow access, never widen it. An empty View (from an older CLI) returns a unchanged.
+// For ViewSetup, any existing grant covering that setup (global admin, a group whose members cover
+// it, an explicit _accounts mapping, or _default.json) allows access, while group pages and group
+// views remain hidden in the resulting Access. For ViewFleet, global, group and account admins are
+// served while personal Bedrock user roles are denied with a hint to use bedrock web login.
+// When a caller has some access in the fleet that does not satisfy v, Narrow returns an empty
+// Access and a user-facing denial message naming the right command (never falling back to a broader
+// view). When the caller had no access at all, it returns empty Access and "".
+func Narrow(a Access, c fleet.Caller, groups []fleet.Group, v weblogin.View) (Access, string) {
+	if v.Empty() {
+		return a, ""
+	}
+	gm := groupMembers(groups, a.Groups)
+	switch v.Kind {
+	case weblogin.ViewSetup:
+		target := v.Account + "/" + config.CanonicalID(v.ID)
+		covered := func(t string) bool { return fleet.ContainsSetup(t, v.Account, v.ID) }
+		if a.Global || slices.ContainsFunc(a.Accounts, covered) || slices.ContainsFunc(gm, covered) {
+			return Access{Accounts: []string{target}}, ""
+		}
+		switch {
+		case len(a.Groups) > 0:
+			return Access{}, fmt.Sprintf("This role does not have access to setup %s/%s. Run bedrock-fleet web login for your group view.", v.Account, v.ID)
+		case a.Self.Role != "":
+			return Access{}, fmt.Sprintf("This role is a Bedrock user role, not an admin of setup %s/%s. Run bedrock web login instead.", v.Account, v.ID)
+		case len(a.Accounts) > 0:
+			return Access{}, fmt.Sprintf("This role does not have admin access to setup %s/%s.", v.Account, v.ID)
+		default:
+			return Access{}, ""
+		}
+	case weblogin.ViewFleet:
+		if a.Global {
+			return Access{Global: true}, ""
+		}
+		if len(a.Groups) > 0 || len(a.Accounts) > 0 {
+			return Access{Groups: a.Groups, Accounts: a.Accounts}, ""
+		}
+		if a.Self.Role != "" {
+			return Access{}, "This role is a Bedrock user role, not a fleet, group, or account admin. Run bedrock web login instead."
+		}
+		return Access{}, ""
+	case weblogin.ViewUser:
+		if a.Self.Role != "" {
+			return Access{Self: a.Self}, ""
+		}
+		if a.Global || len(a.Groups) > 0 || len(a.Accounts) > 0 {
+			return Access{}, "This role is an admin role, not a Bedrock user personal role. Run bedrock-fleet web login instead."
+		}
+		return Access{}, ""
+	default:
+		return Access{}, fmt.Sprintf("Unknown view %q.", v.Kind)
+	}
+}
+
+// NarrowGrants keeps only the grants from Explain that authorize the session View v.
+func NarrowGrants(grants []Grant, groups []fleet.Group, v weblogin.View) []Grant {
+	if v.Empty() {
+		return grants
+	}
+	byName := make(map[string]fleet.Group, len(groups))
+	for _, g := range groups {
+		byName[g.Name] = g
+	}
+	var out []Grant
+	for _, g := range grants {
+		switch v.Kind {
+		case weblogin.ViewSetup:
+			switch g.Tier {
+			case TierGlobal:
+				out = append(out, g)
+			case TierAccount, TierSetup:
+				if fleet.ContainsSetup(g.Scope, v.Account, v.ID) {
+					out = append(out, g)
+				}
+			case TierGroup:
+				if grp, ok := byName[g.Scope]; ok && slices.ContainsFunc(grp.Members, func(m string) bool {
+					return fleet.ContainsSetup(m, v.Account, v.ID)
+				}) {
+					out = append(out, g)
+				}
+			}
+		case weblogin.ViewFleet:
+			if g.Tier == TierGlobal || g.Tier == TierGroup || g.Tier == TierAccount || g.Tier == TierSetup {
+				out = append(out, g)
+			}
+		case weblogin.ViewUser:
+			if g.Tier == TierUser {
+				out = append(out, g)
+			}
 		}
 	}
 	return out

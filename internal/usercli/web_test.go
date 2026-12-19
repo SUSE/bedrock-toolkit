@@ -67,3 +67,24 @@ func TestWebLoginProfile(t *testing.T) {
 		t.Errorf("interactive: code %d profile %q (%s)", code, got, o.String())
 	}
 }
+
+func TestWebLoginResolveView(t *testing.T) {
+	t.Setenv("AWS_PROFILE", "bedrock")
+	var got *weblogin.View
+	var o bytes.Buffer
+	a := &App{Version: "test", In: strings.NewReader(""), Out: &o, Err: &o}
+	a.Web = &weblogin.Command{
+		Load: func(_ context.Context, _ string) (aws.Config, error) {
+			v, err := a.Web.ResolveView()
+			if err != nil {
+				return aws.Config{}, err
+			}
+			got = v
+			return aws.Config{}, errors.New("stop")
+		},
+	}
+	a.Main(context.Background(), []string{"web", "login", "https://fleet.example.com"})
+	if got == nil || got.Kind != weblogin.ViewUser {
+		t.Fatalf("view = %+v, want user", got)
+	}
+}

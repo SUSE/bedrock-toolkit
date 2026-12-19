@@ -27,6 +27,8 @@ type Command struct {
 	Client Client
 	// Getenv reads the environment; nil means os.Getenv.
 	Getenv func(string) string
+	// ResolveView, when set, returns the unsigned View to include in the login request.
+	ResolveView func() (*View, error)
 }
 
 // Cobra returns `web` with its `login` subcommand. When profileFlag isn't nil, login gets its own
@@ -60,6 +62,12 @@ The app then gives a one-time link, valid for 60 seconds, that signs the browser
 			if err != nil {
 				return err
 			}
+			var view *View
+			if c.ResolveView != nil {
+				if view, err = c.ResolveView(); err != nil {
+					return err
+				}
+			}
 			var prof string
 			if c.ResolveProfile != nil {
 				if prof, err = c.ResolveProfile(); err != nil {
@@ -72,7 +80,7 @@ The app then gives a one-time link, valid for 60 seconds, that signs the browser
 			if err != nil {
 				return fmt.Errorf("loading AWS credentials: %w", err)
 			}
-			res, err := c.Client.Login(cmd.Context(), cfg, origin)
+			res, err := c.Client.LoginView(cmd.Context(), cfg, origin, view)
 			if err != nil {
 				return err
 			}

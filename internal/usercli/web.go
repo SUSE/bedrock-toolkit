@@ -57,5 +57,15 @@ func (a *App) webCmd() *cobra.Command {
 			Interactive: a.terminal(),
 		}, cli.ProfileOptions(profiles))
 	}
-	return c.Cobra(a.Out, &profile)
+	c.ResolveView = func() (*weblogin.View, error) {
+		return &weblogin.View{Kind: weblogin.ViewUser}, nil
+	}
+	web := c.Cobra(a.Out, &profile)
+	if login, _, err := web.Find([]string{"login"}); err == nil && login != nil {
+		login.Long += `
+
+Opens My usage for your personal bedrock-user-<id>-<name> role. Setup and account admins should
+use bedrock-admin web login; fleet and group admins should use bedrock-fleet web login.`
+	}
+	return web
 }

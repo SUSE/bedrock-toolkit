@@ -51,6 +51,9 @@ type Principal struct {
 	// group-admin view. Stored inside the authenticated session cookie and cleared on sign-in
 	// and sign-out.
 	ViewAsGroup string `json:"view_as_group,omitempty"`
+	// View, when non-empty, narrows the session to the view the CLI requested (setup, account,
+	// fleet, or user). Stored inside the authenticated session cookie alongside ViewAsGroup.
+	View weblogin.View `json:"view,omitempty"`
 }
 
 // Caller is the principal's parsed identity.
@@ -83,8 +86,10 @@ type Config struct {
 	// Tickets keeps the sign-in nonces and one-time codes, shared by the replicas. The store
 	// implements it.
 	Tickets Tickets
-	// Authorize says what the caller may see now, for the audit log ("" for nothing).
-	Authorize func(c fleet.Caller) (roles string)
+	// Authorize says what the caller may see for the requested view, for sign-in and the audit log.
+	// deny is non-empty when the caller has other access in the fleet but not for view (the sign-in
+	// endpoint refuses it with 403 and records a denied audit event). Both "" means no access at all.
+	Authorize func(c fleet.Caller, view weblogin.View) (roles, deny string)
 	// TrustedProxies are the proxies whose X-Forwarded-For the audit log believes.
 	TrustedProxies []netip.Prefix
 	// Audit records sign-ins, sign-outs and denied sign-ins.
@@ -154,7 +159,7 @@ func New(cfg Config) (*Auth, error) {
 		cfg.Log = slog.Default()
 	}
 	if cfg.Authorize == nil {
-		cfg.Authorize = func(fleet.Caller) string { return "" }
+		cfg.Authorize = func(fleet.Caller, weblogin.View) (string, string) { return "", "" }
 	}
 	key := sha256.Sum256(cfg.SessionSecret)
 	block, err := aes.NewCipher(key[:])
@@ -288,6 +293,14 @@ func (a *Auth) handleAWS(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "the body must be a signed sts:GetCallerIdentity request")
 		return
 	}
+	var view weblogin.View
+	if req.View != nil {
+		if err := req.View.Check(); err != nil {
+			jsonError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		view = *req.View
+	}
 	id, err := a.cfg.STS.Verify(r.Context(), a.origin, req)
 	ev := store.AuditEvent{At: a.now().UTC()}
 	ev.IP, ev.Remote = ClientIP(r, a.cfg.TrustedProxies)
@@ -303,7 +316,19 @@ func (a *Auth) handleAWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, _ := fleet.ParseCaller(id.ARN)
-	p := Principal{ARN: id.ARN, UserID: id.UserID}
+	roles, deny := a.cfg.Authorize(c, view)
+	if deny != "" {
+		aev := a.event(r, c, id.ARN)
+		aev.Event, aev.Roles, aev.Detail = "denied", "none", deny
+		if !view.Empty() {
+			aev.Detail = "view " + view.String() + ": " + deny
+		}
+		a.audit(r.Context(), aev)
+		a.cfg.Log.Warn("sign-in request denied for view", "arn", id.ARN, "view", view.String(), "reason", deny)
+		jsonError(w, http.StatusForbidden, deny)
+		return
+	}
+	p := Principal{ARN: id.ARN, UserID: id.UserID, View: view}
 	code := random()
 	sealed, err := a.seal("login-code:"+codeID(code), p)
 	if err == nil {
@@ -314,8 +339,7 @@ func (a *Auth) handleAWS(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusServiceUnavailable, "the app can't sign you in now; try again in a minute")
 		return
 	}
-	roles := a.cfg.Authorize(c)
-	a.cfg.Log.Info("sign-in request verified", "arn", id.ARN, "roles", roles)
+	a.cfg.Log.Info("sign-in request verified", "arn", id.ARN, "roles", roles, "view", view.String())
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(LoginResponse{ARN: id.ARN, Roles: roles, URL: a.origin + "/login/aws?code=" + url.QueryEscape(code)})
@@ -367,7 +391,7 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, p Principal, next 
 	}
 	p.IssuedAt, p.Expires, p.CSRF = a.now().Unix(), a.now().Add(a.cfg.SessionTTL).Unix(), random()
 	ev := a.event(r, c, p.ARN)
-	roles := a.cfg.Authorize(c)
+	roles, deny := a.cfg.Authorize(c, p.View)
 	v, err := a.seal(a.session, p)
 	if err != nil {
 		Error(w, http.StatusInternalServerError, "Can't sign you in.")
@@ -380,12 +404,23 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, p Principal, next 
 	// sign-in and never reaches pages visited before that sign-in.
 	a.setFreshLoginCookie(w, 300)
 	if roles == "" {
-		ev.Event, ev.Roles, ev.Detail = "denied", "none", "no access for "+p.ARN
+		ev.Event, ev.Roles = "denied", "none"
+		if deny != "" {
+			ev.Detail = deny
+		} else {
+			ev.Detail = "no access for " + p.ARN
+		}
+		if !p.View.Empty() {
+			ev.Detail = "view " + p.View.String() + ": " + ev.Detail
+		}
 	} else {
 		ev.Event, ev.Roles = "sign-in", roles
+		if !p.View.Empty() {
+			ev.Detail = "view " + p.View.String()
+		}
 	}
 	a.audit(r.Context(), ev)
-	a.cfg.Log.Info(ev.Event, "arn", p.ARN, "roles", ev.Roles)
+	a.cfg.Log.Info(ev.Event, "arn", p.ARN, "roles", ev.Roles, "view", p.View.String())
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
@@ -410,9 +445,13 @@ func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 		c := p.Caller()
 		ev := a.event(r, c, p.ARN)
-		ev.Event, ev.Roles = "sign-out", a.cfg.Authorize(c)
+		roles, _ := a.cfg.Authorize(c, p.View)
+		ev.Event, ev.Roles = "sign-out", roles
 		if ev.Roles == "" {
 			ev.Roles = "none"
+		}
+		if !p.View.Empty() {
+			ev.Detail = "view " + p.View.String()
 		}
 		a.audit(r.Context(), ev)
 	}

@@ -16,7 +16,12 @@ import (
 
 func TestWebLoginUsesGlobalProfile(t *testing.T) {
 	t.Setenv("AWS_PROFILE", "")
-	t.Setenv("BEDROCK_ADMIN_CONFIG", "")
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "bedrock.yaml")
+	if err := os.WriteFile(cfgFile, []byte("account: \"111122223333\"\nregion: us-east-1\nid: team\nproduct: team\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEDROCK_ADMIN_CONFIG", cfgFile)
 	var got string
 	var o bytes.Buffer
 	a := New("test")
@@ -87,11 +92,15 @@ func TestWebLoginSelectsProfileInteractively(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte("[profile team-admin]\nsso_account_id = 111122223333\nregion = us-east-1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	cfgFile := filepath.Join(dir, "bedrock.yaml")
+	if err := os.WriteFile(cfgFile, []byte("account: \"111122223333\"\nregion: us-east-1\nid: team\nproduct: team\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("AWS_CONFIG_FILE", cfgPath)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credsPath)
 	t.Setenv("AWS_PROFILE", "")
 	t.Setenv("AWS_ACCESS_KEY_ID", "")
-	t.Setenv("BEDROCK_ADMIN_CONFIG", filepath.Join(dir, "nonexistent.yaml"))
+	t.Setenv("BEDROCK_ADMIN_CONFIG", cfgFile)
 
 	var got string
 	var out, errb bytes.Buffer
@@ -131,15 +140,63 @@ func TestWebLoginHelpAndMissingURL(t *testing.T) {
 		t.Fatalf("help exit %d: %s", code, errb.String())
 	}
 	help := out.String()
-	for _, want := range []string{"bedrock-admin web login", "bedrock-fleet web login", "bedrock-fleet account default", "--no-browser"} {
+	for _, want := range []string{"bedrock-admin web login", "bedrock-fleet web login", "view filter, not a security boundary", "--no-browser"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help missing %q:\n%s", want, help)
 		}
+	}
+	if strings.Contains(help, "--account") {
+		t.Errorf("help should not advertise removed --account flag:\n%s", help)
 	}
 
 	out.Reset()
 	errb.Reset()
 	if code := a.Main(context.Background(), []string{"web", "login"}); code != 1 || !strings.Contains(errb.String(), weblogin.URLEnv) {
 		t.Fatalf("missing URL: code %d err:%s", code, errb.String())
+	}
+}
+
+func TestWebLoginResolveView(t *testing.T) {
+	t.Setenv("AWS_PROFILE", "p")
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "bedrock.yaml")
+	content := "account: \"111122223333\"\nregion: us-east-1\nprofile: acct-admin\nid: team-a\nproduct: team\n"
+	if err := os.WriteFile(cfgFile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runView := func(args ...string) (*weblogin.View, string) {
+		t.Helper()
+		var got *weblogin.View
+		var out, errb bytes.Buffer
+		a := New("test")
+		a.In, a.Out, a.Err = strings.NewReader(""), &out, &errb
+		cmd := &weblogin.Command{
+			Load: func(_ context.Context, _ string) (aws.Config, error) {
+				v, err := a.Web.ResolveView()
+				if err != nil {
+					return aws.Config{}, err
+				}
+				got = v
+				return aws.Config{}, errors.New("stop")
+			},
+		}
+		a.Web = cmd
+		a.Main(context.Background(), append([]string{"web", "login", "https://fleet.example.com"}, args...))
+		return got, errb.String()
+	}
+
+	// With bedrock.yaml: sends kind=setup with account and canonical id.
+	t.Setenv("BEDROCK_ADMIN_CONFIG", cfgFile)
+	v, _ := runView()
+	if v == nil || v.Kind != weblogin.ViewSetup || v.Account != "111122223333" || v.ID != "teama" {
+		t.Fatalf("with bedrock.yaml: got %+v", v)
+	}
+
+	// Without bedrock.yaml: exits with an error directing the user to a setup directory or bedrock-fleet web login.
+	t.Setenv("BEDROCK_ADMIN_CONFIG", filepath.Join(dir, "missing.yaml"))
+	v, errOut := runView()
+	if v != nil || !strings.Contains(errOut, "bedrock-fleet web login") || !strings.Contains(errOut, "bedrock.yaml") {
+		t.Fatalf("without bedrock.yaml: got view=%+v err=%q", v, errOut)
 	}
 }

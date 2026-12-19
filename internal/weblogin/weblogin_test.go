@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -150,5 +151,75 @@ func TestCommand(t *testing.T) {
 	c.Getenv = func(string) string { return "" }
 	if _, err := run("login"); err == nil || !strings.Contains(err.Error(), URLEnv) {
 		t.Errorf("no URL: %v", err)
+	}
+}
+
+func TestViewCheckAndLoginView(t *testing.T) {
+	for _, good := range []View{
+		{},
+		{Kind: ViewSetup, Account: "111122223333", ID: "team-a"},
+		{Kind: ViewFleet},
+		{Kind: ViewUser},
+	} {
+		if err := good.Check(); err != nil {
+			t.Errorf("Check(%+v) = %v, want nil", good, err)
+		}
+	}
+	for _, bad := range []View{
+		{Kind: "bogus"},
+		{Kind: "account"},
+		{Kind: ViewSetup, Account: "111122223333"},
+		{Kind: ViewSetup, ID: "team"},
+		{Kind: ViewSetup, Account: "bad", ID: "team"},
+		{Kind: ViewSetup, Account: "111122223333", ID: "../x"},
+		{Kind: ViewFleet, Account: "111122223333"},
+		{Kind: ViewUser, ID: "extra"},
+	} {
+		if err := bad.Check(); err == nil {
+			t.Errorf("Check(%+v) = nil, want error", bad)
+		}
+	}
+
+	// LoginView sends view as an unsigned JSON field without adding any new signed header,
+	// and a legacy decoder (without View) still accepts the payload cleanly.
+	var rawBody []byte
+	var gotReq LoginRequest
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		rawBody, err = io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(rawBody, &gotReq); err != nil {
+			t.Fatal(err)
+		}
+		_ = json.NewEncoder(w).Encode(LoginResponse{ARN: "arn:aws:sts::111122223333:assumed-role/admin/a", Roles: "account:111122223333/team", URL: srv.URL + "/login/aws?code=1"})
+	}))
+	defer srv.Close()
+
+	cfg := aws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "")}
+	c := &Client{HTTP: srv.Client()}
+	wantView := &View{Kind: ViewSetup, Account: "111122223333", ID: "team"}
+	if _, err := c.LoginView(context.Background(), cfg, srv.URL, wantView); err != nil {
+		t.Fatalf("LoginView: %v", err)
+	}
+	if gotReq.View == nil || *gotReq.View != *wantView {
+		t.Fatalf("View = %+v, want %+v", gotReq.View, wantView)
+	}
+	// Verify signed headers contain only the existing STS headers (no view header).
+	authz := http.Header(gotReq.Headers).Get("Authorization")
+	if strings.Contains(strings.ToLower(authz), "view") {
+		t.Fatalf("view leaked into Authorization signed headers: %s", authz)
+	}
+	// Verify a legacy decoder (only url, headers, body) accepts the new JSON.
+	type legacyLoginRequest struct {
+		URL     string              `json:"url"`
+		Headers map[string][]string `json:"headers"`
+		Body    string              `json:"body"`
+	}
+	var legacy legacyLoginRequest
+	if err := json.Unmarshal(rawBody, &legacy); err != nil || legacy.URL == "" || legacy.Body == "" {
+		t.Fatalf("legacy decoder failed: err=%v req=%+v", err, legacy)
 	}
 }

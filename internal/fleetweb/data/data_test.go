@@ -10,6 +10,7 @@ import (
 
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/store"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 func objects() []store.Object {
@@ -410,5 +411,114 @@ func TestDefaultAccountRoles(t *testing.T) {
 	cu := caller(t, "111122223333/bedrock-user-b-alice")
 	if got := Explain(cu, global, s.Groups, s.Accounts, s.Reports, s.DefaultAccountRoles); !slices.Equal(got, []Grant{{Tier: TierUser, Scope: "111122223333/b", Rule: "bedrock-user-b-"}}) {
 		t.Fatalf("personal role affected: %+v", got)
+	}
+}
+
+func TestNarrow(t *testing.T) {
+	groups := []fleet.Group{
+		{Name: "platform-runtime-core", Members: []string{"671343804549"}},
+		{Name: "single-setup", Members: []string{"671343804549/kernelcore1"}},
+		{Name: "other-team", Members: []string{"999988887777"}},
+	}
+	cGlobal := caller(t, "123456789012/fleet-admins")
+	cGroupWhole := caller(t, "123456789012/platform-reader")
+	cGroupSetup := caller(t, "123456789012/single-reader")
+	cAcct := caller(t, "671343804549/acct-admin")
+	cSetup := caller(t, "671343804549/setup-admin")
+	cUser := caller(t, "671343804549/bedrock-user-kernelcore1-alice")
+	cNone := caller(t, "671343804549/nobody")
+
+	aGlobal := Access{Global: true}
+	aGroupWhole := Access{Groups: []string{"platform-runtime-core"}}
+	aGroupSetup := Access{Groups: []string{"single-setup"}}
+	aGroupOther := Access{Groups: []string{"other-team"}}
+	aAcct := Access{Accounts: []string{"671343804549"}}
+	aSetup := Access{Accounts: []string{"671343804549/kernelcore1"}}
+	aBoth := Access{Groups: []string{"platform-runtime-core"}, Accounts: []string{"671343804549"}, Self: Self{Account: "671343804549", ID: "kernelcore1", Role: "bedrock-user-kernelcore1-alice"}}
+	aUser := Access{Self: Self{Account: "671343804549", ID: "kernelcore1", Role: "bedrock-user-kernelcore1-alice"}}
+
+	// Old CLI (empty view): unchanged behavior for every role.
+	if got, deny := Narrow(aBoth, cAcct, groups, weblogin.View{}); deny != "" || !slices.Equal(got.Groups, aBoth.Groups) || !slices.Equal(got.Accounts, aBoth.Accounts) || got.Self != aBoth.Self {
+		t.Fatalf("empty view changed access: %+v deny=%q", got, deny)
+	}
+
+	// ViewSetup: global, account, setup, group with whole account, and group with matching setup all narrow to setup with no groups.
+	vSetup := weblogin.View{Kind: weblogin.ViewSetup, Account: "671343804549", ID: "kernelcore1"}
+	for name, tc := range map[string]struct {
+		a Access
+		c fleet.Caller
+	}{
+		"global":           {aGlobal, cGlobal},
+		"account":          {aAcct, cAcct},
+		"setup":            {aSetup, cSetup},
+		"group-whole-acct": {aGroupWhole, cGroupWhole},
+		"group-setup":      {aGroupSetup, cGroupSetup},
+		"both":             {aBoth, cAcct},
+	} {
+		got, deny := Narrow(tc.a, tc.c, groups, vSetup)
+		if deny != "" || got.Global || len(got.Groups) != 0 || got.Self.Role != "" || !slices.Equal(got.Accounts, []string{"671343804549/kernelcore1"}) {
+			t.Errorf("ViewSetup %s: got %+v deny=%q", name, got, deny)
+		}
+	}
+
+	// ViewSetup denials (no fallback to broader view).
+	if got, deny := Narrow(aGroupOther, cGroupWhole, groups, vSetup); got.Any() || !strings.Contains(deny, "bedrock-fleet web login") {
+		t.Errorf("ViewSetup unrelated group: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aUser, cUser, groups, vSetup); got.Any() || !strings.Contains(deny, "bedrock web login") {
+		t.Errorf("ViewSetup user: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(Access{Accounts: []string{"671343804549/other"}}, cSetup, groups, vSetup); got.Any() || deny == "" {
+		t.Errorf("ViewSetup wrong setup: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(Access{}, cNone, groups, vSetup); got.Any() || deny != "" {
+		t.Errorf("ViewSetup no access: got %+v deny=%q", got, deny)
+	}
+
+	// ViewFleet: serves global, group, and account (whole or partial setup) admins; drops personal user role and denies user-only roles naming bedrock web login.
+	vFleet := weblogin.View{Kind: weblogin.ViewFleet}
+	if got, deny := Narrow(aGlobal, cGlobal, groups, vFleet); deny != "" || !got.Global {
+		t.Errorf("ViewFleet global: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aBoth, cAcct, groups, vFleet); deny != "" || got.Global || !slices.Equal(got.Groups, []string{"platform-runtime-core"}) || !slices.Equal(got.Accounts, []string{"671343804549"}) || got.Self.Role != "" {
+		t.Errorf("ViewFleet both: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aAcct, cAcct, groups, vFleet); deny != "" || !slices.Equal(got.Accounts, []string{"671343804549"}) {
+		t.Errorf("ViewFleet acct: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aSetup, cSetup, groups, vFleet); deny != "" || !slices.Equal(got.Accounts, []string{"671343804549/kernelcore1"}) {
+		t.Errorf("ViewFleet setup-only acct: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aUser, cUser, groups, vFleet); got.Any() || !strings.Contains(deny, "bedrock web login") {
+		t.Errorf("ViewFleet user: got %+v deny=%q", got, deny)
+	}
+
+	// ViewUser: personal role only; admins denied naming bedrock-fleet web login.
+	vUser := weblogin.View{Kind: weblogin.ViewUser}
+	if got, deny := Narrow(aBoth, cUser, groups, vUser); deny != "" || got.Global || len(got.Groups) != 0 || len(got.Accounts) != 0 || got.Self != aBoth.Self {
+		t.Errorf("ViewUser both: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aGlobal, cGlobal, groups, vUser); got.Any() || !strings.Contains(deny, "bedrock-fleet web login") {
+		t.Errorf("ViewUser global: got %+v deny=%q", got, deny)
+	}
+	if got, deny := Narrow(aAcct, cAcct, groups, vUser); got.Any() || !strings.Contains(deny, "bedrock-fleet web login") {
+		t.Errorf("ViewUser acct: got %+v deny=%q", got, deny)
+	}
+
+	// NarrowGrants keeps only matching grants.
+	grants := []Grant{
+		{Tier: TierGroup, Scope: "platform-runtime-core", Rule: "arn:aws:iam::123456789012:role/platform-reader"},
+		{Tier: TierGroup, Scope: "other-team", Rule: "arn:aws:iam::123456789012:role/platform-reader"},
+		{Tier: TierAccount, Scope: "671343804549", Rule: "arn:aws:iam::671343804549:role/acct-admin"},
+		{Tier: TierUser, Scope: "671343804549/kernelcore1", Rule: "bedrock-user-kernelcore1-"},
+	}
+	if ng := NarrowGrants(grants, groups, vSetup); len(ng) != 2 {
+		t.Errorf("NarrowGrants setup: got %+v", ng)
+	}
+	if ng := NarrowGrants(grants, groups, vFleet); len(ng) != 3 {
+		t.Errorf("NarrowGrants fleet: got %+v", ng)
+	}
+	if ng := NarrowGrants(grants, groups, vUser); len(ng) != 1 || ng[0].Tier != TierUser {
+		t.Errorf("NarrowGrants user: got %+v", ng)
 	}
 }

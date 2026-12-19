@@ -10,6 +10,7 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/auth"
 	"github.com/SUSE/bedrock-toolkit/internal/fleetweb/data"
+	"github.com/SUSE/bedrock-toolkit/internal/weblogin"
 )
 
 // profilePage is Your profile: the AWS identity the person signed in with, and why it has the
@@ -30,7 +31,11 @@ type profilePage struct {
 	Expires  string
 	// ExpiresIn is the time left, rounded: "7 h 12 min".
 	ExpiresIn string
-	Grants    []grantRow
+	// View is the session's narrowed view label when set at sign-in (empty for legacy CLIs).
+	View string
+	// ViewDeny is the denial reason when the caller has access elsewhere but not for View.
+	ViewDeny string
+	Grants   []grantRow
 	// Personal: the role looks like a personal Bedrock role (for the no-access hint).
 	Personal bool
 }
@@ -54,7 +59,17 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now().UTC()
 	c := p.Caller()
-	pp := profileOf(p, c, data.Explain(c, s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles), s.names(), now)
+	names := s.names()
+	allGrants := data.Explain(c, s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
+	grants := data.NarrowGrants(allGrants, snap.Groups, p.View)
+	pp := profileOf(p, c, grants, names, now)
+	if !p.View.Empty() {
+		pp.View = viewLabel(p.View, names)
+		if !access.Any() {
+			base := data.Resolve(c, s.GlobalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
+			_, pp.ViewDeny = data.Narrow(base, c, snap.Groups, p.View)
+		}
+	}
 	var pg page
 	if access.Any() {
 		pg = s.page(p, snap.For(access), query{By: "setup"}, now)
@@ -118,6 +133,20 @@ func grantOf(g data.Grant, names map[string]string) grantRow {
 			Where: "the personal role name of setup " + id}
 	}
 	return grantRow{Tier: g.Tier, Scope: g.Scope, Rule: g.Rule}
+}
+
+// viewLabel describes a session's narrowed weblogin.View for Your profile.
+func viewLabel(v weblogin.View, names map[string]string) string {
+	switch v.Kind {
+	case weblogin.ViewSetup:
+		return fmt.Sprintf("Setup %s in %s (bedrock-admin web login)", v.ID, accountLabel(names, v.Account))
+	case weblogin.ViewFleet:
+		return "Fleet, group and account admin view (bedrock-fleet web login)"
+	case weblogin.ViewUser:
+		return "Personal usage view (bedrock web login)"
+	default:
+		return v.String()
+	}
 }
 
 // left is a duration for people: "7 h 12 min", "3 min", "expired".
