@@ -2562,3 +2562,116 @@ func TestSessionViewNarrowing(t *testing.T) {
 		t.Fatalf("global /access missing apply setup admin: code=%d", code)
 	}
 }
+
+func TestAppliedByVisibility(t *testing.T) {
+	snap := snapshot()
+	apA := []fleet.Applier{{
+		Identity:  "applier-a@example.com",
+		ARN:       "arn:aws:iam::111122223333:role/AWSReservedSSO_AWSAdministratorAccess_7a4c2f9e",
+		AppliedAt: now.Add(-2 * time.Hour),
+		Version:   "v2.7.1",
+	}}
+	apB := []fleet.Applier{{
+		Identity:  "applier-b@example.com",
+		ARN:       "arn:aws:iam::444455556666:role/bedrock-ci-deployer",
+		AppliedAt: now.Add(-3 * time.Hour),
+		Version:   "v2.7.1",
+	}}
+	snap.Reports[0].AppliedBy = apA
+	snap.Reports[1].AppliedBy = apB
+	snap.Reports[1].AdminRoles = []string{role("apply-b1")}
+
+	a := newApp(t, func(s *Server) { s.Data = &fakeData{snap: snap} })
+
+	// 1. Global admin: sees Last applied by on detail page, JSON APIs, and /setups CSV, but NOT as an HTML column on /setups.
+	cGlobal := signIn(t, "idp-admins")
+	if code, body, _ := a.get(t, "/setups/111122223333/a1", cGlobal); code != http.StatusOK || !strings.Contains(body, "Last applied by") || !strings.Contains(body, "applier-a@example.com") || !strings.Contains(body, "AWSAdministratorAccess (SSO)") {
+		t.Fatalf("global detail missing Last applied by: code=%d", code)
+	}
+	if code, body, _ := a.get(t, "/api/setups/111122223333/a1", cGlobal); code != http.StatusOK || !strings.Contains(body, `"applied_by"`) || !strings.Contains(body, "applier-a@example.com") {
+		t.Fatalf("global /api/setups missing applied_by: code=%d body=%s", code, body)
+	}
+	if code, body, _ := a.get(t, "/api/dashboard", cGlobal); code != http.StatusOK || !strings.Contains(body, "applier-a@example.com") {
+		t.Fatalf("global /api/dashboard missing applied_by: code=%d", code)
+	}
+	if code, body, _ := a.get(t, "/setups?format=csv", cGlobal); code != http.StatusOK || !strings.Contains(body, "LAST APPLIED BY") || !strings.Contains(body, "applier-a@example.com") {
+		t.Fatalf("global /setups CSV missing LAST APPLIED BY: code=%d\n%s", code, body)
+	}
+	if code, body, _ := a.get(t, "/setups", cGlobal); code != http.StatusOK || strings.Contains(body, "Last applied by") {
+		t.Fatalf("global /setups HTML should not add a Last applied by column: code=%d", code)
+	}
+
+	// 2. Group admin: sees Last applied by on setups in their group.
+	cGroup := signIn(t, "idp-team-a")
+	if code, body, _ := a.get(t, "/setups/111122223333/a1", cGroup); code != http.StatusOK || !strings.Contains(body, "Last applied by") || !strings.Contains(body, "applier-a@example.com") {
+		t.Fatalf("group detail missing Last applied by: code=%d", code)
+	}
+	if code, body, _ := a.get(t, "/setups?format=csv", cGroup); code != http.StatusOK || !strings.Contains(body, "LAST APPLIED BY") || !strings.Contains(body, "applier-a@example.com") {
+		t.Fatalf("group /setups CSV missing LAST APPLIED BY: code=%d\n%s", code, body)
+	}
+
+	// 3. Account admin & Setup admin: stripped everywhere (HTML, JSON APIs, CSV).
+	signInSetup := func(devRole string) *http.Cookie {
+		au, err := auth.New(auth.Config{BaseURL: "http://127.0.0.1", SessionSecret: secret, Log: quiet, DevRole: devRole,
+			STS: &auth.Verifier{}, Tickets: &tickets{},
+			Authorize: func(c fleet.Caller, view weblogin.View) (string, string) {
+				ac := data.Resolve(c, globalRoles, snap.Groups, snap.Accounts, snap.Reports, snap.DefaultAccountRoles)
+				return ac.Roles(), ""
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux := http.NewServeMux()
+		au.Routes(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/login", nil))
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == "bedrock-fleet" {
+				return c
+			}
+		}
+		t.Fatalf("no session for %s", devRole)
+		return nil
+	}
+	for _, tc := range []struct {
+		name string
+		ck   *http.Cookie
+	}{
+		{"account", signIn(t, "idp-acct-b")},
+		{"setup", signInSetup(role("apply-b1"))},
+	} {
+		for _, path := range []string{"/setups/444455556666/b1", "/api/setups/444455556666/b1", "/api/dashboard", "/setups?format=json", "/setups?format=csv"} {
+			code, body, _ := a.get(t, path, tc.ck)
+			if code != http.StatusOK {
+				t.Fatalf("%s %s: code=%d", tc.name, path, code)
+			}
+			for _, leak := range []string{"applier-b@example.com", "applied_by", "Last applied by", "LAST APPLIED BY"} {
+				if strings.Contains(body, leak) {
+					t.Errorf("%s %s leaked %q", tc.name, path, leak)
+				}
+			}
+		}
+	}
+
+	// 4. Bedrock user: /me never leaks applied_by.
+	cUser := signIn(t, "bedrock-user-b1-carol")
+	if code, body, _ := a.get(t, "/me", cUser); code != http.StatusOK || strings.Contains(body, "applier-b@example.com") || strings.Contains(body, "applied_by") {
+		t.Fatalf("user /me leaked applied_by: code=%d", code)
+	}
+
+	// 5. Hybrid caller (group team-a for a1 + account 444455556666 for b1 outside team-a):
+	// sees applied_by on a1, NEVER on b1 across HTML, JSON APIs, and CSV.
+	cHybrid := signIn(t, "idp-team-a", "idp-acct-b")
+	if code, body, _ := a.get(t, "/setups/111122223333/a1", cHybrid); code != http.StatusOK || !strings.Contains(body, "applier-a@example.com") {
+		t.Fatalf("hybrid detail a1 missing applier-a: code=%d", code)
+	}
+	for _, path := range []string{"/setups/444455556666/b1", "/api/setups/444455556666/b1", "/api/dashboard", "/setups?format=csv"} {
+		code, body, _ := a.get(t, path, cHybrid)
+		if code != http.StatusOK {
+			t.Fatalf("hybrid %s: code=%d", path, code)
+		}
+		if strings.Contains(body, "applier-b@example.com") {
+			t.Errorf("hybrid %s leaked applier-b for non-group setup b1", path)
+		}
+	}
+}

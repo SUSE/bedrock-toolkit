@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/awsx"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
@@ -23,6 +24,8 @@ type Env struct {
 	Dir string
 	// Version is bedrock-admin's version, sent in the central report.
 	Version string
+	// Now is the clock for timestamps such as applied_by; nil means time.Now.
+	Now func() time.Time
 
 	// bucketRegion caches the region of the shared cost export bucket a reader reads ("" until
 	// looked up, or when this setup owns its bucket).

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
 )
@@ -266,4 +267,63 @@ func MatchAdminRole(roles []string, reportAccount string, c Caller) string {
 		}
 	}
 	return ""
+}
+
+// MaxAppliedBy is the maximum number of recent apply callers kept in a report's applied_by.
+const MaxAppliedBy = 5
+
+// Applier is one recent caller of bedrock-admin apply, move or uninstall recorded in a report's
+// applied_by. Informational only: session names are caller-chosen for plain AssumeRole and are
+// never used for access control.
+type Applier struct {
+	Identity  string    `json:"identity"`
+	ARN       string    `json:"arn"`
+	AppliedAt time.Time `json:"applied_at"`
+	Version   string    `json:"version,omitempty"`
+}
+
+// ApplierFromCaller builds an Applier from an STS GetCallerIdentity ARN: the STS session name for
+// an assumed role, or the IAM user name for an IAM user. Root and invalid ARNs are skipped.
+func ApplierFromCaller(callerARN string, appliedAt time.Time, version string) (Applier, bool) {
+	c, err := ParseCaller(callerARN)
+	if err != nil || c.Kind == "root" || CheckAdminRole(c.ARN) != nil {
+		return Applier{}, false
+	}
+	id := c.Session
+	if c.Kind == "user" {
+		id = c.Name
+	}
+	if id == "" {
+		return Applier{}, false
+	}
+	return Applier{
+		Identity:  id,
+		ARN:       c.ARN,
+		AppliedAt: appliedAt.UTC().Truncate(time.Second),
+		Version:   version,
+	}, true
+}
+
+// MergeAppliedBy merges callerARN into prev: newest first, deduplicated by identity, invalid
+// entries dropped, capped at MaxAppliedBy.
+func MergeAppliedBy(prev []Applier, callerARN string, appliedAt time.Time, version string) []Applier {
+	out := make([]Applier, 0, MaxAppliedBy)
+	seen := make(map[string]bool, MaxAppliedBy)
+	add := func(a Applier) {
+		if len(out) >= MaxAppliedBy || a.Identity == "" || seen[a.Identity] || CheckAdminRole(a.ARN) != nil {
+			return
+		}
+		seen[a.Identity] = true
+		out = append(out, a)
+	}
+	if cur, ok := ApplierFromCaller(callerARN, appliedAt, version); ok {
+		add(cur)
+	}
+	for _, p := range prev {
+		add(p)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

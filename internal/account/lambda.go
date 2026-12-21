@@ -66,9 +66,16 @@ func SchedulerRoleSpec(region, account, id string) iamrole.Spec {
 		Inline: policy.SchedulerPermissions(region, account, id)}
 }
 
-func (e *Env) lambdaEnv() map[string]string { return e.lambdaEnvWith(nil) }
+func (e *Env) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
 
-func (e *Env) lambdaEnvWith(adminRoles []string) map[string]string {
+func (e *Env) lambdaEnv() map[string]string { return e.lambdaEnvWith(nil, nil) }
+
+func (e *Env) lambdaEnvWith(adminRoles []string, appliedBy []fleet.Applier) map[string]string {
 	env := map[string]string{
 		EnvSnapshotBucket: e.Cfg.CostExport.Bucket,
 		EnvSnapshotPrefix: e.Cfg.CostExport.SnapshotPrefix,
@@ -85,6 +92,9 @@ func (e *Env) lambdaEnvWith(adminRoles []string) map[string]string {
 	if e.Cfg.Report.Enabled() {
 		s := fleet.SetupFrom(e.Cfg, e.Version)
 		s.AdminRoles = adminRoles
+		if s.IncludeEmails {
+			s.AppliedBy = appliedBy
+		}
 		b, _ := json.Marshal(s)
 		env[EnvReportSetup] = string(b)
 	}
@@ -144,6 +154,9 @@ func otherEnvChange(have, want map[string]string) string {
 	var hs, ws fleet.Setup
 	hOK := json.Unmarshal([]byte(have[EnvReportSetup]), &hs) == nil
 	wOK := json.Unmarshal([]byte(want[EnvReportSetup]), &ws) == nil
+	if hOK && wOK && setupEqualIgnoringAppliedAt(hs, ws) && have[EnvVersion] == want[EnvVersion] {
+		return ""
+	}
 	if wOK && ws.IncludeEmails && (!hOK || !hs.IncludeEmails) {
 		return "update the central report settings: now with users' emails"
 	}
@@ -151,6 +164,26 @@ func otherEnvChange(have, want map[string]string) string {
 		return fmt.Sprintf("update the central report settings (display id %s → %s)", hs.Display(), ws.Display())
 	}
 	return "update the central report settings"
+}
+
+// setupEqualIgnoringAppliedAt compares two REPORT_SETUP payloads ignoring only applied_by
+// timestamps so a repeat no-op apply or --dry-run by the same caller stays idempotent.
+func setupEqualIgnoringAppliedAt(a, b fleet.Setup) bool {
+	clear := func(in []fleet.Applier) []fleet.Applier {
+		if len(in) == 0 {
+			return nil
+		}
+		out := make([]fleet.Applier, len(in))
+		for i, ap := range in {
+			ap.AppliedAt = time.Time{}
+			out[i] = ap
+		}
+		return out
+	}
+	a.AppliedBy, b.AppliedBy = clear(a.AppliedBy), clear(b.AppliedBy)
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(ab) == string(bb)
 }
 
 func mergeKeys(a, b map[string]string) map[string]bool {
@@ -222,11 +255,13 @@ func (e *Env) function(ctx context.Context) (*plan.Item, error) {
 		return nil, err
 	}
 	var prevAdminRoles []string
+	var prevAppliedBy []fleet.Applier
 	if err == nil && got != nil && got.Configuration != nil && got.Configuration.Environment != nil {
 		if raw := got.Configuration.Environment.Variables[EnvReportSetup]; raw != "" {
 			var s fleet.Setup
 			if json.Unmarshal([]byte(raw), &s) == nil {
 				prevAdminRoles = s.AdminRoles
+				prevAppliedBy = s.AppliedBy
 			}
 		}
 	}
@@ -234,7 +269,11 @@ func (e *Env) function(ctx context.Context) (*plan.Item, error) {
 	if e.C != nil {
 		callerARN = e.C.CallerArn
 	}
-	env := e.lambdaEnvWith(fleet.MergeAdminRoles(prevAdminRoles, callerARN))
+	var appliedBy []fleet.Applier
+	if e.Cfg.Report.Emails() {
+		appliedBy = fleet.MergeAppliedBy(prevAppliedBy, callerARN, e.now(), e.Version)
+	}
+	env := e.lambdaEnvWith(fleet.MergeAdminRoles(prevAdminRoles, callerARN), appliedBy)
 	if err != nil {
 		if zerr != nil {
 			it.Op, it.Status = plan.Conflict, zerr.Error()
@@ -507,15 +546,26 @@ func DeployedReport(ctx context.Context, l interface {
 func DeployedAdminRoles(ctx context.Context, l interface {
 	GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
 }, id string) []string {
-	f, err := l.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(policy.LambdaName(id))})
-	if err != nil || f.Environment == nil || f.Environment.Variables[EnvReportSetup] == "" {
-		return nil
-	}
-	var s fleet.Setup
-	if json.Unmarshal([]byte(f.Environment.Variables[EnvReportSetup]), &s) != nil {
+	s, ok := DeployedReportSetup(ctx, l, id)
+	if !ok {
 		return nil
 	}
 	return s.AdminRoles
+}
+
+// DeployedReportSetup reads the fleet.Setup recorded in the id's deployed Lambda REPORT_SETUP env.
+func DeployedReportSetup(ctx context.Context, l interface {
+	GetFunctionConfiguration(context.Context, *lambda.GetFunctionConfigurationInput, ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
+}, id string) (fleet.Setup, bool) {
+	f, err := l.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(policy.LambdaName(id))})
+	if err != nil || f.Environment == nil || f.Environment.Variables[EnvReportSetup] == "" {
+		return fleet.Setup{}, false
+	}
+	var s fleet.Setup
+	if json.Unmarshal([]byte(f.Environment.Variables[EnvReportSetup]), &s) != nil {
+		return fleet.Setup{}, false
+	}
+	return s, true
 }
 
 // DeployedDisplayID reads the display_id recorded in the id's deployed Lambda REPORT_SETUP env;

@@ -53,6 +53,14 @@ func TestEnvChange(t *testing.T) {
 		{with(EnvDataRetention, `{"mode":"unmanaged"}`), base, "record data_retention: none in every region"},
 		{base, with(EnvVersion, "v2.1.0", EnvDataRetention, `{"regions":["us-east-1"]}`),
 			"record bedrock-admin v2.1.0; record data_retention: none in us-east-1"},
+		// Same applied_by identity/arn/version with a newer applied_at stays idempotent.
+		{with(EnvReportSetup, `{"id":"x","include_emails":true,"applied_by":[{"identity":"a@example.com","arn":"arn:aws:iam::111122223333:role/R","applied_at":"2026-12-21T09:00:00Z","version":"v2.7.1"}]}`),
+			with(EnvReportSetup, `{"id":"x","include_emails":true,"applied_by":[{"identity":"a@example.com","arn":"arn:aws:iam::111122223333:role/R","applied_at":"2026-12-21T10:00:00Z","version":"v2.7.1"}]}`),
+			""},
+		// A different caller in applied_by triggers an update.
+		{with(EnvReportSetup, `{"id":"x","include_emails":true,"applied_by":[{"identity":"a@example.com","arn":"arn:aws:iam::111122223333:role/R","applied_at":"2026-12-21T09:00:00Z","version":"v2.7.1"}]}`),
+			with(EnvReportSetup, `{"id":"x","include_emails":true,"applied_by":[{"identity":"b@example.com","arn":"arn:aws:iam::111122223333:role/R","applied_at":"2026-12-21T10:00:00Z","version":"v2.7.1"},{"identity":"a@example.com","arn":"arn:aws:iam::111122223333:role/R","applied_at":"2026-12-21T09:00:00Z","version":"v2.7.1"}]}`),
+			"update the central report settings"},
 	} {
 		if got := envChange(c.have, c.want); got != c.out {
 			t.Errorf("envChange(%v, %v) = %q, want %q", c.have, c.want, got, c.out)

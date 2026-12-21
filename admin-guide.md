@@ -1414,10 +1414,13 @@ The setup then sends a short report:
   `product:`, default limit, pause and alert percentages, `models:`, web search on or off), counts of
   onboarded, set up and paused users, and this month's spend from the budgets, also split by
   product;
-- with each onboarded user's email, kind, product, set up and paused, so your users' emails leave
-  the account. Set `include_emails: false` and `apply` to send counts only. `apply` says which it
-  sent: `Sent the central report to s3://… (with each user's email; set include_emails: false under
-  report: to send counts only).`
+- with each onboarded user's email, kind, product, set up and paused, plus the recent callers who
+  ran `apply`, `move` or `uninstall` (`applied_by`: STS session name — email for SSO — or IAM user
+  name, role/user ARN, time and version, up to 5; informational only, visible only to fleet global
+  and group admins), so those emails leave the account. Set `include_emails: false` and `apply` to
+  send counts only (which also omits `applied_by`). `apply` says which it sent: `Sent the central
+  report to s3://… (with each user's email; set include_emails: false under report: to send counts
+  only).`
 
 The daily run also sends the setup's daily usage to `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`
 (per day and product, active users and tracked spend, and each user's spend unless

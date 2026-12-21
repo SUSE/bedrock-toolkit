@@ -30,15 +30,27 @@ func (a *App) sendReport(ctx context.Context, cfg *config.Config, c *awsx.Client
 	}
 	setup := fleet.SetupFrom(cfg, a.Version)
 	var prevAdminRoles []string
+	var prevAppliedBy []fleet.Applier
 	if c.Lambda != nil {
-		prevAdminRoles = account.DeployedAdminRoles(ctx, c.Lambda, cfg.ID)
+		if prev, ok := account.DeployedReportSetup(ctx, c.Lambda, cfg.ID); ok {
+			prevAdminRoles = prev.AdminRoles
+			prevAppliedBy = prev.AppliedBy
+		}
 	}
-	if len(prevAdminRoles) == 0 {
+	if len(prevAdminRoles) == 0 || (setup.IncludeEmails && len(prevAppliedBy) == 0) {
 		if old, ok, err := fleet.ReadOne(ctx, c.S3In(cfg.Report.Region), cfg.Report.Bucket, c.Account, cfg.ID); err == nil && ok {
-			prevAdminRoles = old.AdminRoles
+			if len(prevAdminRoles) == 0 {
+				prevAdminRoles = old.AdminRoles
+			}
+			if setup.IncludeEmails && len(prevAppliedBy) == 0 {
+				prevAppliedBy = old.AppliedBy
+			}
 		}
 	}
 	setup.AdminRoles = fleet.MergeAdminRoles(prevAdminRoles, c.CallerArn)
+	if setup.IncludeEmails {
+		setup.AppliedBy = fleet.MergeAppliedBy(prevAppliedBy, c.CallerArn, a.Now(), a.Version)
+	}
 	r := fleet.Build(setup, c.Account, status, source, us, a.Now())
 	r.MovedTo = movedTo
 	if status == fleet.StatusActive && cfg.CostExport.Bucket != "" {

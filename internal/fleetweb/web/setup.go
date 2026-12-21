@@ -30,6 +30,17 @@ type setting struct {
 	Codes []string `json:"codes,omitempty"`
 }
 
+// appliedByView is one row in the setup page's "Last applied by" table (global and group admins only).
+type appliedByView struct {
+	Identity  string           `json:"identity"`
+	Role      principalDisplay `json:"-"`
+	ARN       string           `json:"arn"`
+	Account   string           `json:"account"`
+	AppliedAt time.Time        `json:"applied_at"`
+	Ago       string           `json:"-"`
+	Version   string           `json:"version,omitempty"`
+}
+
 // setupCharts is the daily spend chart on a setup's page.
 type setupCharts struct {
 	Series   []series      `json:"series"`
@@ -45,15 +56,16 @@ type setupPage struct {
 	// CompareAuto is true when the compare month is the default one.
 	CompareAuto bool `json:"-"`
 	// AccountName is the account's configured name.
-	AccountName string      `json:"account_name,omitempty"`
-	Groups      []string    `json:"groups,omitempty"`
-	Status      status      `json:"status"`
-	Charts      setupCharts `json:"charts"`
-	Regions     []breakRow  `json:"regions"`
-	Models      []breakRow  `json:"models"`
-	Products    []breakRow  `json:"products"`
-	Users       []userView  `json:"users"`
-	Config      []setting   `json:"config"`
+	AccountName string          `json:"account_name,omitempty"`
+	Groups      []string        `json:"groups,omitempty"`
+	Status      status          `json:"status"`
+	Charts      setupCharts     `json:"charts"`
+	Regions     []breakRow      `json:"regions"`
+	Models      []breakRow      `json:"models"`
+	Products    []breakRow      `json:"products"`
+	Users       []userView      `json:"users"`
+	Config      []setting       `json:"config"`
+	AppliedBy   []appliedByView `json:"applied_by,omitempty"`
 	// NoRegion is the onboarded users without a region this month: no calls yet, or a report from
 	// apply, which doesn't read the cost export.
 	NoRegion int `json:"no_region"`
@@ -256,6 +268,19 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		p.Active = n
 	}
 	p.Config = configOf(r, exportReaders(r, v.Reports))
+	for _, ap := range r.AppliedBy {
+		pd := formatPrincipal(ap.ARN, false)
+		pd.ARN = ap.ARN
+		p.AppliedBy = append(p.AppliedBy, appliedByView{
+			Identity:  ap.Identity,
+			Role:      pd,
+			ARN:       ap.ARN,
+			Account:   arnAccount(ap.ARN),
+			AppliedAt: ap.AppliedAt,
+			Ago:       ago(now, ap.AppliedAt),
+			Version:   ap.Version,
+		})
+	}
 	if p.NoRegion > 0 {
 		apply := ""
 		if r.Source == "apply" {

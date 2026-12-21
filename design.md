@@ -746,7 +746,13 @@ role to the account (`fleet account set`, below).
     user's role, else the setup's).
   - `include_emails`, and unless it is false, each user's email, personal role name (so a user
     signed in to the web app finds their own row), kind, product, set up, paused, budget spend and
-    limit, and regions called from.
+    limit, regions called from, and `applied_by` (up to 5 recent `apply`/`move`/`uninstall` callers:
+    STS session name or IAM user name, canonical role/user ARN, timestamp and CLI version; newest
+    first, deduplicated by identity, carried in `REPORT_SETUP` with idempotent timestamp comparison
+    on no-op applies, informational only and never used for access control). In the web app,
+    `data.Snapshot.For` strips `applied_by` server-side per report unless the report is covered by
+    global or group access, so account admins, setup admins and Bedrock users never receive it in
+    HTML, JSON or CSV.
   - `include_emails` defaults to true (`config.Report.Emails`); it was false before, so an upgraded
     setup starts sending emails on its next `apply`. `REPORT_SETUP` always carries `include_emails`,
     so `export` can tell an explicit `false` (kept) from an older Lambda's missing one (left unset,

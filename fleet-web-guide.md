@@ -582,8 +582,9 @@ group admins; `(no group)` for the rest). Each shows the change against the comp
 top 10, with **View all**.
 
 **Setups**: groups, status, users, spend, change, forecast (current month only) and last report,
-with search, sort and CSV. Setups removed before this month are left out, but count in the sums.
-Filtering by one group adds a strip with its members and admins.
+with search, sort and CSV (for global and group admins, the CSV also includes a `LAST APPLIED BY`
+column for setups covered by global or group access). Setups removed before this month are left out,
+but count in the sums. Filtering by one group adds a strip with its members and admins.
 
 ### A setup's page
 
@@ -591,6 +592,11 @@ Filtering by one group adds a strip with its members and admins.
 outlined), where its users call from, its models, and its configuration from the last report:
 version, region, models, limits, alerts, web search, e-mails, and for a shared cost export
 `Cost export: read by <readers>` (on the owner's page) or `shared with <owner>` (on a reader's).
+For global and group admins (on setups covered by global or group access when `include_emails` is
+on), it also shows a **Last applied by** table listing up to 5 recent callers of `bedrock-admin
+apply`/`move`/`uninstall` (session/user identity, role/principal, account, time and CLI version;
+informational only, never used for access decisions). Account admins, setup admins and Bedrock users
+never see `applied_by` in HTML, JSON or CSV responses (it is stripped server-side).
 Then its users, with their regions, status, spend, share of their limit and forecast. A setup
 outside your scope is a 404, like one that doesn't exist.
 

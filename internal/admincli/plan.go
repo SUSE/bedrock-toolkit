@@ -44,7 +44,7 @@ func accountConflicts(p *plan.Plan) []string {
 // accountEnv is the account setup as this bedrock-admin wants it; plan, apply, doctor and uninstall
 // must agree on it (the Lambda's settings include the version). out gets progress, or nil.
 func (a *App) accountEnv(cfg *config.Config, c *awsx.Clients, out io.Writer) *account.Env {
-	return &account.Env{C: c, Cfg: cfg, Out: out, Dir: ".", Version: a.Version}
+	return &account.Env{C: c, Cfg: cfg, Out: out, Dir: ".", Version: a.Version, Now: a.Now}
 }
 
 // buildPlan observes the account and the users.

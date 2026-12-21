@@ -412,6 +412,50 @@ func TestWriteFleetHiddenNote(t *testing.T) {
 	}
 }
 
+func TestWriteFleetShowAppliedBy(t *testing.T) {
+	now := time.Date(2026, 12, 21, 11, 42, 0, 0, time.UTC)
+	yes, no := true, false
+	t.Run("lists all entries", func(t *testing.T) {
+		var out bytes.Buffer
+		r := fleet.Report{
+			Account: "671343804549", ID: "kernelcorearch", Region: "us-east-1", Version: "v2.7.1",
+			Status: fleet.StatusActive, Source: "lambda", ReportedAt: now.Add(-2 * time.Hour),
+			Month: "2026-12", IncludeEmails: &yes,
+			AppliedBy: []fleet.Applier{
+				{Identity: "mbenes@suse.com", ARN: "arn:aws:iam::671343804549:role/AWSReservedSSO_AWSAdministratorAccess_7a4c2f9e", AppliedAt: now.Add(-2 * time.Hour), Version: "v2.7.1"},
+				{Identity: "ci-bot", ARN: "arn:aws:iam::671343804549:user/ops/ci-bot", AppliedAt: now.Add(-72 * time.Hour), Version: "v2.7.1"},
+			},
+		}
+		if err := writeFleetShow(&App{Base: &cliapp.Base{Out: &out}}, fleet.Detail(r, nil, nil, "2026-12", "2026-11", now), "", now); err != nil {
+			t.Fatal(err)
+		}
+		s := out.String()
+		for _, want := range []string{
+			"Last applied by",
+			"mbenes@suse.com (AWSAdministratorAccess (SSO), 2h ago, v2.7.1)",
+			"ci-bot (ci-bot (user), 3d ago, v2.7.1)",
+		} {
+			if !strings.Contains(s, want) {
+				t.Errorf("missing %q in:\n%s", want, s)
+			}
+		}
+	})
+	t.Run("include_emails false", func(t *testing.T) {
+		var out bytes.Buffer
+		r := fleet.Report{
+			Account: "111122223333", ID: "rancher-qa", Region: "eu-central-1", Version: "v2.7.1",
+			Status: fleet.StatusActive, Source: "lambda", ReportedAt: now.Add(-2 * time.Hour),
+			Month: "2026-12", IncludeEmails: &no,
+		}
+		if err := writeFleetShow(&App{Base: &cliapp.Base{Out: &out}}, fleet.Detail(r, nil, nil, "2026-12", "2026-11", now), "", now); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "not recorded (include_emails: false)") {
+			t.Errorf("missing include_emails note in:\n%s", out.String())
+		}
+	})
+}
+
 func TestFleetPinnedColumns(t *testing.T) {
 	r := fleet.Report{Account: "111111111111", ID: "team", Status: fleet.StatusActive, Users: fleet.Counts{Onboarded: 1},
 		People: []fleet.Person{{Email: "achen@example.com", Kind: fleet.KindSSO, Product: "longhorn", SetUp: true}}}

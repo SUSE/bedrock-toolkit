@@ -474,9 +474,12 @@ func (s *Snapshot) For(a Access) *View {
 		return v
 	}
 	seen := map[string]bool{}
-	keep := func(r fleet.Report) {
+	keep := func(r fleet.Report, keepAppliedBy bool) {
 		if k := fleet.Key(r.Account, r.ID); !seen[k] {
 			seen[k] = true
+			if !keepAppliedBy {
+				r.AppliedBy = nil
+			}
 			v.Reports = append(v.Reports, r)
 		}
 	}
@@ -486,7 +489,7 @@ func (s *Snapshot) For(a Access) *View {
 		}
 		v.Groups = append(v.Groups, g)
 		for _, r := range g.Keep(s.Reports) {
-			keep(r)
+			keep(r, true)
 		}
 	}
 	for _, m := range s.Accounts {
@@ -498,7 +501,7 @@ func (s *Snapshot) For(a Access) *View {
 	for _, r := range s.Reports {
 		matchesReport := func(t string) bool { return fleet.ContainsSetup(t, r.Account, r.ID) }
 		if slices.ContainsFunc(a.Accounts, matchesReport) || slices.ContainsFunc(a.SetupAdmins, matchesReport) {
-			keep(r)
+			keep(r, false)
 		}
 	}
 	sort.Slice(v.Reports, func(i, j int) bool {

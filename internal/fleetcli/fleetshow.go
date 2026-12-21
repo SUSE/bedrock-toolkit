@@ -114,7 +114,7 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 		limit = fmt.Sprintf("$%.2f a month, paused at %d%%", r.Defaults.LimitUSD, r.Defaults.PauseAtPercent)
 	}
 	a.Printf("%s\n", title)
-	writeTabs(a, nil, [][]string{
+	summaryRows := [][]string{
 		{"  Status", fmt.Sprintf("%s, reported %s (%s)", status, ago(now, r.ReportedAt), r.Source)},
 		{"  Region", cmpOr(r.Region, "-")},
 		{"  Version", cmpOr(r.Version, "-")},
@@ -125,7 +125,20 @@ func writeFleetShow(a *App, d fleet.SetupDetail, name string, now time.Time) err
 		{"  Default limit", limit},
 		{"  Users", r.Users.Text()},
 		{"  Budget spend", fmt.Sprintf("$%.2f in %s", r.SpendUSD, cmpOr(r.Month, "-"))},
-	})
+	}
+	switch {
+	case len(r.AppliedBy) > 0:
+		for i, ap := range r.AppliedBy {
+			lbl := "  "
+			if i == 0 {
+				lbl = "  Last applied by"
+			}
+			summaryRows = append(summaryRows, []string{lbl, formatApplier(ap, now)})
+		}
+	case r.IncludeEmails != nil && !*r.IncludeEmails:
+		summaryRows = append(summaryRows, []string{"  Last applied by", "not recorded (include_emails: false)"})
+	}
+	writeTabs(a, nil, summaryRows)
 	a.Printf("\n")
 	if !d.Stats.HasUsage {
 		a.Printf("No daily usage from this setup for %s.\n", d.Month)
@@ -222,5 +235,42 @@ func writeShowDays(a *App, d fleet.SetupDetail) {
 	writeTabs(a, header, rows)
 	if slices.ContainsFunc(d.Days, func(d fleet.DayUsage) bool { return d.Partial }) {
 		a.Printf("* still being billed; AWS adds spend up to a day late.\n")
+	}
+}
+
+func formatApplier(ap fleet.Applier, now time.Time) string {
+	var parts []string
+	if p := shortARN(ap.ARN); p != "" {
+		parts = append(parts, p)
+	}
+	if !ap.AppliedAt.IsZero() {
+		parts = append(parts, ago(now, ap.AppliedAt))
+	}
+	if ap.Version != "" {
+		parts = append(parts, ap.Version)
+	}
+	if len(parts) == 0 {
+		return ap.Identity
+	}
+	return fmt.Sprintf("%s (%s)", ap.Identity, strings.Join(parts, ", "))
+}
+
+func shortARN(raw string) string {
+	parts := strings.SplitN(strings.TrimSpace(raw), ":", 6)
+	if len(parts) < 6 {
+		return raw
+	}
+	res := parts[5]
+	switch {
+	case strings.HasPrefix(res, "role/"):
+		name := res[strings.LastIndex(res, "/")+1:]
+		if ps := (fleet.Caller{Kind: "role", Name: name}).PermissionSet(); ps != "" {
+			return ps + " (SSO)"
+		}
+		return name
+	case strings.HasPrefix(res, "user/"):
+		return res[strings.LastIndex(res, "/")+1:] + " (user)"
+	default:
+		return res
 	}
 }

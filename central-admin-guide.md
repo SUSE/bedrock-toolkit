@@ -556,6 +556,7 @@ changes the default. You can't change a group: ask the central admin.
 | `products` | Per product (each user's, else the setup's): `product`, `users` counts, `spend_usd` |
 | `include_emails` | The setup's `include_emails` (missing from older versions' reports) |
 | `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
+| `applied_by` | Unless `include_emails: false`: up to 5 recent `bedrock-admin apply`/`move`/`uninstall` callers (`identity`, `arn`, `applied_at`, `version`), newest first. Shown in `bedrock-fleet show` (and `--json`), and in the fleet web app to global and group admins only. Informational only; never used for access decisions |
 | `shared_with` | Optional: `cost_export.shared_with` when this setup reads another setup's cost export |
 | `data_retention` | The setup's `data_retention:` at its last `apply`: `none in every region`, `none in <regions>` or `unmanaged` (missing from older versions' reports, shown as `unknown`). A successful `apply` means those regions were at `none` then. |
 | `export_readers` | Optional: other live setups in the account reading this setup's cost export (filled by `apply`; the fleet web app also merges active `shared_with` reports in the same account) |

@@ -207,6 +207,10 @@ type Setup struct {
 	// AdminRoles are the recent IAM role or user ARNs that ran bedrock-admin apply for this setup,
 	// newest first. Carried in REPORT_SETUP so daily Lambda reports preserve them.
 	AdminRoles []string `json:"admin_roles,omitempty"`
+	// AppliedBy records the recent callers (STS session name or IAM user name, ARN, time, version)
+	// that ran bedrock-admin apply/move/uninstall, newest first, when include_emails is on.
+	// Informational only; carried in REPORT_SETUP so daily Lambda reports preserve it.
+	AppliedBy []Applier `json:"applied_by,omitempty"`
 }
 
 // Display returns DisplayID when set, else ID.
@@ -290,6 +294,10 @@ type Report struct {
 	// AdminRoles are the recent IAM role or user ARNs that ran bedrock-admin apply for this setup,
 	// newest first. Absent in reports from older versions.
 	AdminRoles []string `json:"admin_roles,omitempty"`
+	// AppliedBy records the recent callers (STS session name or IAM user name, ARN, time, version)
+	// that ran bedrock-admin apply/move/uninstall, newest first, when include_emails is on.
+	// Informational only; visible only to global and group admins in the fleet web app.
+	AppliedBy []Applier `json:"applied_by,omitempty"`
 }
 
 // ProductSummary is one product's users and spend in a report.
@@ -343,11 +351,15 @@ func Build(s Setup, account, status, source string, us []User, now time.Time) Re
 	if s.DisplayID != "" && s.DisplayID != s.ID {
 		displayID = s.DisplayID
 	}
+	var appliedBy []Applier
+	if s.IncludeEmails && len(s.AppliedBy) > 0 {
+		appliedBy = append([]Applier(nil), s.AppliedBy...)
+	}
 	r := Report{Schema: SchemaVersion, Account: account, ID: s.ID, DisplayID: displayID, Region: s.Region, Version: s.Version, Product: s.Product, Status: status,
 		Source: source, ReportedAt: now.UTC().Truncate(time.Second), Defaults: s.Defaults, Models: s.Models,
 		WebSearch: s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product),
 		IncludeEmails: &s.IncludeEmails, SharedWith: s.SharedWith, DataRetention: s.DataRetention,
-		AdminRoles: append([]string(nil), s.AdminRoles...)}
+		AdminRoles: append([]string(nil), s.AdminRoles...), AppliedBy: appliedBy}
 	for _, u := range us {
 		r.SpendUSD += u.SpendUSD
 		if s.IncludeEmails {

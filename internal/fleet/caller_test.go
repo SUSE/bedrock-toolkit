@@ -1,6 +1,9 @@
 package fleet
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestParseCaller(t *testing.T) {
 	for arn, want := range map[string]Caller{
@@ -181,5 +184,50 @@ func TestAdminRoles(t *testing.T) {
 	cWild, _ := ParseCaller("arn:aws:sts::111122223333:assumed-role/TeamOther/alice")
 	if m := MatchAdminRole(roles, "111122223333", cWild); m != "" {
 		t.Errorf("wildcard entry should not match: got %q", m)
+	}
+}
+
+func TestAppliedBy(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 500, time.UTC)
+	ap, ok := ApplierFromCaller("arn:aws:sts::671343804549:assumed-role/AWSReservedSSO_AWSAdministratorAccess_7a4c2f9e/mbenes@suse.com", t0, "v2.7.1")
+	if !ok || ap.Identity != "mbenes@suse.com" || ap.ARN != "arn:aws:iam::671343804549:role/AWSReservedSSO_AWSAdministratorAccess_7a4c2f9e" || !ap.AppliedAt.Equal(t0.Truncate(time.Second)) || ap.Version != "v2.7.1" {
+		t.Fatalf("ApplierFromCaller SSO = (%+v, %v)", ap, ok)
+	}
+	uap, ok := ApplierFromCaller("arn:aws:iam::671343804549:user/ops/ci-bot", t0, "v2.7.1")
+	if !ok || uap.Identity != "ci-bot" || uap.ARN != "arn:aws:iam::671343804549:user/ops/ci-bot" {
+		t.Fatalf("ApplierFromCaller user = (%+v, %v)", uap, ok)
+	}
+	if _, ok := ApplierFromCaller("arn:aws:iam::671343804549:root", t0, "v2.7.1"); ok {
+		t.Error("root caller must be skipped")
+	}
+
+	// MergeAppliedBy: newest first, deduped by identity, drops invalid, caps at MaxAppliedBy.
+	prev := []Applier{
+		{Identity: "a@example.com", ARN: "arn:aws:iam::111122223333:role/R1", AppliedAt: t0.Add(-5 * time.Hour), Version: "v2.7.0"},
+		{Identity: "b@example.com", ARN: "arn:aws:iam::111122223333:role/R1", AppliedAt: t0.Add(-4 * time.Hour), Version: "v2.7.0"},
+		{Identity: "bad", ARN: "arn:aws:iam::111122223333:root", AppliedAt: t0.Add(-3 * time.Hour)},
+		{Identity: "c@example.com", ARN: "arn:aws:iam::111122223333:role/R1", AppliedAt: t0.Add(-2 * time.Hour)},
+		{Identity: "d@example.com", ARN: "arn:aws:iam::111122223333:role/R1", AppliedAt: t0.Add(-time.Hour)},
+		{Identity: "e@example.com", ARN: "arn:aws:iam::111122223333:role/R1", AppliedAt: t0.Add(-30 * time.Minute)},
+	}
+	got := MergeAppliedBy(prev, "arn:aws:sts::111122223333:assumed-role/R2/b@example.com", t0, "v2.7.1")
+	if len(got) != MaxAppliedBy || got[0].Identity != "b@example.com" || got[0].ARN != "arn:aws:iam::111122223333:role/R2" || got[0].Version != "v2.7.1" || got[4].Identity != "e@example.com" {
+		t.Fatalf("MergeAppliedBy dedup = %+v", got)
+	}
+	got = MergeAppliedBy(got, "arn:aws:sts::111122223333:assumed-role/R2/f@example.com", t0.Add(time.Minute), "v2.7.1")
+	if len(got) != MaxAppliedBy || got[0].Identity != "f@example.com" || got[4].Identity != "d@example.com" {
+		t.Fatalf("MergeAppliedBy cap = %+v", got)
+	}
+
+	// Build honors IncludeEmails for AppliedBy.
+	sOn := Setup{ID: "x", Region: "us-east-1", Version: "v2.7.1", IncludeEmails: true, AppliedBy: got[:1]}
+	rOn := Build(sOn, "111122223333", StatusActive, "apply", nil, t0)
+	if len(rOn.AppliedBy) != 1 || rOn.AppliedBy[0].Identity != "f@example.com" {
+		t.Fatalf("Build include_emails=true: AppliedBy=%+v", rOn.AppliedBy)
+	}
+	sOff := Setup{ID: "x", Region: "us-east-1", Version: "v2.7.1", IncludeEmails: false, AppliedBy: got[:1]}
+	rOff := Build(sOff, "111122223333", StatusActive, "apply", nil, t0)
+	if len(rOff.AppliedBy) != 0 {
+		t.Fatalf("Build include_emails=false must omit AppliedBy: got %+v", rOff.AppliedBy)
 	}
 }

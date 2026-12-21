@@ -48,6 +48,15 @@
 </div>
 </section>
 
+{{if $p.AppliedBy}}
+<section id="applied-by" class="card section">
+<div class="chead"><div><h3>Last applied by</h3><div class="hint">Most recent callers of <code>bedrock-admin apply</code> / <code>move</code> / <code>uninstall</code> (max 5). Informational only — session names are not used for access control.</div></div></div>
+<div class="scroll"><table><thead><tr><th>Identity</th><th>Role / principal</th><th>Account</th><th>Applied</th><th>Version</th></tr></thead><tbody>
+{{range $p.AppliedBy}}<tr><td class="key" title="{{.Identity}}">{{.Identity}}</td><td>{{template "principal" .Role}}</td><td>{{if .Account}}<code>{{.Account}}</code>{{else}}—{{end}}</td><td{{if not .AppliedAt.IsZero}} title="{{.AppliedAt.UTC.Format "2006-01-02 15:04 UTC"}}"{{end}}>{{.Ago}}{{if not .AppliedAt.IsZero}} <span class="hint">· {{.AppliedAt.UTC.Format "Jan 2 15:04 UTC"}}</span>{{end}}</td><td>{{if .Version}}<code>{{.Version}}</code>{{else}}—{{end}}</td></tr>{{end}}
+</tbody></table></div>
+</section>
+{{end}}
+
 <div class="grid c12">
 <section id="config" class="card"><div class="chead"><h3>Configuration</h3><span class="hint">from the last report</span></div>
 <dl>{{range $p.Config}}<dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{end}}{{range .Codes}}<code>{{.}}</code>{{end}}</dd>{{end}}</dl></section>

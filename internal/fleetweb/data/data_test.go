@@ -587,3 +587,53 @@ func TestSetupAdminFromApply(t *testing.T) {
 		t.Fatalf("default pattern on ViewFleet: got %+v deny=%q", got, deny)
 	}
 }
+
+func TestSnapshotForAppliedByStripping(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	apA := []fleet.Applier{{Identity: "alice@example.com", ARN: "arn:aws:iam::111122223333:role/Admin", AppliedAt: t0, Version: "v2.7.1"}}
+	apB := []fleet.Applier{{Identity: "bob@example.com", ARN: "arn:aws:iam::444455556666:role/Admin", AppliedAt: t0, Version: "v2.7.1"}}
+	snap := &Snapshot{
+		Reports: []fleet.Report{
+			{Schema: 1, Account: "111122223333", ID: "a1", AppliedBy: apA},
+			{Schema: 1, Account: "444455556666", ID: "b1", AppliedBy: apB},
+		},
+		Groups: []fleet.Group{{Schema: 1, Name: "team-a", Members: []string{"111122223333/a1"}}},
+	}
+
+	// Global admin keeps AppliedBy on all reports.
+	vGlobal := snap.For(Access{Global: true})
+	if len(vGlobal.Reports) != 2 || len(vGlobal.Reports[0].AppliedBy) != 1 || len(vGlobal.Reports[1].AppliedBy) != 1 {
+		t.Fatalf("global should see all AppliedBy: %+v", vGlobal.Reports)
+	}
+	// Group admin keeps AppliedBy on group-matched reports.
+	vGroup := snap.For(Access{Groups: []string{"team-a"}})
+	if len(vGroup.Reports) != 1 || len(vGroup.Reports[0].AppliedBy) != 1 || vGroup.Reports[0].AppliedBy[0].Identity != "alice@example.com" {
+		t.Fatalf("group admin should see AppliedBy on group setups: %+v", vGroup.Reports)
+	}
+	// Account admin has AppliedBy stripped.
+	vAcct := snap.For(Access{Accounts: []string{"444455556666"}})
+	if len(vAcct.Reports) != 1 || len(vAcct.Reports[0].AppliedBy) != 0 {
+		t.Fatalf("account admin must not see AppliedBy: %+v", vAcct.Reports)
+	}
+	// Setup admin has AppliedBy stripped.
+	vSetup := snap.For(Access{SetupAdmins: []string{"111122223333/a1"}})
+	if len(vSetup.Reports) != 1 || len(vSetup.Reports[0].AppliedBy) != 0 {
+		t.Fatalf("setup admin must not see AppliedBy: %+v", vSetup.Reports)
+	}
+	// Hybrid caller (group team-a for a1 + account 444455556666 for b1 outside team-a):
+	// keeps AppliedBy for a1, strips AppliedBy for b1.
+	vHybrid := snap.For(Access{Groups: []string{"team-a"}, Accounts: []string{"444455556666"}})
+	if len(vHybrid.Reports) != 2 {
+		t.Fatalf("hybrid reports len=%d", len(vHybrid.Reports))
+	}
+	if len(vHybrid.Reports[0].AppliedBy) != 1 || vHybrid.Reports[0].AppliedBy[0].Identity != "alice@example.com" {
+		t.Errorf("hybrid should keep AppliedBy on group-matched a1: %+v", vHybrid.Reports[0].AppliedBy)
+	}
+	if len(vHybrid.Reports[1].AppliedBy) != 0 {
+		t.Errorf("hybrid must strip AppliedBy on account-only b1: %+v", vHybrid.Reports[1].AppliedBy)
+	}
+	// Underlying snapshot must remain unmodified.
+	if len(snap.Reports[1].AppliedBy) != 1 {
+		t.Errorf("Snapshot.Reports was mutated: %+v", snap.Reports[1].AppliedBy)
+	}
+}

@@ -550,7 +550,7 @@ func buildMonthView(v *data.View, q query, reports []fleet.Report, groups []flee
 		m, _ := settleMonth(v.Usage, reports, cur, func(string) string { return "/groups" })
 		return byGroup(groups, reports, usageOf(v.Usage[m], reports), m, cur, q.names, v.Access.Global, q.viewerAccount, q.csrf), nil
 	}
-	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now), nil
+	return bySetup(reports, usageOf(v.Usage[cur], reports), usageOf(v.Usage[prevMonth(cur)], reports), q, now, v.Access.Global || len(v.Access.Groups) > 0), nil
 }
 
 // pick is the part of the usage the products and spend views keep.
@@ -565,7 +565,7 @@ func build(v *data.View, q query, now time.Time) (result, error) {
 	return res, sortTable(&res, q)
 }
 
-func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q query, now time.Time) result {
+func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q query, now time.Time, showAppliedBy bool) result {
 	month := now.UTC().Format("2006-01")
 	compare := prevMonth(month)
 	reports, hidden := fleet.HideRemoved(reports, month)
@@ -588,8 +588,11 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 	if fleet.SortReports(reports, q.Sort, stats) != nil { // a column key: sortTable sorts
 		_ = fleet.SortReports(reports, "spend", stats)
 	}
-	res := result{Title: viewTitles["setup"], Subtitle: viewSubtitles["setup"],
-		CSVHeader: []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "FORECAST (USD)", "VS " + compare, "MONTH", "REPORTED", "STATUS"}}
+	csvHeader := []string{"ACCOUNT", "ID", "REGION", "VERSION", "PRODUCTS", "ONBOARDED", "SET UP", "PAUSED", "ACTIVE", "SPEND (USD)", "FORECAST (USD)", "VS " + compare, "MONTH", "REPORTED", "STATUS"}
+	if showAppliedBy {
+		csvHeader = append(csvHeader, "LAST APPLIED BY")
+	}
+	res := result{Title: viewTitles["setup"], Subtitle: viewSubtitles["setup"], CSVHeader: csvHeader}
 	t := table{Header: []string{"Setup", "Status", "Region", "Version", "Products", "Onboarded", "Set up", "Paused", "Active", "Spend (USD)", "Forecast", "vs " + shortMonth(compare), "Reported"}}
 	for _, r := range reports {
 		k := fleet.Key(r.Account, r.ID)
@@ -615,6 +618,13 @@ func bySetup(reports []fleet.Report, us, prev map[string]*usage.FleetUsage, q qu
 		row := []string{r.Account, r.Display(), r.Region, r.Version, products, fmt.Sprint(r.Users.Onboarded),
 			fmt.Sprint(r.Users.SetUp), fmt.Sprint(r.Users.Paused), csvActive, usd(r.SpendUSD), csvForecast, csvVs, r.Month,
 			r.ReportedAt.UTC().Format("2006-01-02 15:04"), r.Status}
+		if showAppliedBy {
+			var ids []string
+			for _, ap := range r.AppliedBy {
+				ids = append(ids, ap.Identity)
+			}
+			row = append(row, strings.Join(ids, ", "))
+		}
 		if len(q.names) > 0 {
 			row = append([]string{q.names[r.Account]}, row...)
 		}
