@@ -60,6 +60,26 @@ func (i awsReportInspector) FilterLogEvents(ctx context.Context, params *cloudwa
 	return i.c.Logs.FilterLogEvents(ctx, params, optFns...)
 }
 
+// centralReportOffCheck emits an informational OK check when report: is not configured so
+// setup admins see why the setup won't appear in the fleet view without failing or warning.
+func centralReportOffCheck(cfg *config.Config) Check {
+	file := cfg.Path
+	if file == "" {
+		file = "bedrock.yaml"
+	}
+	detail := fmt.Sprintf("off (no report: in %s); the fleet view won't show this setup", file)
+	if cfg.CostExport.SharedWith != "" {
+		detail = fmt.Sprintf("off (no report: in %s); sharing %s's cost export doesn't share its central report, so the fleet view won't show this setup",
+			file, cfg.CostExport.SharedWith)
+	}
+	return Check{
+		Name:   "central report",
+		OK:     true,
+		Detail: detail,
+		Fix:    fmt.Sprintf("to enable, run bedrock-admin configure -f %s --report-bucket <bucket> --report-region <region>, then bedrock-admin apply", file),
+	}
+}
+
 // centralReportChecks runs read-only checks for central fleet reporting when report: is configured.
 func centralReportChecks(ctx context.Context, cfg *config.Config, accountID string, insp reportInspector, now time.Time) []Check {
 	cfgCheck := centralReportConfigCheck(cfg)

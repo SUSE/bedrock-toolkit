@@ -1,6 +1,7 @@
 package admincli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/SUSE/bedrock-toolkit/internal/account"
+	"github.com/SUSE/bedrock-toolkit/internal/cli"
 	"github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
@@ -398,6 +400,59 @@ func TestCentralReportUploadLogs(t *testing.T) {
 		}
 		if len(insp.logInputs) != 1 || len(insp.logInputs[0].LogStreamNames) != 0 {
 			t.Errorf("expected unfiltered FilterLogEvents fallback, got: %+v", insp.logInputs)
+		}
+	})
+}
+
+func TestCentralReportOffCheck(t *testing.T) {
+	t.Run("without shared_with", func(t *testing.T) {
+		cfg := &config.Config{ID: "acme", Region: "us-east-1", Path: "bedrock-acme.yaml"}
+		ch := centralReportOffCheck(cfg)
+		if ch.Name != "central report" || !ch.OK || ch.Warn {
+			t.Fatalf("unexpected check metadata: %+v", ch)
+		}
+		if !strings.Contains(ch.Detail, "off (no report: in bedrock-acme.yaml)") ||
+			!strings.Contains(ch.Detail, "fleet view won't show this setup") {
+			t.Errorf("unexpected detail: %q", ch.Detail)
+		}
+		if strings.Contains(ch.Detail, "cost export") {
+			t.Errorf("should not mention cost export without shared_with: %q", ch.Detail)
+		}
+		if !strings.Contains(ch.Fix, "bedrock-admin configure -f bedrock-acme.yaml --report-bucket <bucket> --report-region <region>") ||
+			!strings.Contains(ch.Fix, "bedrock-admin apply") {
+			t.Errorf("unexpected fix: %q", ch.Fix)
+		}
+
+		var buf bytes.Buffer
+		if err := cli.PrintChecks(&buf, []Check{ch}, false, false); err != nil {
+			t.Fatalf("PrintChecks failed: %v", err)
+		}
+		out := buf.String()
+		if !strings.Contains(out, "ok    central report:") || !strings.Contains(out, "      fix: ") || !strings.Contains(out, "\nAll checks passed.\n") {
+			t.Errorf("unexpected rendered output:\n%s", out)
+		}
+		if strings.Contains(out, "warning") {
+			t.Errorf("should not emit warning summary:\n%s", out)
+		}
+	})
+
+	t.Run("with cost_export.shared_with", func(t *testing.T) {
+		cfg := &config.Config{
+			ID:         "team6",
+			Region:     "us-east-1",
+			CostExport: config.CostExport{SharedWith: "team1"},
+		}
+		ch := centralReportOffCheck(cfg)
+		if ch.Name != "central report" || !ch.OK || ch.Warn {
+			t.Fatalf("unexpected check metadata: %+v", ch)
+		}
+		if !strings.Contains(ch.Detail, "off (no report: in bedrock.yaml)") ||
+			!strings.Contains(ch.Detail, "sharing team1's cost export doesn't share its central report") {
+			t.Errorf("unexpected detail: %q", ch.Detail)
+		}
+		if !strings.Contains(ch.Fix, "bedrock-admin configure -f bedrock.yaml --report-bucket <bucket> --report-region <region>") ||
+			!strings.Contains(ch.Fix, "bedrock-admin apply") {
+			t.Errorf("unexpected fix: %q", ch.Fix)
 		}
 	})
 }

@@ -54,7 +54,7 @@ func PrintChecks(w io.Writer, checks []Check, asJSON, quiet bool) error {
 				fmt.Fprintf(w, ": %s", c.Detail)
 			}
 			fmt.Fprintln(w)
-			if (!c.OK || c.Warn) && c.Fix != "" {
+			if c.Fix != "" {
 				fmt.Fprintf(w, "      fix: %s\n", c.Fix)
 			}
 		}

@@ -191,6 +191,8 @@ func (a *App) doctor(ctx context.Context) []Check {
 	out = append(out, a.exportData(ctx, cfg, c))
 	if cfg.Report.Enabled() {
 		out = append(out, centralReportChecks(ctx, cfg, c.Account, awsReportInspector{c}, a.Time())...)
+	} else {
+		out = append(out, centralReportOffCheck(cfg))
 	}
 	// Every model of the setup: models: and the baseline, each from a region that offers it.
 	for _, m := range cfg.EnableModels() {

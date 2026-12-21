@@ -147,6 +147,7 @@ bedrock-admin doctor
 | `permissions` | It could read every part of the account setup |
 | `Step 1.1` to `Step 1.9` | Each account setup item is in place (one line per item, as in `plan`) |
 | `cost export data` | The export has delivered files, and the newest is less than 48 hours old |
+| `central report` | When `report:` is not set: `ok` noting central reporting is off (and when `cost_export.shared_with` is set, that sharing a cost export doesn't share its central report), with the `configure` and `apply` commands to enable it |
 | `central report config` | When `report:` is set: `report.bucket` and `report.region` are configured |
 | `central report lambda` | When `report:` is set: the daily Lambda's `REPORT_SETUP` matches `report.bucket` / `report.region` and the `bedrock-daily-<id>` schedule is enabled and targets it (read-only; warns if `lambda:GetFunction` or `scheduler:GetSchedule` is denied) |
 | `central report role` | When `report:` is set: the Lambda role's inline policy allows `s3:PutObject` on `arn:aws:s3:::<bucket>/<account>/*` (read-only; warns if `iam:GetRolePolicy` is denied) |
@@ -416,7 +417,7 @@ users:                          # or: users: !include users.yaml
 | `name` (per user) | Overrides the name derived from the email (`achen@example.com` → `achen`). At most 30 characters, so the role name fits IAM's 64. The role is `bedrock-user-<id>-<name>`, the budget `bedrock-<id>-<name>`. |
 | `cost_export.bucket` | Default `bedrock-cur-<account>-<id>` (the `shared_with` id when set). |
 | `cost_export.name` | Export name. Default `bedrock-cur-<id>` (the `shared_with` id when set). |
-| `cost_export.shared_with` | Optional, for a new setup only. The id of another setup in the account whose cost export and bucket this setup reads instead of making its own, in any region; see [More than five setups in one account](#more-than-five-setups-in-one-account). Not with `cost_export.tags`. |
+| `cost_export.shared_with` | Optional, for a new setup only. The id of another setup in the account whose cost export and bucket this setup reads instead of making its own, in any region; see [More than five setups in one account](#more-than-five-setups-in-one-account). Doesn't share central reporting (each setup needs its own `report:` section). Not with `cost_export.tags`. |
 | `cost_export.snapshot_prefix` | Where the Lambda writes snapshots in the bucket. Default `bedrock-admin/snapshots`, or `bedrock-admin/snapshots-<id>` with `shared_with`. |
 | `cost_export.tags` | Optional. Extra tags on the cost export bucket and the daily run's Lambda `bedrock-monthly-unpause-<id>` and its two roles, for an org cleanup job that deletes untagged resources, for example `tags: {pcw_ignore: "1"}` (without the Lambda, usage stops reaching the central report). `apply` adds missing or changed tags (shown in `plan`) and never removes any. The schedules can't be tagged, so such a job may delete them; `apply` recreates them. At most 49; keys may not start with `aws:` or be `bedrock-admin:id`. |
 | `report.bucket`, `report.region` | Optional. The central report bucket and its region, from your central admin; see [Central reporting](#central-reporting-optional). Both or neither. |
@@ -1331,6 +1332,9 @@ cost_export:
   `apply` doesn't create or change the export or bucket; `plan` shows them as `shared with team1`.
 - **Each setup keeps its own files**: `team6` writes its snapshots to `bedrock-admin/snapshots-team6`
   (or its `snapshot_prefix`) and usage files under `bedrock-admin/usage/team6/`.
+- **Central reporting is per setup.** Sharing `team1`'s cost export doesn't share its central
+  report: each setup reports itself to `<account>/<id>.json` only when its own `bedrock.yaml` has a
+  `report:` section.
 - **Any region works.** The export covers the whole account, so `team6` can read `team1`'s even when
   their regions differ. Its snapshots and usage files are then stored in `team1`'s bucket region,
   which matters if a team's data must stay in a region, and its daily run reads across regions
@@ -1459,7 +1463,10 @@ setup first with `bedrock-admin doctor`, then check the central side with the ce
 
 #### Setup admin checks
 
-Run `bedrock-admin doctor` (read-only). When `report:` is configured in `bedrock.yaml`, it runs four
+Run `bedrock-admin doctor` (read-only). When `report:` is not set in `bedrock.yaml`, it prints one
+`ok` line (`central report: off …`) noting that the fleet view won't show this setup (and, when
+`cost_export.shared_with` is set, that sharing a cost export doesn't share its central report), with
+the `configure` and `apply` commands to turn it on. When `report:` is configured, it runs four
 checks:
 
 - **`central report config`**: verifies `report.bucket` and `report.region` are set in
@@ -1524,6 +1531,7 @@ When a setup's own checks pass (or its Lambda logs `AccessDenied`), check the ce
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| `central report: off` (`ok`) | No `report:` section in `bedrock.yaml` (sharing another setup's cost export via `cost_export.shared_with` doesn't share its central report) | Run `bedrock-admin configure -f <file> --report-bucket <bucket> --report-region <region>`, then `bedrock-admin apply` |
 | `central report config` `FAIL` | `report.bucket` or `report.region` missing in `bedrock.yaml` | Set both under `report:` in `bedrock.yaml` and run `bedrock-admin apply` |
 | `central report lambda` `FAIL` | Lambda not deployed, deployed with an older CLI (no `REPORT_SETUP`), wrong bucket/region, or `bedrock-daily-<id>` missing/disabled | Run `bedrock-admin apply` with the current CLI |
 | `central report role` `FAIL` | Lambda role inline policy doesn't allow `s3:PutObject` on `arn:aws:s3:::<bucket>/<account>/*` | Run `bedrock-admin apply` to update the Lambda role policy |
