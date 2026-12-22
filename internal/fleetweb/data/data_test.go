@@ -637,3 +637,45 @@ func TestSnapshotForAppliedByStripping(t *testing.T) {
 		t.Errorf("Snapshot.Reports was mutated: %+v", snap.Reports[1].AppliedBy)
 	}
 }
+
+func TestSnapshotForConfigSnapshotGlobalOnly(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	cfgA := &fleet.ConfigSnapshot{AppliedAt: t0, YAML: "id: a1\naccount: \"111122223333\"\n"}
+	cfgB := &fleet.ConfigSnapshot{AppliedAt: t0, YAML: "id: b1\naccount: \"444455556666\"\n"}
+	snap := &Snapshot{
+		Reports: []fleet.Report{
+			{Schema: 1, Account: "111122223333", ID: "a1", Config: cfgA},
+			{Schema: 1, Account: "444455556666", ID: "b1", Config: cfgB},
+		},
+		Groups: []fleet.Group{{Schema: 1, Name: "team-a", Members: []string{"111122223333/a1"}}},
+	}
+
+	// Global admin keeps Config on all reports.
+	vGlobal := snap.For(Access{Global: true})
+	if len(vGlobal.Reports) != 2 || vGlobal.Reports[0].Config == nil || vGlobal.Reports[1].Config == nil {
+		t.Fatalf("global admin should keep Config: %+v", vGlobal.Reports)
+	}
+
+	// Every non-global tier (group, account, setup admin, hybrid group+account) must have Config stripped.
+	for name, ac := range map[string]Access{
+		"group":   {Groups: []string{"team-a"}},
+		"account": {Accounts: []string{"444455556666"}},
+		"setup":   {SetupAdmins: []string{"111122223333/a1"}},
+		"hybrid":  {Groups: []string{"team-a"}, Accounts: []string{"444455556666"}},
+	} {
+		v := snap.For(ac)
+		if len(v.Reports) == 0 {
+			t.Fatalf("%s: expected at least one report", name)
+		}
+		for _, r := range v.Reports {
+			if r.Config != nil {
+				t.Errorf("%s admin must not receive Report.Config on %s/%s", name, r.Account, r.ID)
+			}
+		}
+	}
+
+	// Underlying snapshot must remain unmodified.
+	if snap.Reports[0].Config == nil || snap.Reports[1].Config == nil {
+		t.Errorf("Snapshot.Reports.Config was mutated")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -261,9 +262,20 @@ func IsPauseTopicArn(arn, account, id string) bool {
 		parts[3] != "" && parts[4] == account && parts[5] == policy.PauseTopicName(id)
 }
 
-// PauseThreshold returns the pause_at_percent threshold of the budget's SNS pause notification,
-// and whether such a notification exists.
-func (m *Manager) PauseThreshold(ctx context.Context, budget string) (int, bool, error) {
+// BudgetAlerts summarizes the pause and alert notifications configured on one budget.
+type BudgetAlerts struct {
+	PauseAtPercent int
+	HasPauseNotify bool
+	AlertAtPercent []int
+	Notify         []string
+}
+
+// BudgetNotifications reads the pause threshold, email alert thresholds, and email notification
+// recipients of budget in a single pass over its notifications.
+func (m *Manager) BudgetNotifications(ctx context.Context, budget string) (BudgetAlerts, error) {
+	var out BudgetAlerts
+	alertSet := map[int]bool{}
+	notifySet := map[string]bool{}
 	var token *string
 	for {
 		nr, err := m.Budgets.DescribeNotificationsForBudget(ctx, &budgets.DescribeNotificationsForBudgetInput{
@@ -271,9 +283,9 @@ func (m *Manager) PauseThreshold(ctx context.Context, budget string) (int, bool,
 		if err != nil {
 			var nf *btypes.NotFoundException
 			if errors.As(err, &nf) {
-				return 0, false, nil
+				return out, nil
 			}
-			return 0, false, err
+			return out, err
 		}
 		for _, n := range nr.Notifications {
 			if n.NotificationType != btypes.NotificationTypeActual ||
@@ -282,17 +294,28 @@ func (m *Manager) PauseThreshold(ctx context.Context, budget string) (int, bool,
 				(n.ThresholdType != btypes.ThresholdTypePercentage && n.ThresholdType != "") {
 				continue
 			}
+			pct := int(math.Round(n.Threshold))
+			hasEmail := false
 			var stoken *string
 			for {
 				sr, err := m.Budgets.DescribeSubscribersForNotification(ctx, &budgets.DescribeSubscribersForNotificationInput{
 					AccountId: aws.String(m.Account), BudgetName: aws.String(budget),
 					Notification: &n, NextToken: stoken})
 				if err != nil {
-					return 0, false, err
+					return out, err
 				}
 				for _, s := range sr.Subscribers {
-					if s.SubscriptionType == btypes.SubscriptionTypeSns && IsPauseTopicArn(aws.ToString(s.Address), m.Account, m.ID) {
-						return int(math.Round(n.Threshold)), true, nil
+					addr := aws.ToString(s.Address)
+					if s.SubscriptionType == btypes.SubscriptionTypeSns && IsPauseTopicArn(addr, m.Account, m.ID) {
+						if !out.HasPauseNotify {
+							out.PauseAtPercent = pct
+							out.HasPauseNotify = true
+						}
+						continue
+					}
+					if s.SubscriptionType == btypes.SubscriptionTypeEmail && addr != "" {
+						hasEmail = true
+						notifySet[addr] = true
 					}
 				}
 				if sr.NextToken == nil {
@@ -300,12 +323,31 @@ func (m *Manager) PauseThreshold(ctx context.Context, budget string) (int, bool,
 				}
 				stoken = sr.NextToken
 			}
+			if hasEmail {
+				alertSet[pct] = true
+			}
 		}
 		if nr.NextToken == nil {
-			return 0, false, nil
+			break
 		}
 		token = nr.NextToken
 	}
+	for p := range alertSet {
+		out.AlertAtPercent = append(out.AlertAtPercent, p)
+	}
+	sort.Ints(out.AlertAtPercent)
+	for addr := range notifySet {
+		out.Notify = append(out.Notify, addr)
+	}
+	sort.Strings(out.Notify)
+	return out, nil
+}
+
+// PauseThreshold returns the pause_at_percent threshold of the budget's SNS pause notification,
+// and whether such a notification exists.
+func (m *Manager) PauseThreshold(ctx context.Context, budget string) (int, bool, error) {
+	ba, err := m.BudgetNotifications(ctx, budget)
+	return ba.PauseAtPercent, ba.HasPauseNotify, err
 }
 
 // Status reads a user's current pause state, preferring SNS pause notifications and tag-based state

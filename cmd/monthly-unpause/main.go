@@ -29,6 +29,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
+	bedrockconfig "github.com/SUSE/bedrock-toolkit/internal/config"
 	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 	"github.com/SUSE/bedrock-toolkit/internal/pause"
 	"github.com/SUSE/bedrock-toolkit/internal/usage"
@@ -183,7 +184,7 @@ func daily(ctx context.Context) error {
 	// Next to the rows read, so a trend towards the limit shows before a run runs out of memory.
 	log.Printf("peak memory %d MB of %s MB", usage.PeakRSS()>>20, os.Getenv("AWS_LAMBDA_FUNCTION_MEMORY_SIZE"))
 	if setup != nil {
-		err = errors.Join(err, report(ctx, m, cfg, central, *setup, regions))
+		err = errors.Join(err, report(ctx, m, cfg, central, s3c, bucket, os.Getenv("SNAPSHOT_PREFIX"), *setup, regions))
 	}
 	return err
 }
@@ -206,14 +207,22 @@ func centralClient(cfg aws.Config, region string) *s3.Client {
 
 // report sends the setup's report; regions is each user's regions called from this month (by
 // lower-case email), from the cost export.
-func report(ctx context.Context, m *pause.Manager, cfg aws.Config, s3c *s3.Client, s fleet.Setup, regions map[string][]string) error {
+func report(ctx context.Context, m *pause.Manager, cfg aws.Config, centralS3, snapS3 *s3.Client, snapBucket, snapPrefix string, s fleet.Setup, regions map[string][]string) error {
 	us, err := fleet.Collect(ctx, m, iam.NewFromConfig(cfg))
 	if err != nil {
 		return err
 	}
 	fleet.SetRegions(us, regions)
+	if len(s.BaselineModels) == 0 {
+		s.BaselineModels = bedrockconfig.BaselineAllGeos()
+	}
 	r := fleet.Build(s, m.Account, fleet.StatusActive, fleet.SourceLambda, us, time.Now())
-	if err := fleet.Send(ctx, s3c, s.Bucket, r); err != nil {
+	if snap, err := fleet.ReadConfigSnapshot(ctx, snapS3, snapBucket, snapPrefix); err != nil {
+		log.Printf("warning: reading config snapshot: %v", err)
+	} else {
+		r.Config = snap
+	}
+	if err := fleet.Send(ctx, centralS3, s.Bucket, r); err != nil {
 		return err
 	}
 	log.Printf("sent s3://%s/%s (%s)", s.Bucket, fleet.Key(r.Account, r.ID), r.Users.Text())

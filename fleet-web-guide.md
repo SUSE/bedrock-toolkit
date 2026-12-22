@@ -590,15 +590,21 @@ but count in the sums. Filtering by one group adds a strip with its members and 
 
 `/setups/<account>/<id>` has its cards, spend by day against the compare month (forecast
 outlined), where its users call from, its models, and its configuration from the last report:
-version, region, models, limits, alerts, web search, e-mails, and for a shared cost export
-`Cost export: read by <readers>` (on the owner's page) or `shared with <owner>` (on a reader's).
+version, region, `models:` plus a collapsible **Baseline (N)** list of the version's built-in
+baseline models (`Baseline: not reported` for older reports), limits, alerts, web search, e-mails,
+and for a shared cost export `Cost export: read by <readers>` (on the owner's page) or `shared with
+<owner>` (on a reader's). Global admins also get a **Fields / YAML** toggle on the Configuration
+card showing the read-only `bedrock.yaml` snapshot as last applied (with timestamp and Copy button;
+emails redacted when `include_emails: false`). Group admins, account admins, setup admins and
+Bedrock users never see the YAML snapshot in HTML or JSON responses (it is stripped server-side).
 For global and group admins (on setups covered by global or group access when `include_emails` is
 on), it also shows a **Last applied by** table listing up to 5 recent callers of `bedrock-admin
 apply`/`move`/`uninstall` (session/user identity, role/principal, account, time and CLI version;
 informational only, never used for access decisions). Account admins, setup admins and Bedrock users
 never see `applied_by` in HTML, JSON or CSV responses (it is stripped server-side).
-Then its users, with their regions, status, spend, share of their limit and forecast. A setup
-outside your scope is a 404, like one that doesn't exist.
+Then its users, with their regions, status, spend, monthly limit (marking per-user overrides with a
+`custom` badge), share of their limit and forecast. A setup outside your scope is a 404, like one
+that doesn't exist.
 
 ### My usage
 

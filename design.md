@@ -746,13 +746,23 @@ role to the account (`fleet account set`, below).
     user's role, else the setup's).
   - `include_emails`, and unless it is false, each user's email, personal role name (so a user
     signed in to the web app finds their own row), kind, product, set up, paused, budget spend and
-    limit, regions called from, and `applied_by` (up to 5 recent `apply`/`move`/`uninstall` callers:
-    STS session name or IAM user name, canonical role/user ARN, timestamp and CLI version; newest
-    first, deduplicated by identity, carried in `REPORT_SETUP` with idempotent timestamp comparison
-    on no-op applies, informational only and never used for access control). In the web app,
-    `data.Snapshot.For` strips `applied_by` server-side per report unless the report is covered by
-    global or group access, so account admins, setup admins and Bedrock users never receive it in
+    limit, per-user overrides (`pause_at_percent`, `alert_at_percent`, `notify` when they differ
+    from `defaults`), regions called from, and `applied_by` (up to 5 recent `apply`/`move`/`uninstall`
+    callers: STS session name or IAM user name, canonical role/user ARN, timestamp and CLI version;
+    newest first, deduplicated by identity, carried in `REPORT_SETUP` with idempotent timestamp
+    comparison on no-op applies, informational only and never used for access control). In the web
+    app, `data.Snapshot.For` strips `applied_by` server-side per report unless the report is covered
+    by global or group access, so account admins, setup admins and Bedrock users never receive it in
     HTML, JSON or CSV.
+  - `baseline_models` (the version's built-in `config.BaselineAllGeos()` models allowed alongside
+    `models:`; omitted from the Lambda's `REPORT_SETUP` env var and filled in by `monthly-unpause`
+    from its own compiled `models.toml`) and `config` (`{applied_at, yaml}` snapshot of the
+    effective `bedrock.yaml`, with emails redacted when `include_emails: false`). To keep Lambda
+    environment variables well under AWS's 4 KB ceiling even with 100+ users, `apply` writes the
+    config snapshot to `<snapshot_prefix>/config.json` in the setup's own cost-export bucket and
+    `LambdaPermissions` grants `s3:GetObject` on that single key when central reporting is on (the
+    central bucket remains write-only). In the web app, `data.Snapshot.For` strips `config`
+    server-side for every non-global caller (group, account, setup-admin, and user tiers).
   - `include_emails` defaults to true (`config.Report.Emails`); it was false before, so an upgraded
     setup starts sending emails on its next `apply`. `REPORT_SETUP` always carries `include_emails`,
     so `export` can tell an explicit `false` (kept) from an older Lambda's missing one (left unset,

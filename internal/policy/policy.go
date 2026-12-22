@@ -285,8 +285,11 @@ func LambdaPermissions(region, account, id, bucket, snapshotPrefix, exportPrefix
 			"Resource": fmt.Sprintf("arn:aws:logs:%s:%s:log-group:/aws/lambda/%s:*", region, account, LambdaName(id))},
 	}
 	if reportBucket != "" {
-		s = append(s, stmt{"Sid": "CentralReport", "Effect": "Allow", "Action": "s3:PutObject",
-			"Resource": fmt.Sprintf("arn:aws:s3:::%s/%s/*", reportBucket, account)})
+		s = append(s,
+			stmt{"Sid": "CentralReport", "Effect": "Allow", "Action": "s3:PutObject",
+				"Resource": fmt.Sprintf("arn:aws:s3:::%s/%s/*", reportBucket, account)},
+			stmt{"Sid": "ReadConfigSnapshot", "Effect": "Allow", "Action": "s3:GetObject",
+				"Resource": fmt.Sprintf("arn:aws:s3:::%s/%s/config.json", bucket, snapshotPrefix)})
 	}
 	return document(s...)
 }

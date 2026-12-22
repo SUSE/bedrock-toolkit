@@ -91,6 +91,9 @@ func (e *Env) lambdaEnvWith(adminRoles []string, appliedBy []fleet.Applier) map[
 	}
 	if e.Cfg.Report.Enabled() {
 		s := fleet.SetupFrom(e.Cfg, e.Version)
+		// BaselineModels are compiled into the monthly-unpause binary too; omit from REPORT_SETUP
+		// so Lambda environment variables stay well under AWS's 4 KB ceiling.
+		s.BaselineModels = nil
 		s.AdminRoles = adminRoles
 		if s.IncludeEmails {
 			s.AppliedBy = appliedBy

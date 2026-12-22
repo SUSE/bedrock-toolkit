@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,13 +22,17 @@ type userView struct {
 	Status status `json:"status"`
 	// LimitPercent is the share of their limit spent; nil without a limit.
 	LimitPercent *float64 `json:"limit_percent,omitempty"`
+	// CustomLimit is true when the user's monthly limit differs from the setup's default.
+	CustomLimit bool `json:"custom_limit,omitempty"`
 }
 
 // setting is a line of the setup's configuration.
 type setting struct {
-	Label string   `json:"label"`
-	Value string   `json:"value,omitempty"`
-	Codes []string `json:"codes,omitempty"`
+	Label         string   `json:"label"`
+	Value         string   `json:"value,omitempty"`
+	Codes         []string `json:"codes,omitempty"`
+	Baseline      []string `json:"baseline,omitempty"`
+	BaselineEmpty string   `json:"baseline_empty,omitempty"`
 }
 
 // appliedByView is one row in the setup page's "Last applied by" table (global and group admins only).
@@ -56,16 +61,17 @@ type setupPage struct {
 	// CompareAuto is true when the compare month is the default one.
 	CompareAuto bool `json:"-"`
 	// AccountName is the account's configured name.
-	AccountName string          `json:"account_name,omitempty"`
-	Groups      []string        `json:"groups,omitempty"`
-	Status      status          `json:"status"`
-	Charts      setupCharts     `json:"charts"`
-	Regions     []breakRow      `json:"regions"`
-	Models      []breakRow      `json:"models"`
-	Products    []breakRow      `json:"products"`
-	Users       []userView      `json:"users"`
-	Config      []setting       `json:"config"`
-	AppliedBy   []appliedByView `json:"applied_by,omitempty"`
+	AccountName string                `json:"account_name,omitempty"`
+	Groups      []string              `json:"groups,omitempty"`
+	Status      status                `json:"status"`
+	Charts      setupCharts           `json:"charts"`
+	Regions     []breakRow            `json:"regions"`
+	Models      []breakRow            `json:"models"`
+	Products    []breakRow            `json:"products"`
+	Users       []userView            `json:"users"`
+	Config      []setting             `json:"config"`
+	ConfigYAML  *fleet.ConfigSnapshot `json:"config_yaml,omitempty"`
+	AppliedBy   []appliedByView       `json:"applied_by,omitempty"`
 	// NoRegion is the onboarded users without a region this month: no calls yet, or a report from
 	// apply, which doesn't read the cost export.
 	NoRegion int `json:"no_region"`
@@ -106,6 +112,11 @@ func configOf(r fleet.Report, readers []string) []setting {
 	models := setting{Label: "Models", Codes: r.Models}
 	if len(r.Models) == 0 {
 		models.Value = "any allowed model"
+	}
+	if len(r.BaselineModels) > 0 {
+		models.Baseline = r.BaselineModels
+	} else {
+		models.BaselineEmpty = "not reported"
 	}
 	emails := "off: the report has counts only"
 	// Released versions send include_emails only when it's true; without it, the users tell.
@@ -255,6 +266,9 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		if u.LimitUSD > 0 {
 			pct := float64(int(u.SpendUSD/u.LimitUSD*100 + 0.5))
 			uv.LimitPercent = &pct
+			if r.Defaults.LimitUSD > 0 && math.Abs(u.LimitUSD-r.Defaults.LimitUSD) >= 0.005 {
+				uv.CustomLimit = true
+			}
 		}
 		if len(u.Regions) == 0 {
 			p.NoRegion++
@@ -268,6 +282,9 @@ func buildSetup(v *data.View, r fleet.Report, q dashQuery, now time.Time) setupP
 		p.Active = n
 	}
 	p.Config = configOf(r, exportReaders(r, v.Reports))
+	if v.Access.Global && r.Config != nil {
+		p.ConfigYAML = r.Config
+	}
 	for _, ap := range r.AppliedBy {
 		pd := formatPrincipal(ap.ARN, false)
 		pd.ARN = ap.ARN

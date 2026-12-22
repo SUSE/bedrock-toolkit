@@ -550,13 +550,14 @@ changes the default. You can't change a group: ask the central admin.
 | `status`, `source`, `reported_at` | `active`, `uninstalled` or `moved`; sent by `apply`, `lambda`, `uninstall` or `move`; when |
 | `moved_to` | with `moved`: the id in the same account that replaced it |
 | `defaults` | Default `limit_usd`, `pause_at_percent`, `alert_at_percent` |
-| `models`, `web_search` | The setup's `models:` (empty: any allowed model, shown as `any allowed model`: Claude except Fable, OpenAI, and the other providers' baseline models in the admin guide) and whether web search is on |
+| `models`, `baseline_models`, `web_search` | The setup's `models:` (empty: any allowed model, shown as `any allowed model`), the version's built-in `baseline_models` allowed alongside `models:` (absent in reports from older versions, shown as `not reported`), and whether web search is on |
 | `users` | Counts: `onboarded`, `set_up`, `paused`, `iam_users` |
 | `month`, `spend_usd` | This month's spend, summed over the users' budgets (lags up to a day). `fleet report --json` replaces it, and each product's, with the daily usage's tracked spend when that is neither missing nor [stopped](#stale-and-stopped-setups), and adds `spend_from: usage` |
 | `products` | Per product (each user's, else the setup's): `product`, `users` counts, `spend_usd` |
 | `include_emails` | The setup's `include_emails` (missing from older versions' reports) |
-| `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused` |
+| `people` | Unless `include_emails: false`: each user's `email`, `kind`, `product`, `set_up`, `paused`, `spend_usd`, `limit_usd`, `regions`, plus `pause_at_percent`, `alert_at_percent`, `notify` when they differ from `defaults` |
 | `applied_by` | Unless `include_emails: false`: up to 5 recent `bedrock-admin apply`/`move`/`uninstall` callers (`identity`, `arn`, `applied_at`, `version`), newest first. Shown in `bedrock-fleet show` (and `--json`), and in the fleet web app to global and group admins only. Informational only; never used for access decisions |
+| `config` | Optional: `{applied_at, yaml}` snapshot of the effective `bedrock.yaml` last applied (emails redacted when `include_emails: false`). Shown in the fleet web app's **YAML** toggle to global admins only (stripped server-side for all other tiers) |
 | `shared_with` | Optional: `cost_export.shared_with` when this setup reads another setup's cost export |
 | `data_retention` | The setup's `data_retention:` at its last `apply`: `none in every region`, `none in <regions>` or `unmanaged` (missing from older versions' reports, shown as `unknown`). A successful `apply` means those regions were at `none` then. |
 | `export_readers` | Optional: other live setups in the account reading this setup's cost export (filled by `apply`; the fleet web app also merges active `shared_with` reports in the same account) |

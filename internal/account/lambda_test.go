@@ -2,12 +2,19 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	ltypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
+
+	"github.com/SUSE/bedrock-toolkit/internal/awsx"
+	"github.com/SUSE/bedrock-toolkit/internal/config"
+	"github.com/SUSE/bedrock-toolkit/internal/fleet"
 )
 
 func TestScheduleID(t *testing.T) {
@@ -103,6 +110,67 @@ func TestDeployedDataRetention(t *testing.T) {
 		d, err := DeployedDataRetention(context.Background(), fnEnv{EnvDataRetention: v}, "x")
 		if err != nil || d.Summary() != want {
 			t.Errorf("%q: %+v (%s), %v", v, d, d.Summary(), err)
+		}
+	}
+}
+
+// AWS caps total Lambda environment variables at 4096 bytes. Guard that a large user list with
+// per-user overrides, 5 admin_roles, and 5 applied_by entries stays well under 4 KB because
+// neither the config snapshot nor per-user lists nor baseline_models go into REPORT_SETUP.
+func TestLambdaEnvStaysUnder4KBForLargeUserList(t *testing.T) {
+	limit := 450.0
+	pauseAt := 90
+	alerts := []int{50, 75, 90}
+	users := make([]config.User, 100)
+	for i := range users {
+		users[i] = config.User{
+			Email:                  fmt.Sprintf("engineer-%03d@example.com", i),
+			LimitUSD:               &limit,
+			PauseAtPercent:         &pauseAt,
+			AlertAtPercent:         &alerts,
+			Notify:                 fmt.Sprintf("lead-%03d@example.com", i),
+			AdditionalNotifyEmails: []string{"finance@example.com", "ops@example.com"},
+		}
+	}
+	cfg := &config.Config{
+		ID: "largeorg", DisplayID: "large-org", Account: "111122223333", Region: "us-east-1", Product: "platform",
+		Models: []string{
+			"eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			"eu.anthropic.claude-haiku-4-5-20251001-v1:0",
+			"eu.anthropic.claude-opus-4-5-20251101-v1:0",
+		},
+		CostExport: config.CostExport{
+			Bucket:         "bedrock-cur-111122223333-largeorg",
+			SnapshotPrefix: "bedrock-admin/snapshots-largeorg",
+		},
+		Report: config.Report{Bucket: "bedrock-reports-999988887777", Region: "us-east-1"},
+		Users:  users,
+	}
+	adminRoles := make([]string, 5)
+	appliedBy := make([]fleet.Applier, 5)
+	for i := 0; i < 5; i++ {
+		arn := fmt.Sprintf("arn:aws:iam::111122223333:role/AWSReservedSSO_AWSAdministratorAccess_%016d", i)
+		adminRoles[i] = arn
+		appliedBy[i] = fleet.Applier{
+			Identity:  fmt.Sprintf("admin-%d@example.com", i),
+			ARN:       arn,
+			AppliedAt: time.Date(2026, 5, 1, i, 0, 0, 0, time.UTC),
+			Version:   "v2.7.1",
+		}
+	}
+	e := &Env{Cfg: cfg, C: &awsx.Clients{Account: "111122223333"}, Version: "v2.7.1"}
+	env := e.lambdaEnvWith(adminRoles, appliedBy)
+	b, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) >= 4096 {
+		t.Fatalf("Lambda env vars payload is %d bytes (AWS limit is 4096): %s", len(b), b)
+	}
+	rs := env[EnvReportSetup]
+	for _, forbidden := range []string{"baseline_models", "engineer-000@example.com", "lead-000@example.com", "config"} {
+		if strings.Contains(rs, forbidden) {
+			t.Errorf("REPORT_SETUP must not contain %q: %s", forbidden, rs)
 		}
 	}
 }

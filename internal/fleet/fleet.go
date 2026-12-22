@@ -30,16 +30,19 @@ const (
 
 // User is one onboarded user as the account sees it: a personal role with a pause action.
 type User struct {
-	Email    string      `json:"email"`
-	Role     string      `json:"role"`
-	Budget   string      `json:"budget"`
-	Kind     string      `json:"kind"`
-	Product  string      `json:"product,omitempty"`
-	IAMUsers []string    `json:"iam_users,omitempty"`
-	LastUsed time.Time   `json:"last_used,omitzero"`
-	State    pause.State `json:"state"`
-	LimitUSD float64     `json:"limit_usd"`
-	SpendUSD float64     `json:"spend_usd"`
+	Email          string      `json:"email"`
+	Role           string      `json:"role"`
+	Budget         string      `json:"budget"`
+	Kind           string      `json:"kind"`
+	Product        string      `json:"product,omitempty"`
+	IAMUsers       []string    `json:"iam_users,omitempty"`
+	LastUsed       time.Time   `json:"last_used,omitzero"`
+	State          pause.State `json:"state"`
+	LimitUSD       float64     `json:"limit_usd"`
+	SpendUSD       float64     `json:"spend_usd"`
+	PauseAtPercent int         `json:"pause_at_percent,omitempty"`
+	AlertAtPercent []int       `json:"alert_at_percent,omitempty"`
+	Notify         []string    `json:"notify,omitempty"`
 	// Regions is where the user called models from this month (billing), the most spend first;
 	// only the daily Lambda knows it.
 	Regions []string `json:"regions,omitempty"`
@@ -91,7 +94,8 @@ func Collect(ctx context.Context, m *pause.Manager, roles RoleGetter) ([]User, e
 	for i, s := range snap.Users {
 		d := byBudget[s.Budget]
 		u := User{Email: s.Email, Role: s.Role, Budget: s.Budget, Kind: KindSSO, Product: s.Product, IAMUsers: d.IAMUsers,
-			State: s.State, LimitUSD: s.LimitUSD, SpendUSD: d.SpendUSD}
+			State: s.State, LimitUSD: s.LimitUSD, SpendUSD: d.SpendUSD,
+			PauseAtPercent: s.PauseAtPercent, AlertAtPercent: d.AlertAtPercent, Notify: d.Notify}
 		if len(u.IAMUsers) > 0 {
 			u.Kind = KindIAMUser
 		}
@@ -178,9 +182,11 @@ const SchemaVersion = 1
 
 // Defaults are the setup's defaults for new users.
 type Defaults struct {
-	LimitUSD       float64 `json:"limit_usd"`
-	PauseAtPercent int     `json:"pause_at_percent"`
-	AlertAtPercent []int   `json:"alert_at_percent"`
+	LimitUSD               float64  `json:"limit_usd"`
+	PauseAtPercent         int      `json:"pause_at_percent"`
+	AlertAtPercent         []int    `json:"alert_at_percent"`
+	Notify                 string   `json:"notify,omitempty"`
+	AdditionalNotifyEmails []string `json:"additional_notify_emails,omitempty"`
 }
 
 // Setup is the part of a report that comes from bedrock.yaml. apply passes it to the Lambda.
@@ -188,15 +194,16 @@ type Setup struct {
 	ID string `json:"id"`
 	// DisplayID is the original spelling of id from bedrock.yaml when it contains '-' or '_'
 	// separators; empty when ID is already the display spelling.
-	DisplayID    string   `json:"display_id,omitempty"`
-	Region       string   `json:"region"`
-	Version      string   `json:"version"`
-	Product      string   `json:"product,omitempty"`
-	Defaults     Defaults `json:"defaults"`
-	Models       []string `json:"models,omitempty"`
-	WebSearch    bool     `json:"web_search"`
-	Bucket       string   `json:"bucket"`
-	BucketRegion string   `json:"bucket_region"`
+	DisplayID      string   `json:"display_id,omitempty"`
+	Region         string   `json:"region"`
+	Version        string   `json:"version"`
+	Product        string   `json:"product,omitempty"`
+	Defaults       Defaults `json:"defaults"`
+	Models         []string `json:"models,omitempty"`
+	BaselineModels []string `json:"baseline_models,omitempty"`
+	WebSearch      bool     `json:"web_search"`
+	Bucket         string   `json:"bucket"`
+	BucketRegion   string   `json:"bucket_region"`
 	// IncludeEmails is always written, so a setup from before it became the default (absent) can be
 	// told from one that opted out (false).
 	IncludeEmails bool `json:"include_emails"`
@@ -228,9 +235,22 @@ func SetupFrom(cfg *config.Config, version string) Setup {
 	if disp := cfg.Display(); disp != cfg.ID {
 		displayID = disp
 	}
+	defNotify := ""
+	if cfg.Defaults.Notify != "" && cfg.Defaults.Notify != config.DefaultNotify {
+		defNotify = cfg.Defaults.Notify
+	}
+	var defAdditional []string
+	if cfg.Report.Emails() && len(cfg.Defaults.AdditionalNotifyEmails) > 0 {
+		defAdditional = append([]string(nil), cfg.Defaults.AdditionalNotifyEmails...)
+	}
+	if !cfg.Report.Emails() {
+		defNotify = ""
+	}
 	return Setup{ID: cfg.ID, DisplayID: displayID, Region: cfg.Region, Version: version, Product: cfg.Product,
-		Defaults: Defaults{LimitUSD: d.LimitUSD, PauseAtPercent: d.PauseAtPercent, AlertAtPercent: d.AlertAtPercent},
-		Models:   cfg.Models, WebSearch: cfg.WebSearch.Enabled, Bucket: cfg.Report.Bucket, BucketRegion: cfg.Report.Region,
+		Defaults: Defaults{LimitUSD: d.LimitUSD, PauseAtPercent: d.PauseAtPercent, AlertAtPercent: d.AlertAtPercent,
+			Notify: defNotify, AdditionalNotifyEmails: defAdditional},
+		Models: cfg.Models, BaselineModels: config.BaselineAllGeos(), WebSearch: cfg.WebSearch.Enabled,
+		Bucket: cfg.Report.Bucket, BucketRegion: cfg.Report.Region,
 		IncludeEmails: cfg.Report.Emails(), SharedWith: cfg.CostExport.SharedWith, DataRetention: cfg.DataRetention.Summary()}
 }
 
@@ -249,6 +269,10 @@ type Person struct {
 	SpendUSD float64  `json:"spend_usd,omitempty"`
 	LimitUSD float64  `json:"limit_usd,omitempty"`
 	Regions  []string `json:"regions,omitempty"`
+	// Per-user overrides, populated only when they differ from the setup's defaults.
+	PauseAtPercent int      `json:"pause_at_percent,omitempty"`
+	AlertAtPercent []int    `json:"alert_at_percent,omitempty"`
+	Notify         []string `json:"notify,omitempty"`
 }
 
 // Report is what a setup sends to the central bucket.
@@ -270,9 +294,12 @@ type Report struct {
 	ReportedAt time.Time `json:"reported_at"`
 	Defaults   Defaults  `json:"defaults"`
 	// Models is models: of bedrock.yaml; empty means any allowed model (Claude, OpenAI, and policy.PartnerModels).
-	Models    []string `json:"models,omitempty"`
-	WebSearch bool     `json:"web_search"`
-	Users     Counts   `json:"users"`
+	Models []string `json:"models,omitempty"`
+	// BaselineModels are the version's built-in baseline models (config.BaselineAllGeos) allowed
+	// alongside Models; absent in reports from older versions.
+	BaselineModels []string `json:"baseline_models,omitempty"`
+	WebSearch      bool     `json:"web_search"`
+	Users          Counts   `json:"users"`
 	// Month and SpendUSD: the sum of the users' budgets' actual spend this month (lags up to a day).
 	Month    string  `json:"month"`
 	SpendUSD float64 `json:"spend_usd"`
@@ -298,6 +325,9 @@ type Report struct {
 	// that ran bedrock-admin apply/move/uninstall, newest first, when include_emails is on.
 	// Informational only; visible only to global and group admins in the fleet web app.
 	AppliedBy []Applier `json:"applied_by,omitempty"`
+	// Config is a snapshot of the effective bedrock.yaml last applied for this setup.
+	// Visible only to global admins in the fleet web app; stripped server-side for all other tiers.
+	Config *ConfigSnapshot `json:"config,omitempty"`
 }
 
 // ProductSummary is one product's users and spend in a report.
@@ -357,9 +387,11 @@ func Build(s Setup, account, status, source string, us []User, now time.Time) Re
 	}
 	r := Report{Schema: SchemaVersion, Account: account, ID: s.ID, DisplayID: displayID, Region: s.Region, Version: s.Version, Product: s.Product, Status: status,
 		Source: source, ReportedAt: now.UTC().Truncate(time.Second), Defaults: s.Defaults, Models: s.Models,
-		WebSearch: s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product),
+		BaselineModels: append([]string(nil), s.BaselineModels...),
+		WebSearch:      s.WebSearch, Users: Count(us), Month: now.UTC().Format("2006-01"), Products: ByProduct(us, s.Product),
 		IncludeEmails: &s.IncludeEmails, SharedWith: s.SharedWith, DataRetention: s.DataRetention,
 		AdminRoles: append([]string(nil), s.AdminRoles...), AppliedBy: appliedBy}
+	defAlerts := sortedInts(s.Defaults.AlertAtPercent)
 	for _, u := range us {
 		r.SpendUSD += u.SpendUSD
 		if s.IncludeEmails {
@@ -367,12 +399,58 @@ func Build(s Setup, account, status, source string, us []User, now time.Time) Re
 			if p == "" {
 				p = s.Product
 			}
-			r.People = append(r.People, Person{Email: u.Email, Role: u.Role, Kind: u.Kind, Product: p, SetUp: u.SetUp(), Paused: u.Paused(),
-				SpendUSD: cents(u.SpendUSD), LimitUSD: u.LimitUSD, Regions: u.Regions})
+			person := Person{Email: u.Email, Role: u.Role, Kind: u.Kind, Product: p, SetUp: u.SetUp(), Paused: u.Paused(),
+				SpendUSD: cents(u.SpendUSD), LimitUSD: u.LimitUSD, Regions: u.Regions}
+			if u.PauseAtPercent > 0 && u.PauseAtPercent != s.Defaults.PauseAtPercent {
+				person.PauseAtPercent = u.PauseAtPercent
+			}
+			if ua := sortedInts(u.AlertAtPercent); len(ua) > 0 && !slices.Equal(ua, defAlerts) {
+				person.AlertAtPercent = ua
+			}
+			if un := normEmails(u.Notify); len(un) > 0 && !slices.Equal(un, defaultNotifyFor(s.Defaults, u.Email)) {
+				person.Notify = u.Notify
+			}
+			r.People = append(r.People, person)
 		}
 	}
 	r.SpendUSD = cents(r.SpendUSD)
 	return r
+}
+
+func sortedInts(in []int) []int {
+	if len(in) == 0 {
+		return nil
+	}
+	out := slices.Clone(in)
+	sort.Ints(out)
+	return slices.Compact(out)
+}
+
+func normEmails(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, e := range in {
+		if s := strings.ToLower(strings.TrimSpace(e)); s != "" {
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+func defaultNotifyFor(d Defaults, userEmail string) []string {
+	primary := d.Notify
+	if primary == "" || primary == config.DefaultNotify {
+		primary = userEmail
+	}
+	all := make([]string, 0, 1+len(d.AdditionalNotifyEmails))
+	if primary != "" {
+		all = append(all, primary)
+	}
+	all = append(all, d.AdditionalNotifyEmails...)
+	return normEmails(all)
 }
 
 // Key is the object key of a setup's report.

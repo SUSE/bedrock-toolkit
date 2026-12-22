@@ -380,4 +380,11 @@ pre code{display:block;margin:0;padding:8px 10px;line-height:1.5;word-break:norm
 .viewas-text{display:inline-flex;align-items:center;gap:8px}
 .viewas-text .ico{color:var(--warn-ink);flex:none}
 .viewas-exit{padding:4px 10px;font-size:12px;min-height:28px;font-weight:600;background:var(--panel);border:1px solid var(--line);color:var(--text)}
+.baseline-models{margin-top:6px}
+.baseline-models summary{cursor:pointer;color:var(--muted);font-size:12px;user-select:none}
+.baseline-models summary:hover{color:var(--text)}
+.baseline-models .code-list{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.cfg-yaml-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.cfg-yaml{margin:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:12px;line-height:1.5;overflow:auto;max-height:480px}
+.cfg-yaml code{background:none;padding:0;border:0;white-space:pre}
 @media (max-width:520px){.kv{grid-template-columns:1fr;gap:2px}.kv dd{margin-bottom:10px}.filterbar-clear{margin-left:0}}

@@ -53,6 +53,24 @@ func (a *App) sendReport(ctx context.Context, cfg *config.Config, c *awsx.Client
 	}
 	r := fleet.Build(setup, c.Account, status, source, us, a.Now())
 	r.MovedTo = movedTo
+	if status == fleet.StatusActive {
+		if snap, err := fleet.BuildConfigSnapshot(cfg, a.Now()); err != nil {
+			_, _ = fmt.Fprintf(a.Err, "warning: config snapshot not built: %v\n", err)
+		} else if snap != nil {
+			r.Config = snap
+			if cfg.CostExport.Bucket != "" && c.S3 != nil {
+				s3c := c.S3In(cfg.Region)
+				if cfg.CostExport.SharedWith != "" {
+					if region, exists, err := c.BucketRegion(ctx, cfg.CostExport.Bucket); err == nil && exists {
+						s3c = c.S3In(region)
+					}
+				}
+				if err := fleet.SendConfigSnapshot(ctx, s3c, cfg.CostExport.Bucket, cfg.CostExport.SnapshotPrefix, snap); err != nil {
+					_, _ = fmt.Fprintf(a.Err, "warning: config snapshot not saved for daily report: %v\n", shortAWSError(err.Error()))
+				}
+			}
+		}
+	}
 	if status == fleet.StatusActive && cfg.CostExport.Bucket != "" {
 		owns := cfg.CostExport.SharedWith == ""
 		if !owns {

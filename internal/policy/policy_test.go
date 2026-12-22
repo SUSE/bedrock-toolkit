@@ -269,8 +269,8 @@ func TestIAMUsersPolicy(t *testing.T) {
 
 func TestLambdaPermissionsReport(t *testing.T) {
 	off := LambdaPermissions("us-east-1", "123456789012", "x", "b", "snap", "cur/bedrock-cur-x", "")
-	if strings.Contains(off, "CentralReport") {
-		t.Fatalf("report statement without a bucket:\n%s", off)
+	if strings.Contains(off, "CentralReport") || strings.Contains(off, "ReadConfigSnapshot") {
+		t.Fatalf("report statements without a bucket:\n%s", off)
 	}
 	for _, want := range []string{`"arn:aws:s3:::b/cur/bedrock-cur-x/*"`, `"s3:prefix":"cur/bedrock-cur-x/*"`, `"arn:aws:s3:::b/bedrock-admin/usage/x/*"`} {
 		if !strings.Contains(off, want) {
@@ -280,6 +280,9 @@ func TestLambdaPermissionsReport(t *testing.T) {
 	on := LambdaPermissions("us-east-1", "123456789012", "x", "b", "snap", "cur/bedrock-cur-x", "central")
 	if !strings.Contains(on, `"arn:aws:s3:::central/123456789012/*"`) || !strings.Contains(on, "iam:GetRole") {
 		t.Fatalf("report statement:\n%s", on)
+	}
+	if !strings.Contains(on, `"Sid":"ReadConfigSnapshot"`) || !strings.Contains(on, `"arn:aws:s3:::b/snap/config.json"`) {
+		t.Fatalf("ReadConfigSnapshot statement missing or wrong:\n%s", on)
 	}
 	if !AllowsCentralReportPut(on, "central", "123456789012") {
 		t.Fatal("AllowsCentralReportPut should allow LambdaPermissions with report bucket")

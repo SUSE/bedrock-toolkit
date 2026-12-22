@@ -1411,16 +1411,20 @@ The setup then sends a short report:
 - on every `apply`, daily at 07:00 UTC from the monthly Lambda (schedule `bedrock-daily-<id>`),
   once more on `uninstall` (marked `uninstalled`) and on `move` (marked `moved`);
 - to `s3://<bucket>/<account>/<id>.json`: the setup's settings (id, region, `bedrock-admin` version,
-  `product:`, default limit, pause and alert percentages, `models:`, web search on or off), counts of
-  onboarded, set up and paused users, and this month's spend from the budgets, also split by
-  product;
-- with each onboarded user's email, kind, product, set up and paused, plus the recent callers who
-  ran `apply`, `move` or `uninstall` (`applied_by`: STS session name — email for SSO — or IAM user
-  name, role/user ARN, time and version, up to 5; informational only, visible only to fleet global
-  and group admins), so those emails leave the account. Set `include_emails: false` and `apply` to
-  send counts only (which also omits `applied_by`). `apply` says which it sent: `Sent the central
-  report to s3://… (with each user's email; set include_emails: false under report: to send counts
-  only).`
+  `product:`, default limit, pause and alert percentages, `models:`, the version's `baseline_models`,
+  web search on or off), counts of onboarded, set up and paused users, this month's spend from the
+  budgets (also split by product), and a read-only `config` YAML snapshot of the effective
+  `bedrock.yaml` last applied (stored in `<snapshot_prefix>/config.json` in the setup's own
+  cost-export bucket so the daily Lambda carries it forward without growing its 4 KB environment
+  variables; visible only to global fleet admins in the web app);
+- with each onboarded user's email, kind, product, set up, paused, limit and any per-user overrides
+  (`pause_at_percent`, `alert_at_percent`, `notify` when they differ from `defaults:`), plus the
+  recent callers who ran `apply`, `move` or `uninstall` (`applied_by`: STS session name — email for
+  SSO — or IAM user name, role/user ARN, time and version, up to 5; informational only, visible only
+  to fleet global and group admins), so those emails leave the account. Set `include_emails: false`
+  and `apply` to send counts only (which also omits `applied_by` and redacts emails in the `config`
+  YAML snapshot). `apply` says which it sent: `Sent the central report to s3://… (with each user's
+  email; set include_emails: false under report: to send counts only).`
 
 The daily run also sends the setup's daily usage to `s3://<bucket>/<account>/<id>/usage/YYYY-MM.json`
 (per day and product, active users and tracked spend, and each user's spend unless

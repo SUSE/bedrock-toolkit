@@ -55,6 +55,8 @@ type DiscoveredUser struct {
 	IAMUsers       []string
 	SpendUSD       float64
 	HasPauseNotify bool
+	AlertAtPercent []int
+	Notify         []string
 	LegacyAction   *btypes.Action
 }
 
@@ -201,10 +203,11 @@ func (m *Manager) TakeSnapshot(ctx context.Context, month string) (Snapshot, []D
 		}
 		budget := policy.BudgetForRole(re.name)
 		ba, hasBudget := binfo[budget]
-		pct, hasSNS, err := m.PauseThreshold(ctx, budget)
+		notifs, err := m.BudgetNotifications(ctx, budget)
 		if err != nil {
 			return fmt.Errorf("reading notifications of %s: %w", budget, err)
 		}
+		pct, hasSNS := notifs.PauseAtPercent, notifs.HasPauseNotify
 		var legacy *btypes.Action
 		if !hasSNS {
 			if legacy, err = m.Action(ctx, budget); err != nil {
@@ -250,6 +253,8 @@ func (m *Manager) TakeSnapshot(ctx context.Context, month string) (Snapshot, []D
 			IAMUsers:       iamUsers,
 			SpendUSD:       ba.spend,
 			HasPauseNotify: hasSNS,
+			AlertAtPercent: notifs.AlertAtPercent,
+			Notify:         notifs.Notify,
 			LegacyAction:   legacy,
 		}
 		return nil

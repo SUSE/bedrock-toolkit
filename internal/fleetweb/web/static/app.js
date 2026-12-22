@@ -682,6 +682,23 @@
     t.style.left = x + "px"; t.style.top = Math.max(8, y) + "px";
   }
 
+  // Configuration card Fields / YAML toggle (global admins only).
+  function configToggle() {
+    document.querySelectorAll("[data-cfg-mode]").forEach(function (seg) {
+      var card = seg.closest("section");
+      if (!card) return;
+      var btns = seg.querySelectorAll("button[data-v]");
+      var panels = card.querySelectorAll("[data-cfg-panel]");
+      btns.forEach(function (b) {
+        b.addEventListener("click", function () {
+          var v = b.getAttribute("data-v");
+          btns.forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+          panels.forEach(function (p) { p.hidden = p.getAttribute("data-cfg-panel") !== v; });
+        });
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("mouseover", tip);
     document.addEventListener("focusin", tip);
@@ -697,6 +714,7 @@
     histNav();
     theme();
     copyButtons();
+    configToggle();
     rail();
     // Changing Group clears Account and Setup so a setup from the previous group isn't submitted.
     document.querySelectorAll("form.filters select[name=group]").forEach(function (grp) {

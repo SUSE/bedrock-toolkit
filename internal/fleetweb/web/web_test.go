@@ -2675,3 +2675,95 @@ func TestAppliedByVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupConfigPanelBaselineOverridesAndYAMLGating(t *testing.T) {
+	snap := snapshot()
+	// a1 has baseline_models, a custom-limit user, and a config YAML snapshot.
+	snap.Reports[0].BaselineModels = []string{
+		"global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		"us.amazon.nova-pro-v1:0",
+	}
+	snap.Reports[0].Defaults.LimitUSD = 200
+	snap.Reports[0].People[0].LimitUSD = 450 // custom override
+	snap.Reports[0].People[0].PauseAtPercent = 90
+	snap.Reports[0].People[0].AlertAtPercent = []int{50, 80}
+	if len(snap.Reports[0].People) > 1 {
+		snap.Reports[0].People[1].LimitUSD = 200 // matches default
+	}
+	secretYAML := "id: a1\naccount: \"111122223333\"\n# sentinel-config-snapshot\n"
+	snap.Reports[0].Config = &fleet.ConfigSnapshot{
+		AppliedAt: now.Add(-time.Hour),
+		YAML:      secretYAML,
+	}
+	// b1 simulates an older report without baseline_models or config snapshot.
+	snap.Reports[1].BaselineModels = nil
+	snap.Reports[1].Config = nil
+
+	a := newApp(t, func(s *Server) { s.Data = &fakeData{snap: snap} })
+
+	// 1. Global admin on a1: sees collapsible Baseline (2), Limit column with $450 custom,
+	// Fields/YAML toggle, read-only label, Copy button, and YAML content in HTML + JSON.
+	cGlobal := signIn(t, "idp-admins")
+	code, body, _ := a.get(t, "/setups/111122223333/a1", cGlobal)
+	if code != http.StatusOK {
+		t.Fatalf("global a1 detail: %d", code)
+	}
+	for _, want := range []string{
+		`<details class="baseline-models"><summary>Baseline (2)</summary>`,
+		`global.anthropic.claude-sonnet-4-5-20250929-v1:0`,
+		`<th class="num sortable">Limit</th>`,
+		`$450 <span class="tag">custom</span>`,
+		`data-cfg-mode`,
+		`as last applied (read-only)`,
+		`data-copy="config-yaml-code"`,
+		`sentinel-config-snapshot`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("global a1 HTML missing %q", want)
+		}
+	}
+	code, apiBody, _ := a.get(t, "/api/setups/111122223333/a1", cGlobal)
+	if code != http.StatusOK || !strings.Contains(apiBody, `"config_yaml"`) || !strings.Contains(apiBody, "sentinel-config-snapshot") {
+		t.Fatalf("global /api/setups a1 missing config_yaml: code=%d body=%s", code, apiBody)
+	}
+
+	// 2. Older report (b1): shows "Baseline: not reported" and no YAML toggle.
+	code, b1Body, _ := a.get(t, "/setups/444455556666/b1", cGlobal)
+	if code != http.StatusOK || !strings.Contains(b1Body, "Baseline: not reported") || strings.Contains(b1Body, "data-cfg-mode") {
+		t.Fatalf("older report b1 rendering wrong: code=%d", code)
+	}
+
+	// 3. Group admin on a1: sees Baseline and custom Limit, but Config YAML is stripped server-side
+	// from HTML, /api/setups, /api/dashboard, and /setups?format=json.
+	cGroup := signIn(t, "idp-team-a")
+	for _, path := range []string{"/setups/111122223333/a1", "/api/setups/111122223333/a1", "/api/dashboard", "/setups?format=json"} {
+		code, resp, _ := a.get(t, path, cGroup)
+		if code != http.StatusOK {
+			t.Fatalf("group %s: code=%d", path, code)
+		}
+		for _, leak := range []string{"sentinel-config-snapshot", "config_yaml", "data-cfg-mode", "as last applied (read-only)"} {
+			if strings.Contains(resp, leak) {
+				t.Errorf("group admin %s leaked %q", path, leak)
+			}
+		}
+	}
+
+	// 4. Account admin & Bedrock user: never see Config YAML.
+	snap.Reports[1].Config = &fleet.ConfigSnapshot{AppliedAt: now, YAML: "id: b1\n# b1-secret-yaml\n"}
+	cAcct := signIn(t, "idp-acct-b")
+	for _, path := range []string{"/setups/444455556666/b1", "/api/setups/444455556666/b1", "/setups?format=json"} {
+		code, resp, _ := a.get(t, path, cAcct)
+		if code != http.StatusOK {
+			t.Fatalf("account %s: code=%d", path, code)
+		}
+		for _, leak := range []string{"b1-secret-yaml", "config_yaml", "data-cfg-mode"} {
+			if strings.Contains(resp, leak) {
+				t.Errorf("account admin %s leaked %q", path, leak)
+			}
+		}
+	}
+	cUser := signIn(t, "bedrock-user-b1-carol")
+	if code, resp, _ := a.get(t, "/me", cUser); code != http.StatusOK || strings.Contains(resp, "b1-secret-yaml") {
+		t.Fatalf("user /me leaked config snapshot: code=%d", code)
+	}
+}

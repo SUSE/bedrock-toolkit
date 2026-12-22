@@ -480,6 +480,8 @@ func (s *Snapshot) For(a Access) *View {
 			if !keepAppliedBy {
 				r.AppliedBy = nil
 			}
+			// Config snapshots are visible to global fleet admins only.
+			r.Config = nil
 			v.Reports = append(v.Reports, r)
 		}
 	}

@@ -58,16 +58,19 @@
 {{end}}
 
 <div class="grid c12">
-<section id="config" class="card"><div class="chead"><h3>Configuration</h3><span class="hint">from the last report</span></div>
-<dl>{{range $p.Config}}<dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{end}}{{range .Codes}}<code>{{.}}</code>{{end}}</dd>{{end}}</dl></section>
+<section id="config" class="card"><div class="chead"><div><h3>Configuration</h3><span class="hint">from the last report</span></div>{{if $p.ConfigYAML}}<div class="tools"><span class="seg" data-cfg-mode><button type="button" data-v="fields" aria-pressed="true">Fields</button><button type="button" data-v="yaml" aria-pressed="false">YAML</button></span></div>{{end}}</div>
+<div data-cfg-panel="fields"><dl>{{range $p.Config}}<dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{end}}{{range .Codes}}<code>{{.}}</code>{{end}}{{if .Baseline}}<details class="baseline-models"><summary>Baseline ({{len .Baseline}})</summary><div class="code-list">{{range .Baseline}}<code>{{.}}</code>{{end}}</div></details>{{else if .BaselineEmpty}}<div class="hint">Baseline: {{.BaselineEmpty}}</div>{{end}}</dd>{{end}}</dl></div>
+{{if $p.ConfigYAML}}<div data-cfg-panel="yaml" hidden><div class="cfg-yaml-bar"><span class="hint">as last applied (read-only) · {{$p.ConfigYAML.AppliedAt.UTC.Format "2006-01-02 15:04 UTC"}}</span><button class="btn ghost sm" type="button" data-copy="config-yaml-code">Copy</button></div><pre class="cfg-yaml"><code id="config-yaml-code">{{$p.ConfigYAML.YAML}}</code></pre></div>{{end}}
+</section>
 <section id="users" class="card"><div class="chead"><div><h3>Users{{if not $p.Detail.NotListed}} ({{len $p.Users}}){{end}}</h3><div class="hint">By spend in {{short $p.Detail.Month}}</div></div>
 <div class="tools"><input class="search" type="search" placeholder="Search email…" aria-label="Search users" data-search="users"></div></div>
-<div class="scroll"><table id="users-table" data-table data-page="20"><thead><tr><th class="sortable">User</th><th class="sortable">Product</th><th class="sortable">Regions</th><th class="sortable">Status</th><th class="num sortable">Spend</th><th class="num sortable">% of limit</th><th class="num sortable">Forecast</th></tr></thead><tbody>
+<div class="scroll"><table id="users-table" data-table data-page="20"><thead><tr><th class="sortable">User</th><th class="sortable">Product</th><th class="sortable">Regions</th><th class="sortable">Status</th><th class="num sortable">Spend</th><th class="num sortable">Limit</th><th class="num sortable">% of limit</th><th class="num sortable">Forecast</th></tr></thead><tbody>
 {{range $p.Users}}<tr><td class="key" title="{{.Email}}">{{.Email}}</td><td class="key">{{noProduct .Product}}</td><td>{{if .Regions}}{{joinComma .Regions}}{{else}}<span class="hint">no calls yet</span>{{end}}</td>
 <td><span class="tag {{.Status.Class}}">{{.Status.Text}}</span></td><td class="num" data-v="{{.SpendUSD}}">${{money .SpendUSD}}</td>
+<td class="num" data-v="{{.LimitUSD}}">{{if gt .LimitUSD 0.0}}${{dollars .LimitUSD}}{{if .CustomLimit}} <span class="tag">custom</span>{{end}}{{else}}—{{end}}</td>
 <td class="num" data-v="{{with .LimitPercent}}{{.}}{{end}}">{{with .LimitPercent}}{{pct .}}{{else}}—{{end}}</td>
 <td class="num" data-v="{{with .ForecastUSD}}{{.}}{{end}}">{{with .ForecastUSD}}${{money .}}{{else}}—{{end}}</td></tr>
-{{else}}<tr><td colspan="7" class="empty"><span>{{if $p.Detail.NotListed}}No users listed: it sends counts only (see above).{{else}}No users listed.{{end}}</span></td></tr>{{end}}
+{{else}}<tr><td colspan="8" class="empty"><span>{{if $p.Detail.NotListed}}No users listed: it sends counts only (see above).{{else}}No users listed.{{end}}</span></td></tr>{{end}}
 </tbody></table></div>
 </section>
 </div>
