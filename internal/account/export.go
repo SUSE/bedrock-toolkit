@@ -106,7 +106,7 @@ func tagUpdate(have, want map[string]string) (map[string]string, []string) {
 		case !ok:
 			d = append(d, fmt.Sprintf("tag %s missing", k))
 		case v != want[k]:
-			d = append(d, fmt.Sprintf("tag %s is %q, the file says %q", k, v, want[k]))
+			d = append(d, fmt.Sprintf("tag %s %q → %q", k, v, want[k]))
 		}
 	}
 	if len(d) == 0 {

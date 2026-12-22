@@ -34,7 +34,7 @@ func TestLambdaTags(t *testing.T) {
 		// owner and bedrock-admin:id aren't in want and aren't touched: TagResource only adds.
 		"missing and changed": {want: map[string]string{"pcw_ignore": "1", "team": "x"},
 			add:     map[string]string{"pcw_ignore": "1", "team": "x"},
-			details: []string{`tag pcw_ignore is "0", the file says "1"`, "tag team missing"}},
+			details: []string{`tag pcw_ignore "0" → "1"`, "tag team missing"}},
 	} {
 		add, d := lambdaTags(have, tc.want)
 		if !maps.Equal(add, tc.add) || !slices.Equal(d, tc.details) {
@@ -141,7 +141,7 @@ func TestFunctionCarriesCostExportTags(t *testing.T) {
 	f.tags = map[string]string{policy.IDTag: "acme", "owner": "qe", "pcw_ignore": "0"}
 	e.Cfg.CostExport.Tags["team"] = "x"
 	it := step()
-	if it.Op != plan.Update || !slices.Equal(it.Details, []string{`tag pcw_ignore is "0", the file says "1"`, "tag team missing"}) {
+	if it.Op != plan.Update || !slices.Equal(it.Details, []string{`tag pcw_ignore "0" → "1"`, "tag team missing"}) {
 		t.Fatalf("missing tags: %v %q", it.Op, it.Details)
 	}
 	if len(f.tagged) != 1 || !maps.Equal(f.tagged[0], map[string]string{"pcw_ignore": "1", "team": "x"}) {

@@ -79,15 +79,24 @@ func Observe(ctx context.Context, c *iam.Client, s Spec) (State, error) {
 			st.fix.inline = true
 		}
 	}
-	for _, k := range sortedKeys(s.Tags) {
+	st.Drift = append(st.Drift, tagDrift(st.Tags, s.Tags)...)
+	return st, nil
+}
+
+func tagDrift(have, want map[string]string) []string {
+	var out []string
+	for _, k := range sortedKeys(want) {
 		if k == policy.IDTag {
 			continue
 		}
-		if have, ok := st.Tags[k]; !ok || have != s.Tags[k] {
-			st.Drift = append(st.Drift, fmt.Sprintf("tag %s %q → %q", k, have, s.Tags[k]))
+		switch v, ok := have[k]; {
+		case !ok:
+			out = append(out, fmt.Sprintf("tag %s missing", k))
+		case v != want[k]:
+			out = append(out, fmt.Sprintf("tag %s %q → %q", k, v, want[k]))
 		}
 	}
-	return st, nil
+	return out
 }
 
 func sortedKeys(m map[string]string) []string {

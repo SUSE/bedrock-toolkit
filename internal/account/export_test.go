@@ -17,7 +17,9 @@ func TestTagUpdate(t *testing.T) {
 		"already set":    {have: have, want: map[string]string{"org": "x"}},
 		"missing and changed, others kept": {have: have, want: map[string]string{"pcw_ignore": "1", "team": "qe"},
 			merged:  map[string]string{"bedrock-admin:id": "acme", "org": "x", "pcw_ignore": "1", "team": "qe"},
-			details: []string{`tag pcw_ignore is "0", the file says "1"`, "tag team missing"}},
+			details: []string{`tag pcw_ignore "0" → "1"`, "tag team missing"}},
+		"existing empty value": {have: map[string]string{"pcw_ignore": ""}, want: map[string]string{"pcw_ignore": "1"},
+			merged: map[string]string{"pcw_ignore": "1"}, details: []string{`tag pcw_ignore "" → "1"`}},
 		"untagged bucket": {want: map[string]string{"pcw_ignore": "1"},
 			merged: map[string]string{"pcw_ignore": "1"}, details: []string{"tag pcw_ignore missing"}},
 	}
