@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/url"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/bedrock"
@@ -34,6 +37,38 @@ func TestPlanRetention(t *testing.T) {
 	if !slices.Equal(p.conflicts, []string{"eu-west-1 (aws_review)"}) ||
 		!slices.Equal(p.unread, []string{"me-south-1 (no Bedrock there)", "ap-south-2 (access denied)"}) {
 		t.Fatalf("listed: %+v", p)
+	}
+
+	// Non-API transport errors produce a short readable reason rather than empty "()".
+	timeout := &smithy.OperationError{
+		ServiceID:     "Bedrock",
+		OperationName: "GetAccountDataRetention",
+		Err:           &url.Error{Op: "Get", URL: "https://bedrock.me-south-1.amazonaws.com", Err: context.DeadlineExceeded},
+	}
+	refused := &url.Error{
+		Op:  "Get",
+		URL: "https://bedrock.af-south-1.amazonaws.com",
+		Err: &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}},
+	}
+	throttled := &smithy.GenericAPIError{Code: "ThrottlingException", Message: "Rate exceeded"}
+	p = planRetention([]regionMode{
+		{region: "me-south-1", err: timeout},
+		{region: "af-south-1", err: refused},
+		{region: "ap-east-1", err: throttled},
+	}, false)
+	wantUnread := []string{
+		"me-south-1 (timed out)",
+		"af-south-1 (endpoint unreachable: connection refused)",
+		"ap-east-1 (ThrottlingException)",
+	}
+	if !slices.Equal(p.unread, wantUnread) {
+		t.Fatalf("transport/api errors: got %v, want %v", p.unread, wantUnread)
+	}
+	it := &plan.Item{Op: plan.OK}
+	p.fill(it, nil)
+	wantWarn := "can't read or set the data retention mode in me-south-1 (timed out)"
+	if len(it.Warnings) != 3 || it.Warnings[0] != wantWarn {
+		t.Fatalf("warnings: got %v, want first %q", it.Warnings, wantWarn)
 	}
 }
 

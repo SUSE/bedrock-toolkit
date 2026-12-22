@@ -1,11 +1,61 @@
 package awsx
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"syscall"
 	"testing"
+
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+func TestErrorReason(t *testing.T) {
+	wrapSDK := func(err error) error {
+		return &smithy.OperationError{
+			ServiceID:     "Bedrock",
+			OperationName: "GetAccountDataRetention",
+			Err:           &smithyhttp.RequestSendError{Err: err},
+		}
+	}
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		{"api error", &smithy.GenericAPIError{Code: "ThrottlingException", Message: "Rate exceeded"}, "ThrottlingException"},
+		{"deadline exceeded", wrapSDK(&url.Error{Op: "Get", URL: "https://bedrock.me-south-1.amazonaws.com", Err: context.DeadlineExceeded}), "timed out"},
+		{"net timeout", wrapSDK(&url.Error{Op: "Get", URL: "https://bedrock.me-south-1.amazonaws.com", Err: &net.OpError{Op: "dial", Net: "tcp", Err: timeoutError{}}}), "timed out"},
+		{"dns timeout", wrapSDK(&net.DNSError{Err: "i/o timeout", Name: "bedrock.me-south-1.amazonaws.com", IsTimeout: true}), "timed out"},
+		{"canceled", wrapSDK(context.Canceled), "canceled"},
+		{"dns not found", wrapSDK(&net.DNSError{Err: "no such host", Name: "bedrock.xx-1.amazonaws.com", IsNotFound: true}), "endpoint unreachable: no such host"},
+		{"conn refused", wrapSDK(&url.Error{Op: "Get", URL: "https://bedrock.me-south-1.amazonaws.com", Err: &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}}), "endpoint unreachable: connection refused"},
+		{"url error", wrapSDK(&url.Error{Op: "Get", URL: "https://bedrock.me-south-1.amazonaws.com", Err: errors.New("tls: handshake failure")}), "endpoint unreachable: tls: handshake failure"},
+		{"http response error", &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 503}}, Err: errors.New("bad gateway")}}, "HTTP 503"},
+		{"wrapped plain error", wrapSDK(errors.New("custom\nfailure")), "custom failure"},
+		{"empty error", errors.New(""), "unknown error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ErrorReason(tc.err); got != tc.want {
+				t.Errorf("ErrorReason() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestRetryerRetriesDNSNotFound(t *testing.T) {
 	r := newRetryer()

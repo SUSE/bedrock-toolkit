@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -216,6 +218,85 @@ func ErrorCode(err error) string {
 		return ae.ErrorCode()
 	}
 	return ""
+}
+
+// ErrorReason returns a short, one-line reason for err: the AWS error code when err is an API
+// error, or a readable summary for transport and other non-API failures.
+func ErrorReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if code := ErrorCode(err); code != "" {
+		return code
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timed out"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timed out"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		if dnsErr.IsNotFound {
+			return "endpoint unreachable: no such host"
+		}
+		if s := oneLine(dnsErr.Err); s != "" {
+			return "endpoint unreachable: " + s
+		}
+		return "endpoint unreachable"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		cause := opErr.Err
+		var sysErr *os.SyscallError
+		if errors.As(cause, &sysErr) {
+			cause = sysErr.Err
+		}
+		if cause != nil {
+			if s := oneLine(cause.Error()); s != "" {
+				return "endpoint unreachable: " + s
+			}
+		}
+		return "endpoint unreachable"
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		if urlErr.Err != nil {
+			if s := oneLine(urlErr.Err.Error()); s != "" {
+				return "endpoint unreachable: " + s
+			}
+		}
+		return "endpoint unreachable"
+	}
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) && re.HTTPStatusCode() != 0 {
+		return fmt.Sprintf("HTTP %d", re.HTTPStatusCode())
+	}
+	inner := err
+	for {
+		u := errors.Unwrap(inner)
+		if u == nil {
+			break
+		}
+		inner = u
+	}
+	if s := oneLine(inner.Error()); s != "" {
+		return s
+	}
+	return "unknown error"
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	const maxLen = 120
+	if len(s) > maxLen {
+		return s[:maxLen-3] + "..."
+	}
+	return s
 }
 
 // ErrorMessage returns the AWS error message of err, or "".

@@ -66,7 +66,7 @@ func (e *Env) models(ctx context.Context) ([]*plan.Item, error) {
 		case err != nil && awsx.IsNotFound(err):
 			it.Op, it.Status = plan.Conflict, "unknown model in "+region
 		case err != nil:
-			it.Op, it.Status = plan.Info, "can't check ("+awsx.ErrorCode(err)+"); doctor makes a test call"
+			it.Op, it.Status = plan.Info, "can't check ("+awsx.ErrorReason(err)+"); doctor makes a test call"
 		case !ok:
 			it.Op, it.Details = plan.Create, []string{"first call"}
 			it.Notes = []string{why}

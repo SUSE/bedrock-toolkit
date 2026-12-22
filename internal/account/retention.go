@@ -91,7 +91,7 @@ func planRetention(modes []regionMode, listed bool) retentionPlan {
 		case m.denied:
 			p.unread = append(p.unread, m.region+" (access denied)")
 		case m.err != nil:
-			p.unread = append(p.unread, fmt.Sprintf("%s (%s)", m.region, awsx.ErrorCode(m.err)))
+			p.unread = append(p.unread, fmt.Sprintf("%s (%s)", m.region, awsx.ErrorReason(m.err)))
 		case m.mode == string(btypes.DataRetentionModeNone):
 			p.none++
 		case m.mode == "" || m.mode == string(btypes.DataRetentionModeInherit):
