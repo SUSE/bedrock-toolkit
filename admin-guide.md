@@ -198,9 +198,11 @@ ok    model us.anthropic.claude-haiku-5-5: test call ok
 ### Admin permissions
 
 A permission set with `AdministratorAccess` has everything you need; you don't need AWS
-Organizations rights. Name it `BedrockAdmin`, the one [`block`](#9-block-direct-model-calls) leaves
-out by default (or tell your org admin its name for `--admin-permission-set`): the block denies
-model calls from every other SSO role, and `apply` and `doctor` make model calls.
+Organizations rights. [`block`](#9-block-direct-model-calls) leaves out `BedrockAdmin` and
+`AWSAdministratorAccess` by default (or pass your admin permission set names with repeatable
+`--admin-permission-set`): the block denies model calls from every other SSO role, and `apply` and
+`doctor` make model calls. `AWSAdministratorAccess` is exempt by default because an account
+administrator can create IAM roles anyway; `AWSPowerUserAccess` stays blocked.
 
 <details>
 <summary>Rights per service</summary>
@@ -1036,14 +1038,20 @@ bedrock-admin block status      # afterwards: which permission sets carry the de
 ```
 
 Users can call Bedrock straight from their SSO login and bypass their budget, pause and per-user
-cost. Blocking that is a deny on every SSO role except your admin permission set: an SCP on the
-account, or a statement in each permission set's inline policy. Both need AWS Organizations
-rights, which setup admins usually don't have, so it isn't part of `plan` and `apply`:
+cost. Blocking that is a deny on every SSO role except your admin permission sets (`BedrockAdmin`
+and `AWSAdministratorAccess` by default): an SCP on the account, or a statement in each permission
+set's inline policy. Both need AWS Organizations rights, which setup admins usually don't have, so
+it isn't part of `plan` and `apply`:
 
-1. `bedrock-admin block policy` writes `bedrock-block-policy.json` and prints instructions. Send
-   both to your org admin.
+1. `bedrock-admin block policy` writes `bedrock-block-policy.json` and prints instructions. It also
+   checks the account's SSO roles so you don't hand your org admin a policy that locks out every
+   admin (errors if none of the exempt sets exist in the account; warns if you're signed in with a
+   non-exempt set). Send both to your org admin.
 2. They run `bedrock-admin block apply` (or make the same change by hand).
 3. `bedrock-admin block status` shows the result. `doctor` warns while permission sets lack the deny.
+
+`AWSAdministratorAccess` is exempt by default because it can create IAM roles anyway;
+`AWSPowerUserAccess` stays blocked.
 
 IAM users with `iam_user:` get the same deny from the Step 1.9 policy, which `apply` attaches
 itself, so they need nothing from your org admin.
@@ -1059,28 +1067,29 @@ Send the file to your Organizations admin with these instructions:
   Block Bedrock model calls outside personal roles in account 111122223333, either way:
   - SCP (preferred; covers every permission set, including future ones; has no effect if 111122223333
     is the management account):
-      bedrock-admin block apply --account 111122223333 --method scp --admin-permission-set BedrockAdmin
+      bedrock-admin block apply --account 111122223333 --method scp --admin-permission-set BedrockAdmin --admin-permission-set AWSAdministratorAccess
     or create an SCP from the file and attach it to the account.
   - Permission sets:
-      bedrock-admin block apply --account 111122223333 --method permission-set --admin-permission-set BedrockAdmin
+      bedrock-admin block apply --account 111122223333 --method permission-set --admin-permission-set BedrockAdmin --admin-permission-set AWSAdministratorAccess
     or add the statement in the file to the inline policy of every permission set assigned to
-    the account except BedrockAdmin, then re-provision them.
+    the account except BedrockAdmin, AWSAdministratorAccess, then re-provision them.
 
 Check the result with: bedrock-admin block status
 
 $ bedrock-admin block status
-Direct model calls in account 111122223333 (admin permission set BedrockAdmin)
+Direct model calls in account 111122223333 (admin permission sets BedrockAdmin, AWSAdministratorAccess)
 
 PERMISSION SET          DENY    ASSUME ROLE
-AWSAdministratorAccess  yes     yes
+AWSAdministratorAccess  exempt  yes
 AWSPowerUserAccess      yes     yes
 BedrockAdmin            exempt  yes
 BedrockUser             yes     yes
 ```
 
-`block policy` takes the account from your profile (`--account` for another) and
-`--admin-permission-set` (default `BedrockAdmin`). `block status` detects the admin permission set
-from an existing deny, or takes `--admin-permission-set`.
+`block policy` takes the account from your profile (`--account` for another) and repeatable
+`--admin-permission-set` (defaults: `BedrockAdmin`, `AWSAdministratorAccess`). `block status`
+detects the exempt permission sets from an existing deny, or takes repeatable
+`--admin-permission-set`.
 
 </details>
 
@@ -1088,13 +1097,15 @@ from an existing deny, or takes `--admin-permission-set`.
 <summary>What block apply does (for the org admin)</summary>
 
 The org admin runs it with a profile in the management account or a delegated administrator
-account. It asks before changing anything unless `--yes` is given; `--dry-run` only shows what it
-would do.
+account. Before changing anything, it checks IAM Identity Center (`sso:ListInstances`,
+`sso:ListPermissionSetsProvisionedToAccount`, `sso:DescribePermissionSet`) to verify that at least
+one exempt permission set is provisioned to `--account`, refusing if none is. It asks before
+changing anything unless `--yes` is given; `--dry-run` only shows what it would do.
 
 | `--method` | What it does |
 | --- | --- |
-| `scp` | Creates or updates the SCP `bedrock-personal-role-only-<account>` and attaches it to the account. Covers every permission set, including future ones, but has no effect in the management account. |
-| `permission-set` | Adds the deny, limited to `--account`, to the inline policy of every permission set provisioned to the account except `--admin-permission-set`, then re-provisions them to that account. `--user-permission-set` (repeatable) also lets the named sets assume the personal roles. `--sso-region` and `--instance-arn` pick the IAM Identity Center instance. |
+| `scp` | Verifies an exempt permission set is provisioned to `--account`, then creates or updates the SCP `bedrock-personal-role-only-<account>` and attaches it to the account. Covers every permission set, including future ones, but has no effect in the management account. `--sso-region` and `--instance-arn` pick the IAM Identity Center instance for the pre-check. |
+| `permission-set` | Adds the deny, limited to `--account`, to the inline policy of every permission set provisioned to the account except `--admin-permission-set` (repeatable), then re-provisions them to that account. `--user-permission-set` (repeatable) also lets the named sets assume the personal roles. `--sso-region` and `--instance-arn` pick the IAM Identity Center instance. |
 
 ```bash
 bedrock-admin block apply --account 111122223333 --method scp
@@ -1134,17 +1145,21 @@ being denied by policy rather than model access. `bedrock-admin` can't read Orga
 Control Policies (SCPs) from a member account, so the two most likely causes look the same from
 the setup admin's terminal:
 
-1. **`bedrock-personal-role-only-<account>` exempts a different `--admin-permission-set`.**
+1. **`bedrock-personal-role-only-<account>` (or a hand-written copy) exempts a different `--admin-permission-set`.**
    - **Symptom:** every model test call from the admin role fails with an empty 403
      `AccessDeniedException`, while Step 1.5 availability passes and users' personal roles still work.
+     `doctor` and `apply` name your current permission set and tell you whether an exempt-by-default
+     permission set (`BedrockAdmin` or `AWSAdministratorAccess`) exists in the account.
    - **Check:** have a user run `bedrock doctor` (it succeeds when personal roles are unaffected).
      Ask your Organizations admin to inspect SCPs attached to the account and its parent OUs/root:
      ```bash
      aws organizations list-policies-for-target --target-id 111122223333 --filter SERVICE_CONTROL_POLICY
      aws organizations describe-policy --policy-id <policy-id>
      ```
-   - **Fix:** sign in with the exempted permission set, or have the Organizations admin re-run
-     `bedrock-admin block apply --account 111122223333 --method scp --admin-permission-set <your-set>`.
+   - **Fix:** sign in with an exempted permission set, or have the Organizations admin re-run
+     `bedrock-admin block apply --account 111122223333 --method scp --admin-permission-set <your-set>`
+     (repeatable). If your organization manages the SCP by hand or with Terraform, make sure its
+     `ArnNotLike` condition exempts a permission set that is actually assigned to the account.
 
 2. **An AWS Budgets AI cost block SCP (tagged `budgets:managed`).**
    - **Symptom:** every Bedrock model call in the account is denied — both admins and users

@@ -580,16 +580,21 @@ func UserInvoke(account, id, role, budget, usageBucket, webSearchRegion string, 
 }
 
 // BlockStatement is the deny of bedrock-admin block, as one statement (for an SCP or a permission set).
-func BlockStatement(adminPermissionSet string) map[string]any {
-	return stmt{"Sid": BlockSid, "Effect": "Deny", "Action": BlockActions, "Resource": "*",
-		"Condition": doc{
-			"ArnLike":    doc{"aws:PrincipalArn": ssoRoleArn},
-			"ArnNotLike": doc{"aws:PrincipalArn": ssoRoleArnPrefix + adminPermissionSet + "_*"}}}
+func BlockStatement(adminPermissionSets []string) map[string]any {
+	cond := doc{"ArnLike": doc{"aws:PrincipalArn": ssoRoleArn}}
+	if sets := cleanPermissionSets(adminPermissionSets); len(sets) > 0 {
+		arns := make([]string, 0, len(sets))
+		for _, ps := range sets {
+			arns = append(arns, ssoRoleArnPrefix+ps+"_*")
+		}
+		cond["ArnNotLike"] = doc{"aws:PrincipalArn": strAny(arns)}
+	}
+	return stmt{"Sid": BlockSid, "Effect": "Deny", "Action": BlockActions, "Resource": "*", "Condition": cond}
 }
 
 // Block is the full bedrock-admin block policy document, pretty-printed for the org admin.
-func Block(adminPermissionSet string) string {
-	b, _ := json.MarshalIndent(doc{"Version": "2012-10-17", "Statement": []any{BlockStatement(adminPermissionSet)}}, "", "  ")
+func Block(adminPermissionSets []string) string {
+	b, _ := json.MarshalIndent(doc{"Version": "2012-10-17", "Statement": []any{BlockStatement(adminPermissionSets)}}, "", "  ")
 	return string(b) + "\n"
 }
 

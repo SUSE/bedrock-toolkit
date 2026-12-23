@@ -2,6 +2,7 @@ package orgblock
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,7 +97,11 @@ func pending(items []*plan.Item) int {
 func TestSCP(t *testing.T) {
 	ctx := context.Background()
 	o := newOrgs()
-	items, err := SCPItems(ctx, o, acct, "BedrockAdmin")
+	s := &fakeSSO{sets: map[string]string{"a": "AWSAdministratorAccess", "o": "OrgAdmin", "d": "Developer"}}
+
+	// Default sets: AWSAdministratorAccess is provisioned even though BedrockAdmin is not -> allowed.
+	defaults := []string{"BedrockAdmin", "AWSAdministratorAccess"}
+	items, err := SCPItems(ctx, o, s, "i", acct, defaults)
 	if err != nil || pending(items) != 2 {
 		t.Fatalf("new: %v %d", err, pending(items))
 	}
@@ -104,24 +109,35 @@ func TestSCP(t *testing.T) {
 	if o.created != 1 || len(o.targets["p-new"]) != 1 || !policy.HasBlock(o.policies["p-new"]) || strings.Contains(o.policies["p-new"], "\n") {
 		t.Fatalf("created %d targets %v content %s", o.created, o.targets, o.policies["p-new"])
 	}
+	if len(o.policies["p-new"]) > 5120 {
+		t.Fatalf("SCP exceeds 5120 chars: %d", len(o.policies["p-new"]))
+	}
+	if ex := policy.ExemptPermissionSets(o.policies["p-new"]); !slices.Equal(ex, defaults) {
+		t.Fatalf("exempt = %v, want %v", ex, defaults)
+	}
 
-	items, _ = SCPItems(ctx, o, acct, "BedrockAdmin")
+	items, _ = SCPItems(ctx, o, s, "i", acct, defaults)
 	if pending(items) != 0 {
 		t.Fatalf("second run: %d pending", pending(items))
 	}
 
 	// Another admin permission set changes the content but keeps the attachment.
-	items, _ = SCPItems(ctx, o, acct, "OrgAdmin")
-	if pending(items) != 1 {
-		t.Fatalf("admin changed: %d pending", pending(items))
+	items, err = SCPItems(ctx, o, s, "i", acct, []string{"OrgAdmin"})
+	if err != nil || pending(items) != 1 {
+		t.Fatalf("admin changed: %v %d pending", err, pending(items))
 	}
 	applyAll(t, items)
-	if o.updated != 1 || policy.ExemptPermissionSet(o.policies["p-new"]) != "OrgAdmin" {
+	if o.updated != 1 || !slices.Equal(policy.ExemptPermissionSets(o.policies["p-new"]), []string{"OrgAdmin"}) {
 		t.Fatalf("updated %d: %s", o.updated, o.policies["p-new"])
 	}
 
+	// Lockout check: refuses when none of the exempt sets are provisioned to the account.
+	if _, err := SCPItems(ctx, o, s, "i", acct, []string{"BedrockAdmin"}); err == nil || !strings.Contains(err.Error(), "none of the exempt permission sets") {
+		t.Fatalf("lockout check: %v", err)
+	}
+
 	o.master = acct
-	if _, err := SCPItems(ctx, o, acct, "BedrockAdmin"); err == nil || !strings.Contains(err.Error(), "management account") {
+	if _, err := SCPItems(ctx, o, s, "i", acct, defaults); err == nil || !strings.Contains(err.Error(), "management account") {
 		t.Fatalf("management account: %v", err)
 	}
 }
@@ -168,8 +184,12 @@ func (f *fakeSSO) DescribePermissionSetProvisioningStatus(context.Context, *ssoa
 func TestPermissionSets(t *testing.T) {
 	PollInterval = 0
 	ctx := context.Background()
-	s := &fakeSSO{sets: map[string]string{"a": "BedrockAdmin", "d": "Developer", "r": "ReadOnly"}, inline: map[string]string{}}
-	items, err := PermissionSetItems(ctx, s, "i", acct, "BedrockAdmin", []string{"Developer"})
+	s := &fakeSSO{
+		sets:   map[string]string{"a": "BedrockAdmin", "aa": "AWSAdministratorAccess", "d": "Developer", "r": "ReadOnly"},
+		inline: map[string]string{},
+	}
+	admins := []string{"BedrockAdmin", "AWSAdministratorAccess"}
+	items, err := PermissionSetItems(ctx, s, "i", acct, admins, []string{"Developer"})
 	if err != nil || len(items) != 2 || pending(items) != 2 {
 		t.Fatalf("%v %d %d", err, len(items), pending(items))
 	}
@@ -177,7 +197,7 @@ func TestPermissionSets(t *testing.T) {
 		t.Errorf("no note about AssumeRole on ReadOnly: %+v", items[1])
 	}
 	applyAll(t, items)
-	if s.inline["a"] != "" || !policy.HasBlockFor(s.inline["d"], acct) || !policy.HasBlockFor(s.inline["r"], acct) {
+	if s.inline["a"] != "" || s.inline["aa"] != "" || !policy.HasBlockFor(s.inline["d"], acct) || !policy.HasBlockFor(s.inline["r"], acct) {
 		t.Fatalf("inline: %v", s.inline)
 	}
 	if !policy.AllowsAssumePersonalRole(s.inline["d"]) || policy.AllowsAssumePersonalRole(s.inline["r"]) {
@@ -187,28 +207,43 @@ func TestPermissionSets(t *testing.T) {
 		t.Fatalf("provisioned %v", s.provisioned)
 	}
 
-	items, _ = PermissionSetItems(ctx, s, "i", acct, "BedrockAdmin", []string{"Developer"})
+	items, _ = PermissionSetItems(ctx, s, "i", acct, admins, []string{"Developer"})
 	if pending(items) != 0 {
 		t.Fatalf("second run: %d pending", pending(items))
 	}
 
+	// Upgrading a single-exemption deny to two exempt sets reports "policy differs" and updates it.
+	s.inline["d"], _, _ = policy.MergeBlock("", []string{"BedrockAdmin"}, acct)
+	items, err = PermissionSetItems(ctx, s, "i", acct, admins, []string{"Developer"})
+	if err != nil || pending(items) != 1 || !slices.Contains(items[0].Details, "policy differs") {
+		t.Fatalf("upgrade detail: err=%v items=%+v", err, items[0])
+	}
+	applyAll(t, items)
+	if ex := policy.ExemptPermissionSets(s.inline["d"]); !slices.Equal(ex, admins) {
+		t.Fatalf("upgraded exempt = %v", ex)
+	}
+
 	// A second account joins the same statement.
-	items, _ = PermissionSetItems(ctx, s, "i", "444455556666", "BedrockAdmin", nil)
+	items, _ = PermissionSetItems(ctx, s, "i", "444455556666", admins, nil)
 	applyAll(t, items)
 	if !policy.HasBlockFor(s.inline["d"], acct) || !policy.HasBlockFor(s.inline["d"], "444455556666") {
 		t.Fatalf("two accounts: %s", s.inline["d"])
 	}
 
-	for _, tc := range []struct{ admin, user, want string }{
-		{"Missing", "", "not assigned"},
-		{"BedrockAdmin", "Nope", "--user-permission-set Nope"},
-		{"BedrockAdmin", "BedrockAdmin", "admin permission set"},
+	for _, tc := range []struct {
+		admins []string
+		user   string
+		want   string
+	}{
+		{[]string{"Missing"}, "", "none of the exempt permission sets"},
+		{admins, "Nope", "--user-permission-set Nope"},
+		{admins, "AWSAdministratorAccess", "admin permission set"},
 	} {
 		var us []string
 		if tc.user != "" {
 			us = []string{tc.user}
 		}
-		if _, err := PermissionSetItems(ctx, s, "i", acct, tc.admin, us); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := PermissionSetItems(ctx, s, "i", acct, tc.admins, us); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%+v: %v", tc, err)
 		}
 	}

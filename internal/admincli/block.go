@@ -44,7 +44,8 @@ bedrock-admin block apply. bedrock-admin block status shows the result.`,
 var accountRe = regexp.MustCompile(`^\d{12}$`)
 
 func (a *App) blockPolicyCmd() *cobra.Command {
-	var out, acct, adminPS string
+	var out, acct string
+	var adminSets []string
 	cmd := &cobra.Command{
 		Use:   "policy",
 		Short: "Write the deny policy and the instructions for the org admin",
@@ -52,59 +53,95 @@ func (a *App) blockPolicyCmd() *cobra.Command {
 instructions for your AWS Organizations admin. It changes nothing in AWS.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			sets, err := normalizeAdminSets(adminSets)
+			if err != nil {
+				return err
+			}
 			if acct == "" {
 				c, err := a.ProfileClients(cmd.Context(), "")
 				if err != nil {
 					return err
 				}
 				acct = c.Account
+				ssoSets, err := account.SSORoleNames(cmd.Context(), c.IAM)
+				if err != nil {
+					return fmt.Errorf("reading the SSO roles: %w", err)
+				}
+				warn, err := account.CheckBlockPolicyLockout(ssoSets, sets, c.CallerArn)
+				if err != nil {
+					return err
+				}
+				if warn != "" {
+					a.Info("warning: %s\n", warn)
+				}
 			} else if !accountRe.MatchString(acct) {
 				return fmt.Errorf("--account: not a 12-digit account ID: %q", acct)
 			}
-			if err := os.WriteFile(out, []byte(policy.Block(adminPS)), 0o644); err != nil {
+			if err := os.WriteFile(out, []byte(policy.Block(sets)), 0o644); err != nil {
 				return err
 			}
-			a.Printf("%s", account.Instructions(out, acct, adminPS))
+			a.Printf("%s", account.Instructions(out, acct, sets))
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&out, "output", "o", account.BlockPolicyFile, "file to write")
 	cmd.Flags().StringVar(&acct, "account", "", "account to block (default: the profile's)")
-	cmd.Flags().StringVar(&adminPS, "admin-permission-set", config.DefaultAdminPermissionSet, "permission set the deny leaves out (the admins')")
+	cmd.Flags().StringSliceVar(&adminSets, "admin-permission-set", config.DefaultAdminPermissionSets(), "permission set the deny leaves out (the admins'); repeat for more")
 	return cmd
+}
+
+func normalizeAdminSets(sets []string) ([]string, error) {
+	var out []string
+	for _, s := range sets {
+		s = strings.TrimSpace(s)
+		if s == "" || slices.Contains(out, s) {
+			continue
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("--admin-permission-set: at least one permission set is required")
+	}
+	return out, nil
 }
 
 // BlockStatusJSON is the block status --json output.
 type BlockStatusJSON struct {
-	Account            string               `json:"account"`
-	AdminPermissionSet string               `json:"admin_permission_set"`
-	PermissionSets     []BlockPermissionSet `json:"permission_sets"`
+	Account             string               `json:"account"`
+	AdminPermissionSets []string             `json:"admin_permission_sets"`
+	PermissionSets      []BlockPermissionSet `json:"permission_sets"`
 }
 
 // BlockPermissionSet is one permission set assigned to the account.
 type BlockPermissionSet struct {
 	Name string `json:"name"`
-	// Deny is yes, no or exempt (the admin permission set).
+	// Deny is yes, no or exempt (an admin permission set).
 	Deny       string `json:"deny"`
 	AssumeRole bool   `json:"assume_role"`
 }
 
 func (a *App) blockStatusCmd() *cobra.Command {
-	var adminPS string
+	var adminSets []string
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show which permission sets in the account carry the deny",
 		Long: `status reads the SSO roles of the profile's account (one per permission set assigned to it) and
-shows whether each carries the deny and may assume the personal roles. The admin permission set is
-the one an existing deny leaves out, else BedrockAdmin. A deny applied by an SCP isn't visible from
-the account: status shows "no" for it.`,
+shows whether each carries the deny and may assume the personal roles. The exempt admin permission
+sets are those an existing deny leaves out, else BedrockAdmin and AWSAdministratorAccess. A deny
+applied by an SCP isn't visible from the account: status shows "no" for it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.ProfileClients(cmd.Context(), "")
 			if err != nil {
 				return err
 			}
-			v, err := blockStatus(cmd.Context(), c, adminPS)
+			var sets []string
+			if len(adminSets) > 0 {
+				if sets, err = normalizeAdminSets(adminSets); err != nil {
+					return err
+				}
+			}
+			v, err := blockStatus(cmd.Context(), c, sets)
 			if err != nil {
 				return err
 			}
@@ -114,38 +151,46 @@ the account: status shows "no" for it.`,
 			return writeBlockStatus(a.Out, v)
 		},
 	}
-	cmd.Flags().StringVar(&adminPS, "admin-permission-set", "", "permission set the deny leaves out (default: the one in the deny, else BedrockAdmin)")
+	cmd.Flags().StringSliceVar(&adminSets, "admin-permission-set", nil, "permission sets the deny leaves out (default: those in the deny, else BedrockAdmin, AWSAdministratorAccess); repeat for more")
 	return cmd
 }
 
-func blockStatus(ctx context.Context, c *awsx.Clients, adminPS string) (BlockStatusJSON, error) {
+func blockStatus(ctx context.Context, c *awsx.Clients, adminSets []string) (BlockStatusJSON, error) {
 	roles, err := account.SSORoles(ctx, c.IAM)
 	if err != nil {
 		return BlockStatusJSON{}, fmt.Errorf("reading the SSO roles: %w", err)
 	}
-	if adminPS == "" {
-		adminPS = account.AdminPermissionSet(roles)
+	return blockStatusFromRoles(c.Account, roles, adminSets), nil
+}
+
+func blockStatusFromRoles(acct string, roles []account.SSORole, adminSets []string) BlockStatusJSON {
+	if len(adminSets) == 0 {
+		adminSets = account.AdminPermissionSets(roles)
 	}
-	v := BlockStatusJSON{Account: c.Account, AdminPermissionSet: adminPS, PermissionSets: []BlockPermissionSet{}}
-	chk := account.CheckSSORoles(roles, adminPS, c.Account)
+	v := BlockStatusJSON{Account: acct, AdminPermissionSets: adminSets, PermissionSets: []BlockPermissionSet{}}
+	chk := account.CheckSSORoles(roles, adminSets, acct)
 	for _, r := range roles {
-		p := BlockPermissionSet{Name: r.PermissionSet, Deny: "yes", AssumeRole: true}
+		p := BlockPermissionSet{Name: r.PermissionSet, Deny: "yes", AssumeRole: account.AllowsAssume(r)}
 		switch {
-		case r.PermissionSet == adminPS:
+		case slices.Contains(adminSets, r.PermissionSet):
 			p.Deny = "exempt"
 		case slices.Contains(chk.MissingBlock, r.PermissionSet):
 			p.Deny = "no"
 		}
-		if slices.Contains(chk.MissingAssume, r.PermissionSet) || (r.PermissionSet == adminPS && !policy.AllowsAssumePersonalRole(r.Inline)) {
-			p.AssumeRole = false
-		}
 		v.PermissionSets = append(v.PermissionSets, p)
 	}
-	return v, nil
+	return v
+}
+
+func adminSetsLabel(sets []string) string {
+	if len(sets) == 1 {
+		return "admin permission set " + sets[0]
+	}
+	return "admin permission sets " + strings.Join(sets, ", ")
 }
 
 func writeBlockStatus(w io.Writer, v BlockStatusJSON) error {
-	_, _ = fmt.Fprintf(w, "Direct model calls in account %s (admin permission set %s)\n\n", v.Account, v.AdminPermissionSet)
+	_, _ = fmt.Fprintf(w, "Direct model calls in account %s (%s)\n\n", v.Account, adminSetsLabel(v.AdminPermissionSets))
 	if len(v.PermissionSets) == 0 {
 		_, err := fmt.Fprintln(w, "No permission sets are assigned to this account.")
 		return err
@@ -172,13 +217,16 @@ func writeBlockStatus(w io.Writer, v BlockStatusJSON) error {
 }
 
 func (a *App) blockApplyCmd() *cobra.Command {
-	var acct, method, adminPS, ssoRegion, instance string
-	var userSets []string
+	var acct, method, ssoRegion, instance string
+	var adminSets, userSets []string
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Apply the deny to an account (org admin)",
 		Long: `apply blocks model calls outside personal roles in --account. Run it as an AWS Organizations
 admin, in the management account or a delegated administrator account.
+
+Before changing anything, it checks IAM Identity Center to verify that at least one exempt
+permission set (--admin-permission-set) is provisioned to --account.
 
 --method scp creates the SCP bedrock-personal-role-only-<account> and attaches it to the account.
 It covers every permission set, including future ones, but has no effect in the management account.
@@ -197,27 +245,31 @@ It asks before changing anything unless --yes is given; --dry-run only shows wha
 			if method != "scp" && method != "permission-set" {
 				return fmt.Errorf("--method: must be scp or permission-set (got %q)", method)
 			}
-			if method == "scp" && (len(userSets) > 0 || ssoRegion != "" || instance != "") {
-				return errors.New("--user-permission-set, --sso-region and --instance-arn are for --method permission-set")
+			if method == "scp" && len(userSets) > 0 {
+				return errors.New("--user-permission-set is for --method permission-set")
+			}
+			sets, err := normalizeAdminSets(adminSets)
+			if err != nil {
+				return err
 			}
 			c, err := a.ProfileClients(ctx, ssoRegion)
 			if err != nil {
 				return err
 			}
+			s := ssoadmin.NewFromConfig(c.Cfg)
+			arn, err := orgblock.Instance(ctx, s, instance)
 			var items []*plan.Item
-			header := fmt.Sprintf("Block model calls outside personal roles in %s (%s; admin permission set %s)", acct, method, adminPS)
-			if method == "scp" {
-				items, err = orgblock.SCPItems(ctx, organizations.NewFromConfig(c.Cfg), acct, adminPS)
-			} else {
-				s := ssoadmin.NewFromConfig(c.Cfg)
-				var arn string
-				if arn, err = orgblock.Instance(ctx, s, instance); err == nil {
-					items, err = orgblock.PermissionSetItems(ctx, s, arn, acct, adminPS, userSets)
+			header := fmt.Sprintf("Block model calls outside personal roles in %s (%s; %s)", acct, method, adminSetsLabel(sets))
+			if err == nil {
+				if method == "scp" {
+					items, err = orgblock.SCPItems(ctx, organizations.NewFromConfig(c.Cfg), s, arn, acct, sets)
+				} else {
+					items, err = orgblock.PermissionSetItems(ctx, s, arn, acct, sets, userSets)
 				}
 			}
 			if err != nil {
 				if awsx.IsAccessDenied(err) {
-					return fmt.Errorf("%w\nblock apply needs AWS Organizations rights: run it in the management account or a delegated administrator account", err)
+					return fmt.Errorf("%w\nblock apply needs AWS Organizations and IAM Identity Center rights: run it in the management account or a delegated administrator account", err)
 				}
 				return err
 			}
@@ -227,7 +279,7 @@ It asks before changing anything unless --yes is given; --dry-run only shows wha
 	fl := cmd.Flags()
 	fl.StringVar(&acct, "account", "", "account to block (required)")
 	fl.StringVar(&method, "method", "", "scp or permission-set (required)")
-	fl.StringVar(&adminPS, "admin-permission-set", config.DefaultAdminPermissionSet, "permission set the deny leaves out (the admins')")
+	fl.StringSliceVar(&adminSets, "admin-permission-set", config.DefaultAdminPermissionSets(), "permission set the deny leaves out (the admins'); repeat for more")
 	fl.StringSliceVar(&userSets, "user-permission-set", nil, "permission set users sign in with: also allow it to assume the personal roles; repeat for more")
 	fl.StringVar(&ssoRegion, "sso-region", "", "IAM Identity Center region (default: the profile's)")
 	fl.StringVar(&instance, "instance-arn", "", "IAM Identity Center instance (default: the only one)")
@@ -279,29 +331,32 @@ func (a *App) applyBlock(ctx context.Context, p *plan.Plan) error {
 }
 
 // blockCheck is the doctor check for direct model calls. It only warns: fixing it needs the org admin.
-func blockCheck(ctx context.Context, c *awsx.Clients) Check {
+// It also returns the account's SSO permission set names so other checks (such as model policy-denied
+// diagnostics) can reuse them without another IAM call.
+func blockCheck(ctx context.Context, c *awsx.Clients) (Check, []string) {
 	ch := Check{Name: "direct model calls", OK: true}
-	v, err := blockStatus(ctx, c, "")
+	v, err := blockStatus(ctx, c, nil)
 	if err != nil {
 		if !awsx.IsAccessDenied(err) {
 			ch.OK, ch.Detail = false, err.Error()
-			return ch
+			return ch, nil
 		}
 		ch.Warn, ch.Detail = true, "can't read the SSO roles: "+awsx.ErrorCode(err)
-		return ch
+		return ch, nil
 	}
-	var missing []string
+	var missing, ssoSets []string
 	for _, p := range v.PermissionSets {
+		ssoSets = append(ssoSets, p.Name)
 		if p.Deny == "no" {
 			missing = append(missing, p.Name)
 		}
 	}
 	if len(missing) == 0 {
 		ch.Detail = "blocked outside personal roles"
-		return ch
+		return ch, ssoSets
 	}
 	ch.Warn = true
 	ch.Detail = "permission sets without the deny (unless an SCP blocks them): " + strings.Join(missing, ", ")
 	ch.Fix = "see bedrock-admin block status"
-	return ch
+	return ch, ssoSets
 }

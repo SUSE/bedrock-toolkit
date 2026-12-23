@@ -52,7 +52,9 @@ var PollInterval = 3 * time.Second
 func SCPName(account string) string { return policy.BlockPolicyName + "-" + account }
 
 // SCPItems plans the SCP that carries the deny and its attachment to account.
-func SCPItems(ctx context.Context, o Orgs, account, adminPS string) ([]*plan.Item, error) {
+// It checks with IAM Identity Center first that at least one exempt permission set is provisioned to
+// account, so the SCP cannot lock out every admin.
+func SCPItems(ctx context.Context, o Orgs, s SSO, instance, account string, adminSets []string) ([]*plan.Item, error) {
 	org, err := o.DescribeOrganization(ctx, &organizations.DescribeOrganizationInput{})
 	if err != nil {
 		return nil, fmt.Errorf("reading the organization: %w", err)
@@ -60,8 +62,15 @@ func SCPItems(ctx context.Context, o Orgs, account, adminPS string) ([]*plan.Ite
 	if aws.ToString(org.Organization.MasterAccountId) == account {
 		return nil, fmt.Errorf("%s is the management account, where SCPs have no effect; use --method permission-set", account)
 	}
+	sets, err := provisioned(ctx, s, instance, account)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyExemptProvisioned(sets, account, adminSets); err != nil {
+		return nil, err
+	}
 	name := SCPName(account)
-	want := compact(policy.Block(adminPS))
+	want := compact(policy.Block(adminSets))
 	id, err := findSCP(ctx, o, name)
 	if err != nil {
 		return nil, err
@@ -181,23 +190,44 @@ func Instance(ctx context.Context, s SSO, instanceArn string) (string, error) {
 	return "", errors.New("more than one IAM Identity Center instance; pass --instance-arn")
 }
 
+func verifyExemptProvisioned(sets []permissionSet, account string, adminSets []string) error {
+	names := make(map[string]bool, len(sets))
+	all := make([]string, 0, len(sets))
+	for _, ps := range sets {
+		names[ps.name] = true
+		all = append(all, ps.name)
+	}
+	for _, ps := range adminSets {
+		if names[ps] {
+			return nil
+		}
+	}
+	have := ""
+	if len(all) > 0 {
+		have = fmt.Sprintf(" (provisioned: %s)", strings.Join(all, ", "))
+	}
+	return fmt.Errorf("none of the exempt permission sets (%s) are provisioned to %s%s; "+
+		"pass an admin permission set assigned to that account with --admin-permission-set",
+		strings.Join(adminSets, ", "), account, have)
+}
+
 // PermissionSetItems plans the deny for account in the inline policy of every permission set
-// provisioned to it except adminPS, and the sts:AssumeRole allow in userSets.
-func PermissionSetItems(ctx context.Context, s SSO, instance, account, adminPS string, userSets []string) ([]*plan.Item, error) {
+// provisioned to it except adminSets, and the sts:AssumeRole allow in userSets.
+func PermissionSetItems(ctx context.Context, s SSO, instance, account string, adminSets, userSets []string) ([]*plan.Item, error) {
 	sets, err := provisioned(ctx, s, instance, account)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyExemptProvisioned(sets, account, adminSets); err != nil {
 		return nil, err
 	}
 	names := map[string]bool{}
 	for _, ps := range sets {
 		names[ps.name] = true
 	}
-	if !names[adminPS] {
-		return nil, fmt.Errorf("permission set %s is not assigned to %s; pass the one admins use with --admin-permission-set", adminPS, account)
-	}
 	for _, u := range userSets {
-		if u == adminPS {
-			return nil, fmt.Errorf("--user-permission-set %s is the admin permission set", u)
+		if slices.Contains(adminSets, u) {
+			return nil, fmt.Errorf("--user-permission-set %s is an admin permission set", u)
 		}
 		if !names[u] {
 			return nil, fmt.Errorf("--user-permission-set %s is not assigned to %s", u, account)
@@ -205,7 +235,7 @@ func PermissionSetItems(ctx context.Context, s SSO, instance, account, adminPS s
 	}
 	var items []*plan.Item
 	for _, ps := range sets {
-		if ps.name == adminPS {
+		if slices.Contains(adminSets, ps.name) {
 			continue
 		}
 		it := &plan.Item{Section: "account", Target: "permission set " + ps.name}
@@ -214,12 +244,16 @@ func PermissionSetItems(ctx context.Context, s SSO, instance, account, adminPS s
 			return nil, fmt.Errorf("reading the inline policy of %s: %w", ps.name, err)
 		}
 		cur := aws.ToString(r.InlinePolicy)
-		doc, blockChanged, err := policy.MergeBlock(cur, adminPS, account)
+		doc, blockChanged, err := policy.MergeBlock(cur, adminSets, account)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", ps.name, err)
 		}
 		if blockChanged {
-			it.Details = append(it.Details, "add the deny for "+account)
+			if policy.HasBlockFor(cur, account) {
+				it.Details = append(it.Details, "policy differs")
+			} else {
+				it.Details = append(it.Details, "add the deny for "+account)
+			}
 		}
 		if slices.Contains(userSets, ps.name) {
 			var assumeChanged bool

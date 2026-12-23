@@ -208,7 +208,10 @@ Exit 2 when something is still pending afterwards (for example a conflict, or a 
 				return &cli.ExitError{Code: cli.Error, Err: fmt.Errorf("these changes need --yes: %s (removals can be skipped with --no-delete); nothing was changed",
 					strings.Join(needYes, ", "))}
 			}
-			err = a.apply(ctx, p, c.CallerArn, c.Account)
+			err = a.apply(ctx, p, c.CallerArn, c.Account, func(ctx context.Context) []string {
+				sets, _ := account.SSORoleNames(ctx, c.IAM)
+				return sets
+			})
 			if applied(err) {
 				a.sendReport(ctx, cfg, c, fleet.StatusActive, fleet.SourceApply, "")
 			}
@@ -237,7 +240,7 @@ func isModelTestItem(it *plan.Item) bool {
 	return it.Section == "account" && it.Step == "1.5" && strings.HasPrefix(it.Target, "model ")
 }
 
-func (a *App) apply(ctx context.Context, p *plan.Plan, callerArn, accountID string) error {
+func (a *App) apply(ctx context.Context, p *plan.Plan, callerArn, accountID string, ssoSetsFn func(context.Context) []string) error {
 	out := ApplyJSON{Applied: []ApplyResult{}, Pending: []*plan.Item{}, SetupCommands: []SetupCommand{}}
 	type failure struct{ label, err string }
 	var failed []failure
@@ -287,7 +290,11 @@ func (a *App) apply(ctx context.Context, p *plan.Plan, callerArn, accountID stri
 		out.Applied = append(out.Applied, r)
 	}
 	if modelAttempts > 0 && modelEmpty403 == modelAttempts {
-		out.Hint = policyDeniedFix(callerArn, accountID)
+		var ssoSets []string
+		if ssoSetsFn != nil {
+			ssoSets = ssoSetsFn(ctx)
+		}
+		out.Hint = policyDeniedFix(callerArn, accountID, ssoSets)
 	}
 	var parts []string
 	for _, c := range []struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -172,7 +173,8 @@ func (a *App) doctor(ctx context.Context) []Check {
 		out = append(out, Check{Name: "permissions", OK: true, Detail: "read every part of the account setup"})
 		out = append(out, planItemChecks(items)...)
 	}
-	out = append(out, blockCheck(ctx, c))
+	bCheck, ssoSets := blockCheck(ctx, c)
+	out = append(out, bCheck)
 	out = append(out, a.exportData(ctx, cfg, c))
 	if cfg.Report.Enabled() {
 		out = append(out, centralReportChecks(ctx, cfg, c.Account, awsReportInspector{c}, a.Time())...)
@@ -181,7 +183,7 @@ func (a *App) doctor(ctx context.Context) []Check {
 	}
 	// Every model of the setup: models: and the baseline, each from a region that offers it.
 	availabilityOK := err == nil && step15AvailabilityPassed(items)
-	mChecks, policyDenied := modelChecks(ctx, cfg.EnableModels(), cfg.Region, c.CallerArn, c.Account, availabilityOK,
+	mChecks, policyDenied := modelChecks(ctx, cfg.EnableModels(), cfg.Region, c.CallerArn, c.Account, ssoSets, availabilityOK,
 		func(ctx context.Context, region, model string) error {
 			rc := c.Runtime
 			if region != cfg.Region {
@@ -249,7 +251,7 @@ func step15AvailabilityPassed(items []*plan.Item) bool {
 	return seen > 0
 }
 
-func policyDeniedFix(callerArn, accountID string) string {
+func policyDeniedFix(callerArn, accountID string, ssoSets []string) string {
 	caller := callerArn
 	if caller == "" {
 		caller = "this caller"
@@ -258,16 +260,46 @@ func policyDeniedFix(callerArn, accountID string) string {
 	if acct == "" {
 		acct = "<account>"
 	}
+	callerPS := account.CallerPermissionSet(callerArn)
+	var otherPresent, otherDefaults []string
+	for _, ps := range config.DefaultAdminPermissionSets() {
+		if ps == callerPS {
+			continue
+		}
+		otherDefaults = append(otherDefaults, ps)
+		if slices.Contains(ssoSets, ps) {
+			otherPresent = append(otherPresent, ps)
+		}
+	}
+	var action string
+	switch {
+	case callerPS != "" && len(otherPresent) > 0:
+		action = fmt.Sprintf("You are signed in with permission set %s; sign in with %s (which exists in this account), "+
+			"or ask your Organizations admin to update the block's exemption to include %s.",
+			callerPS, strings.Join(otherPresent, " or "), callerPS)
+	case callerPS != "":
+		action = fmt.Sprintf("You are signed in with permission set %s; ask your Organizations admin to assign %s to this account "+
+			"or update the block's exemption to include %s.",
+			callerPS, strings.Join(otherDefaults, " or "), callerPS)
+	case len(otherPresent) > 0:
+		action = fmt.Sprintf("Sign in with %s (which exists in this account), "+
+			"or ask your Organizations admin to check the block's exemption.",
+			strings.Join(otherPresent, " or "))
+	default:
+		action = fmt.Sprintf("Ask your Organizations admin to assign %s to this account or check the block's exemption.",
+			strings.Join(otherDefaults, " or "))
+	}
 	return fmt.Sprintf("calls from %s are denied by policy, not model access; likely an Organizations SCP — "+
-		"bedrock-personal-role-only-%s (from bedrock-admin block apply --method scp) exempting a different --admin-permission-set, "+
-		"or an AWS Budgets AI cost block SCP tagged budgets:managed. bedrock-admin can't read SCPs from a member account. "+
+		"bedrock-personal-role-only-%s (from bedrock-admin block apply --method scp, or a hand-written copy) exempting a different --admin-permission-set, "+
+		"or an AWS Budgets AI cost block SCP tagged budgets:managed. %s "+
+		"bedrock-admin can't read SCPs from a member account. "+
 		"Have a user verify with `bedrock doctor`, and ask your Organizations admin to check with "+
 		"`aws organizations list-policies-for-target --target-id %s --filter SERVICE_CONTROL_POLICY` (account and parent OUs/root) "+
 		"and `aws organizations describe-policy --policy-id <id>`. "+
-		"See admin-guide.md#troubleshooting-model-calls-denied-by-policy", caller, acct, acct)
+		"See admin-guide.md#troubleshooting-model-calls-denied-by-policy", caller, acct, action, acct)
 }
 
-func modelChecks(ctx context.Context, models []string, cfgRegion, callerArn, accountID string, availabilityOK bool,
+func modelChecks(ctx context.Context, models []string, cfgRegion, callerArn, accountID string, ssoSets []string, availabilityOK bool,
 	testCall func(ctx context.Context, region, model string) error) ([]Check, bool) {
 	checks := make([]Check, 0, len(models))
 	empty403Count := 0
@@ -296,7 +328,7 @@ func modelChecks(ctx context.Context, models []string, cfgRegion, callerArn, acc
 			Name:   fmt.Sprintf("models (%d)", len(models)),
 			OK:     false,
 			Detail: fmt.Sprintf("all %d test calls from %s were denied by policy (403 AccessDenied with no message), while Step 1.5 availability passed", len(models), caller),
-			Fix:    policyDeniedFix(callerArn, accountID),
+			Fix:    policyDeniedFix(callerArn, accountID, ssoSets),
 		}}, true
 	}
 	return checks, false

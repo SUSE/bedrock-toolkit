@@ -20,7 +20,7 @@ func TestEqualIgnoresFormatting(t *testing.T) {
 }
 
 func TestHasBlock(t *testing.T) {
-	if !HasBlock(Block("BedrockAdmin")) {
+	if !HasBlock(Block([]string{"BedrockAdmin", "AWSAdministratorAccess"})) {
 		t.Fatal("block policy must contain the block")
 	}
 	if !HasBlock(`{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"},{"Effect":"Deny","Action":"bedrock:*","Resource":"*"}]}`) {

@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,6 +33,21 @@ func PermissionSetName(role string) string {
 	return n
 }
 
+// CallerPermissionSet extracts the permission set name from an SSO caller ARN, or "" if not SSO.
+func CallerPermissionSet(callerArn string) string {
+	for _, seg := range strings.Split(callerArn, "/") {
+		if strings.HasPrefix(seg, "AWSReservedSSO_") {
+			return PermissionSetName(seg)
+		}
+	}
+	return ""
+}
+
+// AllowsAssume reports whether an SSO role may assume personal Bedrock roles.
+func AllowsAssume(r SSORole) bool {
+	return policy.AllowsAssumePersonalRole(r.Inline) || broadManaged(r.Managed)
+}
+
 // BlockCheck is the result of checking every permission set.
 type BlockCheck struct {
 	Checked       []string
@@ -39,19 +55,19 @@ type BlockCheck struct {
 	MissingAssume []string
 }
 
-// CheckSSORoles finds the permission sets (other than the admin one) missing the bedrock-admin block
-// deny for account or sts:AssumeRole on the personal roles.
-func CheckSSORoles(roles []SSORole, adminPermissionSet, account string) BlockCheck {
+// CheckSSORoles finds the permission sets (other than the admin ones) missing the bedrock-admin
+// block deny for account or sts:AssumeRole on the personal roles.
+func CheckSSORoles(roles []SSORole, adminPermissionSets []string, account string) BlockCheck {
 	var c BlockCheck
 	for _, r := range roles {
-		if r.PermissionSet == adminPermissionSet {
+		if slices.Contains(adminPermissionSets, r.PermissionSet) {
 			continue
 		}
 		c.Checked = append(c.Checked, r.PermissionSet)
 		if !policy.HasBlockFor(r.Inline, account) {
 			c.MissingBlock = append(c.MissingBlock, r.PermissionSet)
 		}
-		if !policy.AllowsAssumePersonalRole(r.Inline) && !broadManaged(r.Managed) {
+		if !AllowsAssume(r) {
 			c.MissingAssume = append(c.MissingAssume, r.PermissionSet)
 		}
 	}
@@ -68,6 +84,30 @@ func broadManaged(names []string) bool {
 		}
 	}
 	return false
+}
+
+// SSORoleNames lists the permission set names for every AWSReservedSSO_* role in the account.
+func SSORoleNames(ctx context.Context, c *iam.Client) ([]string, error) {
+	var out []string
+	p := iam.NewListRolesPaginator(c, &iam.ListRolesInput{PathPrefix: aws.String(policy.SSORolePathPrefix)})
+	for p.HasMorePages() {
+		r, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, role := range r.Roles {
+			name := aws.ToString(role.RoleName)
+			if !strings.HasPrefix(name, "AWSReservedSSO_") {
+				continue
+			}
+			ps := PermissionSetName(name)
+			if !slices.Contains(out, ps) {
+				out = append(out, ps)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // SSORoles reads every permission set role in the account.
@@ -105,18 +145,56 @@ func SSORoles(ctx context.Context, c *iam.Client) ([]SSORole, error) {
 	return out, nil
 }
 
-// AdminPermissionSet is the permission set an existing deny exempts, or the default.
-func AdminPermissionSet(roles []SSORole) string {
+// AdminPermissionSets returns the permission sets an existing deny exempts, or the defaults.
+func AdminPermissionSets(roles []SSORole) []string {
+	var out []string
 	for _, r := range roles {
-		if ps := policy.ExemptPermissionSet(r.Inline); ps != "" {
-			return ps
+		for _, ps := range policy.ExemptPermissionSets(r.Inline) {
+			if !slices.Contains(out, ps) {
+				out = append(out, ps)
+			}
 		}
 	}
-	return config.DefaultAdminPermissionSet
+	if len(out) > 0 {
+		return out
+	}
+	return config.DefaultAdminPermissionSets()
+}
+
+// CheckBlockPolicyLockout checks whether exempting adminSets in an account with ssoSets would lock
+// out every admin (error) or lock out the caller's own SSO permission set (warning).
+func CheckBlockPolicyLockout(ssoSets, adminSets []string, callerArn string) (warn string, err error) {
+	var present []string
+	for _, ps := range adminSets {
+		if slices.Contains(ssoSets, ps) {
+			present = append(present, ps)
+		}
+	}
+	callerPS := CallerPermissionSet(callerArn)
+	if len(present) == 0 {
+		who := ""
+		if callerPS != "" {
+			who = fmt.Sprintf(" (you are signed in as %s)", callerPS)
+		}
+		return "", fmt.Errorf("none of the exempt permission sets (%s) have an SSO role in this account%s; "+
+			"pass an assigned admin permission set with --admin-permission-set (see admin-guide.md#admin-permissions)",
+			strings.Join(adminSets, ", "), who)
+	}
+	if callerPS != "" && !slices.Contains(adminSets, callerPS) {
+		return fmt.Sprintf("you are signed in as %s, which is not exempt; after the block, run bedrock-admin as %s",
+			callerPS, strings.Join(present, " or ")), nil
+	}
+	return "", nil
 }
 
 // Instructions is the text for the org admin who applies the deny.
-func Instructions(path, account, adminPS string) string {
+func Instructions(path, account string, adminSets []string) string {
+	flags := make([]string, len(adminSets))
+	for i, ps := range adminSets {
+		flags[i] = "--admin-permission-set " + ps
+	}
+	flagStr := strings.Join(flags, " ")
+	listStr := strings.Join(adminSets, ", ")
 	return fmt.Sprintf(`
 Wrote %[1]s. Blocking model calls outside personal roles needs AWS Organizations rights.
 Send the file to your Organizations admin with these instructions:
@@ -124,13 +202,13 @@ Send the file to your Organizations admin with these instructions:
   Block Bedrock model calls outside personal roles in account %[2]s, either way:
   - SCP (preferred; covers every permission set, including future ones; has no effect if %[2]s
     is the management account):
-      bedrock-admin block apply --account %[2]s --method scp --admin-permission-set %[3]s
+      bedrock-admin block apply --account %[2]s --method scp %[3]s
     or create an SCP from the file and attach it to the account.
   - Permission sets:
-      bedrock-admin block apply --account %[2]s --method permission-set --admin-permission-set %[3]s
+      bedrock-admin block apply --account %[2]s --method permission-set %[3]s
     or add the statement in the file to the inline policy of every permission set assigned to
-    the account except %[3]s, then re-provision them.
+    the account except %[4]s, then re-provision them.
 
 Check the result with: bedrock-admin block status
-`, path, account, adminPS)
+`, path, account, flagStr, listStr)
 }

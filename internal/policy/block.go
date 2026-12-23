@@ -19,8 +19,8 @@ const (
 
 // BlockStatementFor is the deny for a permission set's inline policy: like BlockStatement, but only
 // in accounts, because a permission set's policy applies in every account it is assigned to.
-func BlockStatementFor(adminPermissionSet string, accounts []string) map[string]any {
-	s := BlockStatement(adminPermissionSet)
+func BlockStatementFor(adminPermissionSets, accounts []string) map[string]any {
+	s := BlockStatement(adminPermissionSets)
 	if len(accounts) > 0 {
 		a := slices.Sorted(slices.Values(accounts))
 		s["Condition"].(doc)["StringEquals"] = doc{principalAccount: strAny(slices.Compact(a))}
@@ -56,51 +56,99 @@ func HasBlockFor(document, account string) bool {
 	return false
 }
 
-// ExemptPermissionSet is the permission set the deny in document leaves out (its ArnNotLike), or "".
-func ExemptPermissionSet(document string) string {
+// ExemptPermissionSets returns the permission sets the deny in document leaves out (its ArnNotLike).
+func ExemptPermissionSets(document string) []string {
 	list, err := statements(document)
 	if err != nil {
-		return ""
+		return nil
 	}
+	var out []string
 	for _, s := range list {
 		if !isBlock(s) {
 			continue
 		}
-		cond, _ := s["Condition"].(map[string]any)
-		notLike, _ := cond["ArnNotLike"].(map[string]any)
-		for _, arn := range strList(notLike["aws:PrincipalArn"]) {
-			if rest, ok := strings.CutPrefix(arn, ssoRoleArnPrefix); ok {
-				return strings.TrimSuffix(rest, "_*")
-			}
-		}
+		out = append(out, statementExemptSets(s)...)
 	}
-	return ""
+	return cleanPermissionSets(out)
 }
 
-// MergeBlock adds the deny for account to a permission set's inline policy (document, "" for none).
-// An existing statement with BlockSid keeps its accounts and gets account added; one that applies
-// in every account is left as it is. It reports whether the document changed.
-func MergeBlock(document, adminPermissionSet, account string) (string, bool, error) {
+func statementExemptSets(s map[string]any) []string {
+	cond, _ := s["Condition"].(map[string]any)
+	notLike, _ := cond["ArnNotLike"].(map[string]any)
+	var out []string
+	for _, arn := range strList(notLike["aws:PrincipalArn"]) {
+		if rest, ok := strings.CutPrefix(arn, ssoRoleArnPrefix); ok {
+			out = append(out, strings.TrimSuffix(rest, "_*"))
+		}
+	}
+	return cleanPermissionSets(out)
+}
+
+// MergeBlock adds or updates the deny for account in a permission set's inline policy (document, ""
+// for none). An existing statement with BlockSid keeps its accounts, adds account, and updates its
+// exempt permission sets if they differ; an account-wide BlockSid statement stays account-wide.
+// A custom deny without BlockSid that already covers account is left as it is.
+func MergeBlock(document string, adminPermissionSets []string, account string) (string, bool, error) {
 	list, err := statements(document)
 	if err != nil {
 		return "", false, err
 	}
-	if HasBlockFor(document, account) {
+	wantSets := cleanPermissionSets(adminPermissionSets)
+	hasManaged := false
+	for _, s := range list {
+		if s["Sid"] == BlockSid {
+			hasManaged = true
+			accounts, scoped := blockAccounts(s)
+			coversAcct := !scoped || slices.Contains(accounts, account)
+			if coversAcct && sameStringSet(statementExemptSets(s), wantSets) {
+				return document, false, nil
+			}
+		}
+	}
+	if !hasManaged && HasBlockFor(document, account) {
 		return document, false, nil
 	}
 	accounts := []string{account}
+	accountWide := false
 	out := make([]any, 0, len(list)+1)
 	for _, s := range list {
 		if s["Sid"] == BlockSid {
 			if a, scoped := blockAccounts(s); scoped {
 				accounts = append(accounts, a...)
+			} else {
+				accountWide = true
 			}
 			continue
 		}
 		out = append(out, s)
 	}
-	out = append(out, BlockStatementFor(adminPermissionSet, accounts))
+	if accountWide {
+		out = append(out, BlockStatement(wantSets))
+	} else {
+		out = append(out, BlockStatementFor(wantSets, accounts))
+	}
 	return withStatements(document, out), true, nil
+}
+
+func cleanPermissionSets(sets []string) []string {
+	var out []string
+	for _, s := range sets {
+		s = strings.TrimSpace(s)
+		if s == "" || slices.Contains(out, s) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	sa := slices.Sorted(slices.Values(a))
+	sb := slices.Sorted(slices.Values(b))
+	return slices.Equal(sa, sb)
 }
 
 // MergeAssume adds AssumeStatement to a permission set's inline policy unless it already allows it.

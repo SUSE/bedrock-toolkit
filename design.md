@@ -264,16 +264,23 @@ setup's cost export or bucket without `shared_with`). Blocking direct model call
 
 Without a block, anyone whose permission set allows Bedrock can call models from their SSO role,
 outside any budget or pause. The block is a deny on every SSO role except the admins' permission
-set. Both ways to apply it are managed from the Organizations management account (or a delegated
-admin): a service control policy (SCP), or an inline policy on the permission sets. Setup admins
-have account-level rights only, so the block is not a step of `plan` and `apply` (it was Step 1.7;
-the number is kept free) but its own command group:
+sets (`BedrockAdmin` and `AWSAdministratorAccess` by default; `AWSAdministratorAccess` is exempt
+because it can create IAM roles anyway, while `AWSPowerUserAccess` stays blocked). Both ways to
+apply it are managed from the Organizations management account (or a delegated admin): a service
+control policy (SCP), or an inline policy on the permission sets. Setup admins have account-level
+rights only, so the block is not a step of `plan` and `apply` (it was Step 1.7; the number is kept
+free) but its own command group:
 
 1. `block policy` writes `bedrock-block-policy.json` (default; `-o`) and prints instructions for the
-   org admin, for both methods. `--account` defaults to the profile's account and
-   `--admin-permission-set` to `BedrockAdmin`.
+   org admin, for both methods. `--account` defaults to the profile's account and repeatable
+   `--admin-permission-set` defaults to `BedrockAdmin` and `AWSAdministratorAccess`. When run
+   against the profile's account, it reads the account's `AWSReservedSSO_*` roles and refuses if
+   none of the exempt sets exist in the account, or warns if the caller's own SSO set is not exempt.
 2. The org admin runs `block apply --account <account> --method scp|permission-set`, or makes the
-   same change by hand:
+   same change by hand. Before changing anything, both methods check IAM Identity Center
+   (`ListInstances`, `ListPermissionSetsProvisionedToAccount`, `DescribePermissionSet`; `--sso-region`
+   and `--instance-arn` pick the instance) and refuse if none of the exempt permission sets are
+   provisioned to `--account`:
    - `scp`: creates or updates the SCP `bedrock-personal-role-only-<account>` (compacted, as SCPs
      are limited to 5,120 characters) and attaches it to the account. Preferred: it covers every
      permission set, including future ones. It refuses the management account, where SCPs have no
@@ -282,15 +289,17 @@ the number is kept free) but its own command group:
      to the account except `--admin-permission-set`, then re-provisions each to that account and
      waits for it. An inline policy applies in every account the set is provisioned to, so the
      statement carries `StringEquals aws:PrincipalAccount` with the accounts blocked so far; a
-     later run for another account adds it to the list. `--user-permission-set` also adds
-     `sts:AssumeRole` on `role/bedrock-users/*` to the named sets.
+     later run for another account adds it to the list (or updates the statement if the exempt sets
+     changed). `--user-permission-set` also adds `sts:AssumeRole` on `role/bedrock-users/*` to the
+     named sets.
 
    It confirms first unless `--yes`; `--dry-run` only shows the changes.
 3. `block status` reads the inline policy of each `AWSReservedSSO_*` role in the account and shows,
-   per permission set, whether it carries the deny (`yes`, `no` or `exempt` for the admin set) and
-   allows assuming personal roles. The admin set is detected from an existing deny, or taken from
-   `--admin-permission-set`. `doctor`'s `direct model calls` check warns (without failing) while a
-   set lacks the deny. SCPs can't be read from a member account, so neither sees an SCP.
+   per permission set, whether it carries the deny (`yes`, `no` or `exempt` for each admin set) and
+   allows assuming personal roles. The exempt sets are detected from an existing deny (both single-
+   and multi-set `ArnNotLike` entries), or taken from repeatable `--admin-permission-set`.
+   `doctor`'s `direct model calls` check warns (without failing) while a set lacks the deny. SCPs
+   can't be read from a member account, so neither sees an SCP.
 
 The `block_direct_calls` key of older files is ignored with a warning, and `configure` drops it.
 
@@ -309,8 +318,10 @@ The policy:
     "Condition": {
       "ArnLike": {"aws:PrincipalArn":
         "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_*"},
-      "ArnNotLike": {"aws:PrincipalArn":
-        "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_BedrockAdmin_*"}
+      "ArnNotLike": {"aws:PrincipalArn": [
+        "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_BedrockAdmin_*",
+        "arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_AWSAdministratorAccess_*"
+      ]}
     }
   }]
 }

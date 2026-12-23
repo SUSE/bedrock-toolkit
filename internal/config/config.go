@@ -29,12 +29,15 @@ const (
 	DefaultNotify         = "owner"
 	DefaultPrefix         = "cur"
 	DefaultSnapshotPrefix = "bedrock-admin/snapshots"
-	// DefaultAdminPermissionSet is the permission set bedrock-admin block exempts from its deny.
-	DefaultAdminPermissionSet = "BedrockAdmin"
-	EnvConfig                 = "BEDROCK_ADMIN_CONFIG"
+	EnvConfig             = "BEDROCK_ADMIN_CONFIG"
 	// MaxBucketTags is how many cost_export.tags fit: S3 allows 50 tags, bedrock-admin:id is one.
 	MaxBucketTags = 49
 )
+
+// DefaultAdminPermissionSets are the permission sets bedrock-admin block exempts from its deny.
+func DefaultAdminPermissionSets() []string {
+	return []string{"BedrockAdmin", "AWSAdministratorAccess"}
+}
 
 // DefaultAlertAtPercent is used when neither the user nor defaults set alert_at_percent.
 var DefaultAlertAtPercent = []int{80}
