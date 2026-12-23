@@ -19,6 +19,22 @@ import (
 	"github.com/SUSE/bedrock-toolkit/internal/policy"
 )
 
+// ModelPendingAgreement and ModelPendingEntitlement are the ModelAvailable reasons indicating a
+// model is available and authorized in the region, only waiting on a first call.
+const (
+	ModelPendingAgreement   = "no agreement yet (first call accepts it)"
+	ModelPendingEntitlement = "not enabled yet (first call enables it)"
+)
+
+// IsModelFirstCallPending reports whether a Step 1.5 model plan item is available and authorized,
+// only waiting on a first call to accept its agreement or enable its entitlement.
+func IsModelFirstCallPending(it *plan.Item) bool {
+	if it == nil || it.Step != "1.5" || !strings.HasPrefix(it.Target, "model ") || it.Op != plan.Create {
+		return false
+	}
+	return len(it.Notes) == 1 && (it.Notes[0] == ModelPendingAgreement || it.Notes[0] == ModelPendingEntitlement)
+}
+
 // ModelAvailable reports whether the account can call a model, with the reason when it can't.
 func ModelAvailable(ctx context.Context, c *bedrock.Client, model string) (bool, string, error) {
 	r, err := c.GetFoundationModelAvailability(ctx, &bedrock.GetFoundationModelAvailabilityInput{
@@ -32,9 +48,9 @@ func ModelAvailable(ctx context.Context, c *bedrock.Client, model string) (bool,
 	case r.AuthorizationStatus != btypes.AuthorizationStatusAuthorized:
 		return false, "not authorized (model access use-case form)", nil
 	case r.AgreementAvailability == nil || r.AgreementAvailability.Status != btypes.AgreementStatusAvailable:
-		return false, "no agreement yet (first call accepts it)", nil
+		return false, ModelPendingAgreement, nil
 	case r.EntitlementAvailability != btypes.EntitlementAvailabilityAvailable:
-		return false, "not enabled yet (first call enables it)", nil
+		return false, ModelPendingEntitlement, nil
 	}
 	return true, "", nil
 }

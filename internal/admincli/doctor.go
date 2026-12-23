@@ -170,22 +170,7 @@ func (a *App) doctor(ctx context.Context) []Check {
 		out = append(out, Check{Name: "permissions", Detail: err.Error(), Fix: fix})
 	} else {
 		out = append(out, Check{Name: "permissions", OK: true, Detail: "read every part of the account setup"})
-		for _, it := range items {
-			ch := Check{Name: "Step " + it.Step + " " + it.Target, OK: !it.Op.Pending(), Detail: it.Status}
-			if len(it.Details) > 0 {
-				ch.Detail = strings.Join(it.Details, ", ")
-			}
-			switch it.Op {
-			case plan.Conflict:
-				ch.Fix = "see the detail; bedrock-admin never takes over resources it didn't create"
-			case plan.Create, plan.Update, plan.Delete:
-				ch.Fix = "bedrock-admin apply"
-			}
-			if len(it.Warnings) > 0 {
-				ch.Warn, ch.Fix = true, strings.Join(it.Warnings, "; ")
-			}
-			out = append(out, ch)
-		}
+		out = append(out, planItemChecks(items)...)
 	}
 	out = append(out, blockCheck(ctx, c))
 	out = append(out, a.exportData(ctx, cfg, c))
@@ -196,15 +181,59 @@ func (a *App) doctor(ctx context.Context) []Check {
 	}
 	// Every model of the setup: models: and the baseline, each from a region that offers it.
 	availabilityOK := err == nil && step15AvailabilityPassed(items)
-	out = append(out, modelChecks(ctx, cfg.EnableModels(), cfg.Region, c.CallerArn, c.Account, availabilityOK,
+	mChecks, policyDenied := modelChecks(ctx, cfg.EnableModels(), cfg.Region, c.CallerArn, c.Account, availabilityOK,
 		func(ctx context.Context, region, model string) error {
 			rc := c.Runtime
 			if region != cfg.Region {
 				rc = c.RuntimeIn(region)
 			}
 			return account.TestCall(ctx, rc, model)
-		})...)
+		})
+	if policyDenied {
+		rewriteFirstCallFixes(out, items)
+	}
+	out = append(out, mChecks...)
 	return out
+}
+
+const firstCallPolicyDeniedFix = `model calls are denied by policy; see the "models" check below`
+
+func planItemChecks(items []*plan.Item) []Check {
+	out := make([]Check, 0, len(items))
+	for _, it := range items {
+		ch := Check{Name: "Step " + it.Step + " " + it.Target, OK: !it.Op.Pending(), Detail: it.Status}
+		if len(it.Details) > 0 {
+			ch.Detail = strings.Join(it.Details, ", ")
+		}
+		switch it.Op {
+		case plan.Conflict:
+			ch.Fix = "see the detail; bedrock-admin never takes over resources it didn't create"
+		case plan.Create, plan.Update, plan.Delete:
+			ch.Fix = "bedrock-admin apply"
+		}
+		if len(it.Warnings) > 0 {
+			ch.Warn, ch.Fix = true, strings.Join(it.Warnings, "; ")
+		}
+		out = append(out, ch)
+	}
+	return out
+}
+
+func rewriteFirstCallFixes(checks []Check, items []*plan.Item) {
+	firstCallNames := make(map[string]bool)
+	for _, it := range items {
+		if account.IsModelFirstCallPending(it) {
+			firstCallNames["Step "+it.Step+" "+it.Target] = true
+		}
+	}
+	if len(firstCallNames) == 0 {
+		return
+	}
+	for i := range checks {
+		if firstCallNames[checks[i].Name] && !checks[i].OK && !checks[i].Warn {
+			checks[i].Fix = firstCallPolicyDeniedFix
+		}
+	}
 }
 
 func step15AvailabilityPassed(items []*plan.Item) bool {
@@ -212,7 +241,7 @@ func step15AvailabilityPassed(items []*plan.Item) bool {
 	for _, it := range items {
 		if it.Step == "1.5" && strings.HasPrefix(it.Target, "model ") {
 			seen++
-			if it.Op != plan.OK && it.Op != plan.Update {
+			if it.Op != plan.OK && it.Op != plan.Update && !account.IsModelFirstCallPending(it) {
 				return false
 			}
 		}
@@ -239,7 +268,7 @@ func policyDeniedFix(callerArn, accountID string) string {
 }
 
 func modelChecks(ctx context.Context, models []string, cfgRegion, callerArn, accountID string, availabilityOK bool,
-	testCall func(ctx context.Context, region, model string) error) []Check {
+	testCall func(ctx context.Context, region, model string) error) ([]Check, bool) {
 	checks := make([]Check, 0, len(models))
 	empty403Count := 0
 	for _, m := range models {
@@ -268,9 +297,9 @@ func modelChecks(ctx context.Context, models []string, cfgRegion, callerArn, acc
 			OK:     false,
 			Detail: fmt.Sprintf("all %d test calls from %s were denied by policy (403 AccessDenied with no message), while Step 1.5 availability passed", len(models), caller),
 			Fix:    policyDeniedFix(callerArn, accountID),
-		}}
+		}}, true
 	}
-	return checks
+	return checks, false
 }
 
 // exportData checks that the cost export has delivered files lately.
