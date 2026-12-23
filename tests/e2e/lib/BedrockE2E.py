@@ -1981,6 +1981,17 @@ class BedrockE2E:
     def role_policy_text(self, role, name="bedrock-invoke"):
         return json.dumps(self._iam().get_role_policy(RoleName=role, PolicyName=name)["PolicyDocument"])
 
+    def strip_lambda_policy_statement(self, sid):
+        """Removes a statement by Sid from the setup's Lambda role inline policy, to simulate an
+        upgrade from an older CLI version that didn't include that statement."""
+        role = self.names()["lambda_role"]
+        doc = self._iam().get_role_policy(RoleName=role, PolicyName="monthly-unpause")["PolicyDocument"]
+        stmts = [s for s in doc.get("Statement", []) if s.get("Sid") != sid]
+        if len(stmts) == len(doc.get("Statement", [])):
+            raise Failure(f"no statement with Sid {sid} in {role}")
+        doc["Statement"] = stmts
+        self._iam().put_role_policy(RoleName=role, PolicyName="monthly-unpause", PolicyDocument=json.dumps(doc))
+
     def _mcp(self, profile, url, method, params):
         """One SigV4-signed MCP JSON-RPC call as profile (user:<x>, sso, or a profile in the run's
         AWS config). Returns (HTTP status, JSON-RPC result or error text)."""

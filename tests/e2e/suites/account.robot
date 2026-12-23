@@ -190,6 +190,26 @@ The Lambda Sends The Daily Report And Usage
     Should Be Equal    ${u}[month]    ${report}[month]
     Wait Until Keyword Succeeds    45 s    5 s    Doctor Upload Check Should Show Last Upload
 
+Daily Report Carries Config Snapshot, Baseline Models And User Overrides
+    [Documentation]    Covers upgrading a setup whose Lambda role policy lacks ReadConfigSnapshot:
+    ...    re-applying updates the IAM policy, writes bedrock-admin/snapshots/config.json with no
+    ...    warning, and invoking the daily Lambda produces a central report with baseline_models,
+    ...    config (yaml + applied_at), and per-user overrides on people[].
+    Strip Lambda Policy Statement    ReadConfigSnapshot
+    Add User    ov    limit_usd=5    pause_at_percent=90    alert_at_percent=[50, 75]
+    ${p}=    Plan    rc=2
+    Plan Op Should Be    ${p}    Lambda role ${N}[lambda_role]    update
+    ${r}=    Apply
+    Should Not Contain    ${r.stdout}${r.stderr}    config snapshot not saved
+    ${pol}=    Role Policy Text    ${N}[lambda_role]    monthly-unpause
+    Should Contain    ${pol}    ReadConfigSnapshot
+    Should Contain    ${pol}    bedrock-admin/snapshots/config.json
+    S3 Object Should Exist    bedrock-admin/snapshots/config.json
+    ${ov_email}=    User Email    ov
+    # IAM inline policy updates can take a few seconds to propagate to the Lambda role.
+    Wait Until Keyword Succeeds    30 s    5 s    Daily Report Should Include Config Snapshot And Overrides    ${ov_email}
+    [Teardown]    Run Keywords    Remove User    ov    AND    Apply    rc=any
+
 Fleet Report Shows The Setup
     ${f}=    Fleet    report    --bucket    ${N}[report_bucket]    --region    ${REGION}    --json
     ...    config=none
@@ -584,3 +604,23 @@ Setup Admin Web Login Should Scope To Setup
     ${scoped_csv}=    Fleet Web Redeem And Get    ${login_out}    /setups?format=csv
     Should Contain    ${scoped_csv}    ${setup}
     Should Not Contain    ${scoped_csv}    ${other}
+
+Daily Report Should Include Config Snapshot And Overrides
+    [Arguments]    ${ov_email}
+    Invoke Daily Lambda
+    ${report}=    Central Report
+    Should Be Equal    ${report}[source]    lambda
+    ${baselines}=    Evaluate    $report.get("baseline_models") or []
+    Should Be True    len($baselines) >= 10    expected baseline_models in daily report: ${report}
+    ${cfg}=    Evaluate    $report.get("config") or {}
+    Dictionary Should Contain Key    ${cfg}    applied_at
+    Should Not Be Empty    ${cfg}[applied_at]    missing config.applied_at: ${report}
+    Dictionary Should Contain Key    ${cfg}    yaml
+    Should Contain    ${cfg}[yaml]    ${ID}
+    Should Contain    ${cfg}[yaml]    limit_usd: 5
+    ${by_email}=    Evaluate    {u.get("email"): u for u in ($report.get("people") or [])}
+    Dictionary Should Contain Key    ${by_email}    ${ov_email}
+    ${ov}=    Set Variable    ${by_email}[${ov_email}]
+    Should Be Equal As Numbers    ${ov}[limit_usd]    5
+    Should Be Equal As Integers    ${ov}[pause_at_percent]    90
+    Should Be Equal    ${ov}[alert_at_percent]    ${{[50, 75]}}
