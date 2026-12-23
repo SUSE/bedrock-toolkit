@@ -106,20 +106,42 @@ Drift Is Shown By Plan And Fixed By Apply
     Plan Op Should Be    ${p}    Lambda ${N}[lambda]    ok
 
 Block Status Reads The Permission Sets
-    [Documentation]    block status reads the account's SSO roles: the admin permission set is exempt,
-    ...    and BLOCK_TEST_PERMISSION_SET (given the deny once by an org admin) carries it. block policy
-    ...    writes the file for the org admin. block apply needs Organizations rights: not tested.
-    Admin    block    policy    --admin-permission-set    ${ADMIN_PERMISSION_SET}
-    Block Policy File Should Exist
-    ${s}=    Admin    block    status    --admin-permission-set    ${ADMIN_PERMISSION_SET}    --json
+    [Documentation]    block status reads the account's SSO roles: each --admin-permission-set present is
+    ...    exempt, and BLOCK_TEST_PERMISSION_SET (given the deny once by an org admin) carries it. block
+    ...    policy writes the file for the org admin. block apply needs Organizations rights: not tested.
+    ${all}=    Admin    block    status    --json
+    ${names}=    Evaluate    [p["name"] for p in $all["permission_sets"]]
+    # The admin sets and one more of the account's own, so at least two present sets are exempt.
+    ${other}=    Evaluate    [n for n in $names if n not in ($ADMIN_PERMISSION_SET, "AWSAdministratorAccess", $BLOCK_TEST_PERMISSION_SET)][:1]
+    ${sets}=    Evaluate    list(dict.fromkeys([$ADMIN_PERMISSION_SET, "AWSAdministratorAccess"] + $other))
+    ${flags}=    Evaluate    [a for s in $sets for a in ("--admin-permission-set", s)]
+    Admin    block    policy    @{flags}
+    ${path}=    Block Policy File Should Exist
+    ${text}=    Get File    ${path}
+    FOR    ${set}    IN    @{sets}
+        Should Contain    ${text}    AWSReservedSSO_${set}_*
+    END
+    ${s}=    Admin    block    status    @{flags}    --json
     Should Be Equal    ${s}[account]    ${ACCOUNT}
-    Should Not Be Empty    ${s}[permission_sets]
+    Should Be Equal    ${s}[admin_permission_sets]    ${sets}
     ${deny}=    Evaluate    {p["name"]: p["deny"] for p in $s["permission_sets"]}
-    ${bad}=    Evaluate    {n: d for n, d in $deny.items() if (d == "exempt") != (n == $ADMIN_PERMISSION_SET) or d not in ("yes", "no", "exempt")}
+    ${exempt}=    Evaluate    [n for n, d in $deny.items() if d == "exempt"]
+    ${present}=    Evaluate    [n for n in $sets if n in $names]
+    Should Not Be Empty    ${present}    no exempt set has an SSO role: ${names}
+    Lists Should Be Equal    ${exempt}    ${present}    ignore_order=True
+    ${bad}=    Evaluate    {n: d for n, d in $deny.items() if d not in ("yes", "no", "exempt")}
     Should Be Empty    ${bad}    ${deny}
     IF    $BLOCK_TEST_PERMISSION_SET
         Should Be Equal    ${deny}[${BLOCK_TEST_PERMISSION_SET}]    yes
     END
+
+Block Policy Refuses To Lock Every Admin Out
+    [Documentation]    None of the exempt sets has an SSO role in the account: nothing is written.
+    ${r}=    Admin    block    policy    --admin-permission-set    NoSuchSet    -o    nosuch-policy.json
+    ...    rc=any    output=result
+    Should Not Be Equal As Integers    ${r.rc}    0
+    Should Contain    ${r.stderr}    none of the exempt permission sets (NoSuchSet) have an SSO role
+    Should Not Contain    ${r.stdout}    nosuch-policy.json
 
 Export Then Plan Shows No Changes
     ${models}=    Evaluate    [a for m in $MODELS for a in ("--model", m)]
