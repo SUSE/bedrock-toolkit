@@ -71,3 +71,35 @@ func TestRetryerRetriesDNSNotFound(t *testing.T) {
 		t.Error("a plain error must not be retried")
 	}
 }
+
+func TestIsEmptyAccessDenied(t *testing.T) {
+	httpWrap := func(status int, err error) error {
+		return &awshttp.ResponseError{
+			ResponseError: &smithyhttp.ResponseError{
+				Response: &smithyhttp.Response{Response: &http.Response{StatusCode: status}},
+				Err:      err,
+			},
+		}
+	}
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"bare empty access denied", &smithy.GenericAPIError{Code: "AccessDeniedException", Message: ""}, true},
+		{"whitespace message", &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "  \t "}, true},
+		{"403 empty access denied", httpWrap(403, &smithy.GenericAPIError{Code: "AccessDeniedException", Message: ""}), true},
+		{"403 with message", httpWrap(403, &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "You don't have access to the model."}), false},
+		{"400 empty access denied", httpWrap(400, &smithy.GenericAPIError{Code: "AccessDeniedException", Message: ""}), false},
+		{"validation error", httpWrap(400, &smithy.GenericAPIError{Code: "ValidationException", Message: ""}), false},
+		{"plain error", errors.New("timeout"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsEmptyAccessDenied(tc.err); got != tc.want {
+				t.Errorf("IsEmptyAccessDenied() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

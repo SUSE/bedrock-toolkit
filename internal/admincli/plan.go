@@ -158,6 +158,7 @@ type ApplyJSON struct {
 	Pending       []*plan.Item   `json:"pending"`
 	SetupCommands []SetupCommand `json:"setup_commands"`
 	Summary       string         `json:"summary"`
+	Hint          string         `json:"hint,omitempty"`
 }
 
 func (a *App) applyCmd() *cobra.Command {
@@ -207,7 +208,7 @@ Exit 2 when something is still pending afterwards (for example a conflict, or a 
 				return &cli.ExitError{Code: cli.Error, Err: fmt.Errorf("these changes need --yes: %s (removals can be skipped with --no-delete); nothing was changed",
 					strings.Join(needYes, ", "))}
 			}
-			err = a.apply(ctx, p)
+			err = a.apply(ctx, p, c.CallerArn, c.Account)
 			if applied(err) {
 				a.sendReport(ctx, cfg, c, fleet.StatusActive, fleet.SourceApply, "")
 			}
@@ -232,12 +233,17 @@ func itemLabel(it *plan.Item) string {
 	return it.Target
 }
 
-func (a *App) apply(ctx context.Context, p *plan.Plan) error {
+func isModelTestItem(it *plan.Item) bool {
+	return it.Section == "account" && it.Step == "1.5" && strings.HasPrefix(it.Target, "model ")
+}
+
+func (a *App) apply(ctx context.Context, p *plan.Plan, callerArn, accountID string) error {
 	out := ApplyJSON{Applied: []ApplyResult{}, Pending: []*plan.Item{}, SetupCommands: []SetupCommand{}}
 	type failure struct{ label, err string }
 	var failed []failure
 	counts := map[plan.Op]int{}
 	accountFailed := false
+	modelAttempts, modelEmpty403 := 0, 0
 	for _, it := range p.Items {
 		if it.Apply == nil || !it.Op.Pending() {
 			if it.Op.Pending() {
@@ -256,13 +262,20 @@ func (a *App) apply(ctx context.Context, p *plan.Plan) error {
 			_, _ = fmt.Fprintf(a.Err, "%s %s: %s\n", symbol(it.Op), label, it.Summary())
 		}
 		r := ApplyResult{Section: it.Section, Step: it.Step, Target: it.Target, Op: it.Op, Details: it.Details}
+		if isModelTestItem(it) {
+			modelAttempts++
+		}
 		if err := it.Apply(ctx); err != nil {
 			r.Error = err.Error()
 			failed = append(failed, failure{label, shortAWSError(err.Error())})
 			if !a.JSON {
 				_, _ = fmt.Fprintf(a.Err, "    failed: %s\n", shortAWSError(err.Error()))
 			}
-			if it.Section == "account" {
+			if isModelTestItem(it) {
+				if awsx.IsEmptyAccessDenied(err) {
+					modelEmpty403++
+				}
+			} else if it.Section == "account" {
 				accountFailed = true
 			}
 		} else {
@@ -272,6 +285,9 @@ func (a *App) apply(ctx context.Context, p *plan.Plan) error {
 			}
 		}
 		out.Applied = append(out.Applied, r)
+	}
+	if modelAttempts > 0 && modelEmpty403 == modelAttempts {
+		out.Hint = policyDeniedFix(callerArn, accountID)
 	}
 	var parts []string
 	for _, c := range []struct {
@@ -307,6 +323,9 @@ func (a *App) apply(ctx context.Context, p *plan.Plan) error {
 			for _, f := range failed {
 				a.Printf("  %s\n    %s\n", f.label, f.err)
 			}
+		}
+		if out.Hint != "" {
+			a.Printf("\nHint:\n  %s\n", out.Hint)
 		}
 		if len(out.Pending) > 0 {
 			a.Printf("\nPending:\n")

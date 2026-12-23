@@ -326,6 +326,22 @@ func IsAccessDenied(err error) bool {
 		strings.Contains(c, "AccessDenied")
 }
 
+// IsEmptyAccessDenied reports whether err is a 403 AccessDenied error with no message, which
+// Bedrock returns when an Organizations SCP or policy denies a call before model access is checked.
+func IsEmptyAccessDenied(err error) bool {
+	if !IsAccessDenied(err) {
+		return false
+	}
+	if strings.TrimSpace(ErrorMessage(err)) != "" {
+		return false
+	}
+	var re *awshttp.ResponseError
+	if errors.As(err, &re) && re.HTTPStatusCode() != 0 && re.HTTPStatusCode() != 403 {
+		return false
+	}
+	return true
+}
+
 // Identity is the readable form of an STS ARN: the session name for assumed roles, the user name
 // for IAM users.
 func Identity(arn string) string {

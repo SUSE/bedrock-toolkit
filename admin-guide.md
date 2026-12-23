@@ -1126,6 +1126,36 @@ to create those out of users' permission sets. The untracked section of `usage` 
 
 </details>
 
+### Troubleshooting: model calls denied by policy
+
+If `bedrock-admin doctor` (or `bedrock-admin apply` Step 1.5) gets an empty 403
+`AccessDeniedException` on every model call while Step 1.5 model availability passes, the caller is
+being denied by policy rather than model access. `bedrock-admin` can't read Organizations Service
+Control Policies (SCPs) from a member account, so the two most likely causes look the same from
+the setup admin's terminal:
+
+1. **`bedrock-personal-role-only-<account>` exempts a different `--admin-permission-set`.**
+   - **Symptom:** every model test call from the admin role fails with an empty 403
+     `AccessDeniedException`, while Step 1.5 availability passes and users' personal roles still work.
+   - **Check:** have a user run `bedrock doctor` (it succeeds when personal roles are unaffected).
+     Ask your Organizations admin to inspect SCPs attached to the account and its parent OUs/root:
+     ```bash
+     aws organizations list-policies-for-target --target-id 111122223333 --filter SERVICE_CONTROL_POLICY
+     aws organizations describe-policy --policy-id <policy-id>
+     ```
+   - **Fix:** sign in with the exempted permission set, or have the Organizations admin re-run
+     `bedrock-admin block apply --account 111122223333 --method scp --admin-permission-set <your-set>`.
+
+2. **An AWS Budgets AI cost block SCP (tagged `budgets:managed`).**
+   - **Symptom:** every Bedrock model call in the account is denied — both admins and users
+     (`bedrock doctor` fails too) — even though no user is paused in `bedrock-admin usage`.
+   - **Cause:** an account-level AWS Budgets AI cost block SCP configured from the Organizations
+     management account outside `bedrock-admin` (visible to the Organizations admin via the same
+     `list-policies-for-target` / `describe-policy` commands above).
+   - **Resolution:** `bedrock-admin unpause` cannot lift it. The block lifts automatically at the
+     start of the next budget period, or earlier if the Organizations admin raises the budget
+     amount in the management account.
+
 ## 10. Turn on web search (optional)
 
 ```yaml

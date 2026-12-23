@@ -195,21 +195,82 @@ func (a *App) doctor(ctx context.Context) []Check {
 		out = append(out, centralReportOffCheck(cfg))
 	}
 	// Every model of the setup: models: and the baseline, each from a region that offers it.
-	for _, m := range cfg.EnableModels() {
-		ch := Check{Name: "model " + m}
-		rc := c.Runtime
-		if r := config.ModelRegion(cfg.Region, m); r != cfg.Region {
-			ch.Name += " (in " + r + ")"
-			rc = c.RuntimeIn(r)
+	availabilityOK := err == nil && step15AvailabilityPassed(items)
+	out = append(out, modelChecks(ctx, cfg.EnableModels(), cfg.Region, c.CallerArn, c.Account, availabilityOK,
+		func(ctx context.Context, region, model string) error {
+			rc := c.Runtime
+			if region != cfg.Region {
+				rc = c.RuntimeIn(region)
+			}
+			return account.TestCall(ctx, rc, model)
+		})...)
+	return out
+}
+
+func step15AvailabilityPassed(items []*plan.Item) bool {
+	seen := 0
+	for _, it := range items {
+		if it.Step == "1.5" && strings.HasPrefix(it.Target, "model ") {
+			seen++
+			if it.Op != plan.OK && it.Op != plan.Update {
+				return false
+			}
 		}
-		if err := account.TestCall(ctx, rc, m); err != nil {
+	}
+	return seen > 0
+}
+
+func policyDeniedFix(callerArn, accountID string) string {
+	caller := callerArn
+	if caller == "" {
+		caller = "this caller"
+	}
+	acct := accountID
+	if acct == "" {
+		acct = "<account>"
+	}
+	return fmt.Sprintf("calls from %s are denied by policy, not model access; likely an Organizations SCP — "+
+		"bedrock-personal-role-only-%s (from bedrock-admin block apply --method scp) exempting a different --admin-permission-set, "+
+		"or an AWS Budgets AI cost block SCP tagged budgets:managed. bedrock-admin can't read SCPs from a member account. "+
+		"Have a user verify with `bedrock doctor`, and ask your Organizations admin to check with "+
+		"`aws organizations list-policies-for-target --target-id %s --filter SERVICE_CONTROL_POLICY` (account and parent OUs/root) "+
+		"and `aws organizations describe-policy --policy-id <id>`. "+
+		"See admin-guide.md#troubleshooting-model-calls-denied-by-policy", caller, acct, acct)
+}
+
+func modelChecks(ctx context.Context, models []string, cfgRegion, callerArn, accountID string, availabilityOK bool,
+	testCall func(ctx context.Context, region, model string) error) []Check {
+	checks := make([]Check, 0, len(models))
+	empty403Count := 0
+	for _, m := range models {
+		ch := Check{Name: "model " + m}
+		r := config.ModelRegion(cfgRegion, m)
+		if r != cfgRegion {
+			ch.Name += " (in " + r + ")"
+		}
+		if err := testCall(ctx, r, m); err != nil {
+			if awsx.IsEmptyAccessDenied(err) {
+				empty403Count++
+			}
 			ch.Detail, ch.Fix = err.Error(), "enable the model in the Bedrock console (Model access) or check models: in the file"
 		} else {
 			ch.OK, ch.Detail = true, "test call ok"
 		}
-		out = append(out, ch)
+		checks = append(checks, ch)
 	}
-	return out
+	if len(models) > 0 && availabilityOK && empty403Count == len(models) {
+		caller := callerArn
+		if caller == "" {
+			caller = "this caller"
+		}
+		return []Check{{
+			Name:   fmt.Sprintf("models (%d)", len(models)),
+			OK:     false,
+			Detail: fmt.Sprintf("all %d test calls from %s were denied by policy (403 AccessDenied with no message), while Step 1.5 availability passed", len(models), caller),
+			Fix:    policyDeniedFix(callerArn, accountID),
+		}}
+	}
+	return checks
 }
 
 // exportData checks that the cost export has delivered files lately.
