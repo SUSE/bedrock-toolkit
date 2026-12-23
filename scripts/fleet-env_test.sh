@@ -59,6 +59,7 @@ case "$*" in
 	if [[ -n ${FAKE_NOT_AVAILABLE:-} && "$*" == *"$FAKE_NOT_AVAILABLE"* ]]; then echo creating; else echo available; fi ;;
 "rds describe-db-instances"*) echo True ;;
 "rds describe-db-instance-automated-backups"*) echo "${FAKE_BACKUPS:-}" ;;
+"rds wait db-instance-available"*) exit "${FAKE_DB_WAIT_FAIL:-0}" ;;
 "rds wait"*) ;;
 "kms describe-key"*) echo "${FAKE_KEY_STATE:-Enabled}" ;;
 "logs describe-log-groups --log-group-name-prefix /aws/lambda/bedrock-fleet-web-prod- "*) echo "/aws/lambda/bedrock-fleet-web-prod-SetupFunction-Q1" ;;
@@ -265,9 +266,14 @@ expect "prod upgrade snapshot" 0 "${prod[@]}" "${up[@]}" FORCE=1 \
 		grep -q 'rds delete-db-snapshot --db-snapshot-identifier bedrock-fleet-web-prod-snapshot-database-old1' '$log' &&
 		grep -q 'rds delete-db-snapshot --db-snapshot-identifier bedrock-fleet-web-prod-snapshot-preupgrade-old2' '$log' &&
 		! grep -qE 'delete-db-snapshot --db-snapshot-identifier bedrock-fleet-web-prod-snapshot-preupgrade-[0-9]' '$log'" &&
-	check "the snapshot is available before an old one goes, and before the update" bash -c "
+	check "the database is available before snapshotting, and the snapshot before rotation and update" bash -c "
 		cd '$tmp' && source /dev/stdin <<<'$(declare -f before); log=$log' &&
+		before 'rds wait db-instance-available --db-instance-identifier bedrock-fleet-web-prod-database-abc123' 'rds create-db-snapshot' &&
+		before 'rds create-db-snapshot' 'rds wait db-snapshot-available' &&
 		before 'rds wait db-snapshot-available' 'delete-db-snapshot' && before 'delete-db-snapshot' 'execute-change-set'"
+expect "prod upgrade waits for db available before snapshot" fail "${prod[@]}" "${up[@]}" FORCE=1 FAKE_DB_WAIT_FAIL=1 "$sh" upgrade prod &&
+	check "if the database never becomes available, no snapshot or update runs" bash -c "
+		! grep -qE 'create-db-snapshot|execute-change-set' '$log' && grep -q 'wait for the database .* to be available' '$out'"
 expect "prod upgrade SNAPSHOT=0" 0 "${prod[@]}" "${up[@]}" FORCE=1 SNAPSHOT=0 FAKE_KEPT=bedrock-fleet-web-prod-snapshot-database-old1 "$sh" upgrade prod &&
 	check "SNAPSHOT=0 takes none and deletes none" bash -c "! grep -qE 'create-db-snapshot|delete-db-snapshot' '$log' && grep -q execute-change-set '$log'"
 expect "rotation waits for available" fail "${prod[@]}" "${up[@]}" FORCE=1 FAKE_NOT_AVAILABLE=preupgrade-2 \

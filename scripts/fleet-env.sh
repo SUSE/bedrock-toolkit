@@ -669,6 +669,9 @@ preupgrade_snapshot() {
 	local db id
 	db=$(stack_resource AWS::RDS::DBInstance)
 	id=$(snapshot_prefix)preupgrade-$(date -u +%Y%m%d-%H%M%S)
+	say "wait for the database $db to be available (e.g. automated backup or maintenance)"
+	dry || aws rds wait db-instance-available --db-instance-identifier "$db" ||
+		die "the database $db didn't become available; nothing was upgraded"
 	say "snapshot the database $db before the upgrade: $id (SNAPSHOT=0 skips it)"
 	run aws rds create-db-snapshot --db-instance-identifier "$db" --db-snapshot-identifier "$id" \
 		--tags "Key=bedrock-fleet:stack,Value=$STACK" >/dev/null
