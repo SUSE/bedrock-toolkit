@@ -80,12 +80,21 @@ flowchart TB
 
 macOS and Linux, amd64 and arm64. The installer needs only `sh` and `curl`:
 
+Users:
+
 ```bash
-# Users
 curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | sh -s -- bedrock
-# Admins
+```
+
+Admins:
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | sh -s -- bedrock-admin
-# Central admins and group readers
+```
+
+Central admins and group readers:
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/SUSE/bedrock-toolkit/main/install.sh | sh -s -- bedrock-fleet
 ```
 
@@ -124,7 +133,13 @@ With Go installed, you can also build from source:
 
 ```bash
 go install github.com/SUSE/bedrock-toolkit/cmd/bedrock@latest
+```
+
+```bash
 go install github.com/SUSE/bedrock-toolkit/cmd/bedrock-admin@latest
+```
+
+```bash
 go install github.com/SUSE/bedrock-toolkit/cmd/bedrock-fleet@latest
 ```
 
