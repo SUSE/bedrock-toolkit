@@ -531,6 +531,14 @@ providers' models are config errors.
 - With [data retention](#data-retention) `none`, the test call in Step 1.5 shows whether each
   answers under it.
 
+Personal roles may also use the OpenAI Responses API on `bedrock-runtime`, as Codex CLI does:
+Bedrock authorizes it on the model and on the account's default project (`project/default`), so
+`bedrock-invoke` allows both. Roles created before this get `401 access_denied` on
+`project/default`; `plan` shows `~` with `policy bedrock-invoke differs from the file` on them and
+`apply` updates them.
+The `bedrock-mantle` endpoint isn't allowed. Users set up Codex as in the
+[user guide](user-guide.md#codex).
+
 ### Data retention
 
 Bedrock keeps a per-account, per-region **data retention mode** for model calls: `none` (AWS keeps

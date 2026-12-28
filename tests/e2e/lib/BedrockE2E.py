@@ -1657,6 +1657,39 @@ class BedrockE2E:
         m = f"{geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
         return "" if m in self.s["MODELS"] + baseline_all_geos() else m
 
+    def openai_model(self):
+        """A baseline OpenAI profile for REGION (the cheapest, gpt-6-luna, if listed), or "" outside
+        the US."""
+        openai = [m for m in baseline_models(self._settings()["REGION"]) if ".openai." in m]
+        return next((m for m in openai if "luna" in m), openai[0] if openai else "")
+
+    def responses_call(self, profile, model):
+        """One Responses API call on bedrock-runtime (what Codex uses), as profile in the run's AWS
+        config, with store=false (retention mode none). Returns ok, status and body."""
+        region = self._settings()["REGION"]
+        old = os.environ.get("AWS_CONFIG_FILE")
+        os.environ["AWS_CONFIG_FILE"] = str(self.user_aws_config)
+        try:
+            creds = boto3.Session(profile_name=profile).get_credentials().get_frozen_credentials()
+        finally:
+            if old is None:
+                os.environ.pop("AWS_CONFIG_FILE", None)
+            else:
+                os.environ["AWS_CONFIG_FILE"] = old
+        url = f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1/responses"
+        body = json.dumps({"model": model, "input": "Reply with OK.", "max_output_tokens": 16,
+                           "store": False, "stream": True}).encode()
+        req = AWSRequest(method="POST", url=url, data=body, headers={"Content-Type": "application/json"})
+        SigV4Auth(creds, "bedrock", region).add_auth(req)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=dict(req.headers)),
+                                        timeout=120) as r:
+                text = r.read().decode()
+                return {"ok": '"response.completed"' in text or '"response.incomplete"' in text,
+                        "status": r.status, "body": text[-2000:]}
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "status": e.code, "body": e.read().decode()[:2000]}
+
     def model_call_is_denied(self, profile, model=None):
         r = self._call(profile, model, test_tokens(model), "Reply with OK.")
         return not r["ok"] and "AccessDenied" in r["code"]

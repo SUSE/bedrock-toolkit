@@ -23,6 +23,7 @@ minutes.
   - [How long a session lasts](#how-long-a-session-lasts)
   - [Running an agent for hours or days](#running-an-agent-for-hours-or-days)
   - [Web search](#web-search)
+  - [Codex](#codex)
 - [Check your spend](#check-your-spend)
   - [On the web](#on-the-web)
 - [Which models you may use](#which-models-you-may-use)
@@ -448,6 +449,29 @@ which only the local proxy makes.
 
 Web search works from any region: `bedrock claude` puts the gateway's region (your admin's) in
 `--region`, even when it differs from your profile's.
+
+### Codex
+
+Codex CLI calls OpenAI models with the Bedrock Responses API, which your personal role may use.
+Choose its `amazon-bedrock-runtime` provider in `~/.codex/config.toml`:
+
+```toml
+model_provider = "amazon-bedrock-runtime"
+model = "us.openai.gpt-6.2-sol"
+
+[model_providers.amazon-bedrock-runtime.aws]
+profile = "bedrock"
+region = "us-east-1"
+```
+
+- Use a `us.` or `global.` model ID that `bedrock models` allows you (`global.` only if your admin
+  lists it).
+- Don't use the `amazon-bedrock` provider: it calls another endpoint (`bedrock-mantle`), which your
+  role may not use.
+- Unset `AWS_BEARER_TOKEN_BEDROCK` if you have it: Codex prefers that Bedrock API key to your
+  profile, and your role may not use it.
+- `401 Unauthorized: ... on resource: ...:project/default`: your role predates this. Ask your admin
+  to run `bedrock-admin apply`.
 
 ## Check your spend
 

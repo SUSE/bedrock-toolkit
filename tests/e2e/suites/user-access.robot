@@ -70,6 +70,14 @@ Other Providers' Models Work
     END
     Model Call Should Be Denied    ${PROFILE}    us.amazon.nova-micro-v1:0    explicit=False
 
+Responses API Calls Work With An OpenAI Model
+    [Documentation]    Codex calls the Responses API, which authorizes the model and the account's default
+    ...    project (InvokeDefaultProject in bedrock-invoke).
+    ${m}=    Openai Model
+    Skip If    not $m    REGION is not a US region
+    ${r}=    Responses Call    ${PROFILE}    ${m}
+    Should Be True    $r["ok"]    Responses call failed: ${r}
+
 Only Listed Models Can Be Called
     [Documentation]    models: is an allow-list: a Claude model neither the file nor the baseline lists is
     ...    denied by IAM (no Allow, so not an explicit deny). A denied call costs nothing.
@@ -126,6 +134,11 @@ Direct SSO Calls Are Denied
 A Manual Pause Denies Calls And Unpause Restores Them
     Admin    pause    ${SSO_EMAIL}    --reason    e2e user-access
     Wait Until Keyword Succeeds    3 min    10 s    Model Call Should Be Denied    ${PROFILE}    explicit=True
+    ${m}=    Openai Model
+    IF    $m
+        ${r}=    Responses Call    ${PROFILE}    ${m}
+        Should Contain    ${r}[body]    explicit deny    the pause must stop Responses calls too: ${r}
+    END
     ${d}=    Bedrock    doctor    --profile-name    ${PROFILE}    --json    rc=2
     ${fixes}=    Evaluate    " ".join(c.get("fix", "") for c in $d["checks"] if not c["ok"])
     Should Contain    ${fixes}    paused    ignore_case=True

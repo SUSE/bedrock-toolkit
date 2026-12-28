@@ -450,11 +450,17 @@ const OpenAIModelsSid = "InvokeOpenAIModels"
 // PartnerModelsSid is the statement that allows PartnerModels when no models are listed.
 const PartnerModelsSid = "InvokePartnerModels"
 
+// DefaultProjectSid is the statement that allows the account's default Bedrock project, which the
+// Responses API (used by Codex) authorizes in addition to the model.
+const DefaultProjectSid = "InvokeDefaultProject"
+
 // invokeStmts allow calling the listed models, through their inference profiles and the foundation
 // models those route to in any region, or any Claude model, any OpenAI model and every
-// PartnerModels version when none are listed.
+// PartnerModels version when none are listed, all in the default project of any region.
 func invokeStmts(account string, models []string) []stmt {
 	actions := []string{"bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"}
+	project := stmt{"Sid": DefaultProjectSid, "Effect": "Allow", "Action": actions,
+		"Resource": fmt.Sprintf("arn:aws:bedrock:*:%s:project/default", account)}
 	if len(models) == 0 {
 		out := []stmt{
 			{"Sid": "InvokeClaudeModelsOnly", "Effect": "Allow", "Action": actions,
@@ -472,7 +478,7 @@ func invokeStmts(account string, models []string) []stmt {
 		if len(res) > 0 {
 			out = append(out, stmt{"Sid": PartnerModelsSid, "Effect": "Allow", "Action": actions, "Resource": res})
 		}
-		return out
+		return append(out, project)
 	}
 	var res []string
 	seen := map[string]bool{}
@@ -488,7 +494,7 @@ func invokeStmts(account string, models []string) []stmt {
 		}
 		add("arn:aws:bedrock:*::foundation-model/" + FoundationModelID(m))
 	}
-	return []stmt{{"Sid": ListedModelsSid, "Effect": "Allow", "Action": actions, "Resource": res}}
+	return []stmt{{"Sid": ListedModelsSid, "Effect": "Allow", "Action": actions, "Resource": res}, project}
 }
 
 // ListedModels returns the models a UserInvoke document allows, or nil when it allows any Claude model,

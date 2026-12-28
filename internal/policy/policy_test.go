@@ -208,6 +208,20 @@ func TestUserInvokePartnerModels(t *testing.T) {
 	}
 }
 
+func TestUserInvokeDefaultProject(t *testing.T) {
+	for _, models := range [][]string{nil, {"us.openai.gpt-6.2-sol"}} {
+		p := UserInvoke("123456789012", "t", "r", "b", "", "", models)
+		want := `{"Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],"Effect":"Allow",` +
+			`"Resource":"arn:aws:bedrock:*:123456789012:project/default","Sid":"InvokeDefaultProject"}`
+		if !strings.Contains(p, want) {
+			t.Errorf("models %v: the Responses API needs the default project: %s", models, p)
+		}
+		if got, err := ListedModels(p); err != nil || !slices.Equal(got, models) {
+			t.Errorf("ListedModels = %v, %v, want %v", got, err, models)
+		}
+	}
+}
+
 func TestNames(t *testing.T) {
 	id := strings.Repeat("x", 20)
 	for _, n := range []string{DenyPolicyName(id), BudgetActionsRole(id), PauseTopicName(id), LambdaRole(id), SchedulerRole(id), WebSearchRole(id),
